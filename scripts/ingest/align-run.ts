@@ -33,8 +33,15 @@ const PROCESSED_DIR = join(ROOT, 'assets', 'processed')
 
 /** align 模式：ASR 末词必须至少越过原文末句这么久，否则说明 ASR 没转完，尾块全是插值 */
 export const ALIGN_TAIL_MARGIN_MS = 30_000
-/** transcribe 模式：ASR 就是原文，末词必须贴着音频结尾 */
-export const TRANSCRIBE_TAIL_TOLERANCE_MS = 5_000
+/**
+ * transcribe 模式：ASR 就是原文，末词必须贴着音频结尾。
+ *
+ * 容差是启发式，不是保证：mp3/m4a 尾部普遍有 0.5–5s 静音，实测 21 套里最长 5.3s，
+ * 所以取 8s 留余量。真截断的量级是几百秒（2021-12 差 323s、2022-12 差 936s），
+ * 差两个数量级，不会漏。真正的兜底是「差值分布」这个观测——一旦某套差几十秒，
+ * 一眼就能看出来，所以批量日志必须逐套打印差值，而不是只打 pass/fail。
+ */
+export const TRANSCRIBE_TAIL_TOLERANCE_MS = 8_000
 /** 单句时间下限，与 align-timestamps 保持一致，避免 UI 出现零长高亮 */
 const MIN_SENTENCE_MS = 300
 
