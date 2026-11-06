@@ -9,6 +9,7 @@ import Waveform from '../components/player/Waveform'
 import PlayerControls from '../components/player/PlayerControls'
 import LoopControls from '../components/player/LoopControls'
 import QuestionList from '../components/player/QuestionList'
+import TranscriptPanel from '../components/transcript/TranscriptPanel'
 
 interface PlayerPageProps {
   paperId: number
@@ -238,12 +239,19 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
               </section>
             )}
 
+            <TranscriptPanel sections={state.detail.sections} onSeek={seekTo} />
+
             <QuestionList sections={state.detail.sections} />
           </div>
         )}
       </main>
     </div>
   )
+}
+
+/** 模块级函数：身份恒定，不会让 TranscriptPanel 的 96 行因 props 变化而重渲染 */
+function seekTo(ms: number): void {
+  usePlayerStore.getState().seek(ms)
 }
 
 function Kbd({ children }: { children: React.ReactNode }): React.JSX.Element {

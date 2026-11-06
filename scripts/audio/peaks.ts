@@ -89,6 +89,23 @@ export function computeRms(pcm: Buffer, points = PEAK_POINTS): number[] {
   return normalizeSeries(bucketStats(pcm, points).rms, true)
 }
 
+/**
+ * 一次性算出 peaks 与 rms 的完整载荷。
+ *
+ * 两者共用同一遍分桶：分开调 computePeaks / computeRms 会把 PCM 扫两遍，
+ * 27 分钟音频多花几百毫秒。
+ */
+export function buildPeaksPayload(pcm: Buffer, points = PEAK_POINTS): PeaksFile {
+  const stats = bucketStats(pcm, points)
+  return {
+    points,
+    sampleRate: PEAK_SAMPLE_RATE,
+    durationMs: Math.round((pcm.length / BYTES_PER_SAMPLE / PEAK_SAMPLE_RATE) * 1000),
+    peaks: normalizeSeries(stats.max, false),
+    rms: normalizeSeries(stats.rms, true)
+  }
+}
+
 /** 解码音频为 raw PCM（单声道 s16le） */
 export function decodePcm(filePath: string, sampleRate = PEAK_SAMPLE_RATE): Buffer {
   return execFileSync(
@@ -110,11 +127,7 @@ export function writePeaks(srcPath: string, force = false): { out: string; skipp
   }
 
   const pcm = decodePcm(src)
-  const stats = bucketStats(pcm, PEAK_POINTS)
-  const peaks = normalizeSeries(stats.max, false)
-  const rms = normalizeSeries(stats.rms, true)
-  const durationMs = Math.round((pcm.length / BYTES_PER_SAMPLE / PEAK_SAMPLE_RATE) * 1000)
-  const file: PeaksFile = { points: PEAK_POINTS, sampleRate: PEAK_SAMPLE_RATE, durationMs, peaks, rms }
+  const file = buildPeaksPayload(pcm, PEAK_POINTS)
   writeFileSync(out, JSON.stringify(file) + '\n', 'utf8')
   return { out, skipped: false, file }
 }
