@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { usePlayerStore } from '../../stores/player.store'
 import { pickActiveSentenceId } from './pickActiveSentence'
+import { Badge, Card } from '../ui'
+import { cn } from '../../lib/cn'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
 const USER_SCROLL_PAUSE_MS = 3000
@@ -99,42 +101,38 @@ export default function TranscriptPanel({
   }, [activeId])
 
   return (
-    <section className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-slate-100 px-4 py-3">
-        <h2 className="text-sm font-semibold text-slate-800">听力原文</h2>
-        <span className="text-[11px] text-slate-400">
-          {sorted.length > 0 ? `共 ${sorted.length} 句 · 点击任意句跳转` : '暂无原文'}
+    <Card flush className="flex flex-col overflow-hidden">
+      <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-line px-5 py-3">
+        <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
+        <span className="tnum text-[11px] text-ink-3">
+          {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
         </span>
       </div>
 
       <div
         ref={containerRef}
-        className="max-h-[420px] min-h-[120px] overflow-y-auto overscroll-contain px-1 py-2"
+        className="max-h-[520px] min-h-[120px] overflow-y-auto overscroll-contain px-5 py-4"
       >
         {sorted.length === 0 ? (
-          <div className="px-3 py-12 text-center">
-            <p className="text-sm text-slate-500">本套暂无听力原文</p>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+          <div className="py-12 text-center">
+            <p className="text-[13px] text-ink-2">本套暂无听力原文</p>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-3">
               逐句时间轴尚未回填，播放与作答不受影响
             </p>
           </div>
         ) : (
           sections.map((section) =>
             section.transcripts.length === 0 ? null : (
-              <div key={section.code} className="mb-1 last:mb-0">
-                <div className="sticky top-0 z-10 flex items-center gap-2 bg-white px-2 py-1.5">
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                    {section.code}
-                  </span>
-                  <h3 className="text-[11px] font-semibold tracking-wide text-slate-500">
-                    {section.title}
-                  </h3>
-                  <span className="text-[11px] text-slate-300">
+              <div key={section.code} className="mb-2 last:mb-0">
+                <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 bg-surface px-5 py-2">
+                  <Badge>{section.code}</Badge>
+                  <h3 className="text-[13px] text-ink-2">{section.title}</h3>
+                  <span className="ml-auto tnum text-[11px] text-ink-3">
                     {section.transcripts.length} 句
                   </span>
                 </div>
 
-                <ul className="space-y-2">
+                <ul className="mt-1 space-y-1.5">
                   {section.transcripts.map((line) => {
                     const active = line.id === activeId
                     const interpolated = line.aligned === 0
@@ -145,33 +143,33 @@ export default function TranscriptPanel({
                           onClick={() => onSeek(line.startMs)}
                           title={interpolated ? '时间戳为插值，仅供参考' : undefined}
                           aria-current={active ? 'true' : undefined}
-                          className={`flex w-full items-start gap-2 border-l-[3px] py-1 pr-2 pl-2 text-left transition-colors ${
+                          className={cn(
+                            // 左侧竖条在两种状态下都占位，保证切换时文字不位移
+                            'block w-full rounded-r-ctl border-l-2 py-1 pr-3 pl-2.5 text-left transition-colors',
                             active
                               ? 'border-brand-500 bg-brand-50'
-                              : 'border-transparent hover:bg-slate-50'
-                          }`}
-                        >
-                          {line.speaker && (
-                            <span
-                              className={`mt-[3px] shrink-0 font-mono text-[11px] font-bold ${
-                                active ? 'text-brand-500' : 'text-slate-400'
-                              }`}
-                            >
-                              {line.speaker}
-                            </span>
+                              : 'border-transparent hover:bg-surface-sunken'
                           )}
+                        >
                           <span
-                            className={`selectable text-[15px] leading-relaxed ${
-                              active ? 'text-slate-900' : 'text-slate-600'
-                            }`}
+                            className={cn(
+                              'selectable text-[14px] leading-[1.75]',
+                              active
+                                ? 'text-ink'
+                                : interpolated
+                                  ? 'text-ink-3'
+                                  : 'text-ink-2'
+                            )}
                           >
+                            {line.speaker && (
+                              <span className="mr-1.5 font-mono text-[11px] text-ink-4">
+                                {line.speaker}
+                              </span>
+                            )}
                             {line.textEn}
                           </span>
                           {interpolated && (
-                            <span
-                              aria-hidden="true"
-                              className="mt-px shrink-0 text-xs text-slate-300"
-                            >
+                            <span aria-hidden="true" className="ml-1 text-[11px] text-ink-4">
                               ·
                             </span>
                           )}
@@ -187,11 +185,10 @@ export default function TranscriptPanel({
       </div>
 
       {interpolatedCount > 0 && (
-        <div className="shrink-0 border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400">
-          <span className="mr-1 text-slate-300">·</span>
-          {interpolatedCount} 句时间戳为插值，仅供参考，不参与高亮
+        <div className="shrink-0 border-t border-line px-5 py-2 text-[11px] text-ink-4">
+          · {interpolatedCount} 句时间戳为插值，仅供参考
         </div>
       )}
-    </section>
+    </Card>
   )
 }

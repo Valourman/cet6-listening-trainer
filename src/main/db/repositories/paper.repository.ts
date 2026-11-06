@@ -85,7 +85,10 @@ interface TranscriptRow {
 
 /** 列表与详情共用的聚合 SELECT：题数、最近一次已提交得分、已提交次数 */
 const PAPER_SELECT = `
-  SELECT p.id, p.year, p.month, p.set_no, p.title, p.duration_ms,
+  SELECT p.id, p.year, p.month, p.set_no, p.title,
+         COALESCE(p.duration_ms,
+                  (SELECT a.duration_ms FROM audio_assets a
+                    WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1)) AS duration_ms,
          (SELECT COUNT(*) FROM questions q WHERE q.paper_id = p.id) AS question_count,
          (SELECT a.scaled_score FROM attempts a
             WHERE a.paper_id = p.id AND a.status = '${ATTEMPT_SUBMITTED}'

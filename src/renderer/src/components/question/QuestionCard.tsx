@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import type { OptionLabel, QuestionDetail } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
+import { Button, Card, IconButton } from '../ui'
+import { cn } from '../../lib/cn'
 
 interface QuestionCardProps {
   question: QuestionDetail
@@ -14,6 +16,12 @@ interface QuestionCardProps {
 }
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
+
+const TYPE_LABELS: Record<QuestionDetail['type'], string> = {
+  long_conversation: '长对话',
+  passage: '听力篇章',
+  lecture: '讲座讲话'
+}
 
 /**
  * 单题作答卡片。
@@ -70,39 +78,26 @@ export default function QuestionCard({
   }, [onPrev, onNext, onSelect])
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-4 py-3">
+    <Card flush>
+      <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-lg font-semibold text-slate-800">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[24px] leading-none font-medium tnum text-ink">
               {question.qNo}
             </span>
-            <span className="text-[11px] text-slate-400">
-              第 {index + 1} / {total} 题
-            </span>
+            <span className="tnum text-[12px] text-ink-3">/ {total}</span>
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            {question.type === 'long_conversation'
-              ? '长对话'
-              : question.type === 'passage'
-                ? '听力篇章'
-                : '讲座讲话'}
-          </p>
+          <p className="mt-1.5 text-[11px] text-ink-3">{TYPE_LABELS[question.type]}</p>
         </div>
 
-        <button
-          type="button"
+        <IconButton
+          label={flagged ? '取消标记' : '标记本题，稍后回看'}
           onClick={onToggleFlag}
-          title={flagged ? '取消标记' : '标记本题，稍后回看'}
-          className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
-            flagged
-              ? 'border-amber-300 bg-amber-50 text-amber-700'
-              : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
-          }`}
+          className={cn('shrink-0', flagged && 'text-warn hover:text-warn')}
         >
           <svg
             viewBox="0 0 24 24"
-            className="h-3.5 w-3.5"
+            className="h-4 w-4"
             fill={flagged ? 'currentColor' : 'none'}
             stroke="currentColor"
             strokeWidth="1.8"
@@ -113,16 +108,15 @@ export default function QuestionCard({
             <path d="M5 21V4.5" />
             <path d="M5 4.5h11l-1.6 3.5L16 11.5H5z" />
           </svg>
-          {flagged ? '已标记' : '标记'}
-        </button>
+        </IconButton>
       </div>
 
-      <div className="px-4 py-3">
+      <div className="px-5 py-4">
         {question.stem ? (
-          <p className="selectable text-sm leading-relaxed text-slate-800">{question.stem}</p>
+          <p className="selectable text-[13px] leading-[1.7] text-ink">{question.stem}</p>
         ) : (
-          <p className="rounded-md bg-slate-50 px-2.5 py-2 text-xs leading-relaxed text-slate-400">
-            本题题干在音频中朗读，试卷不印出 —— 请边听边选。
+          <p className="rounded-ctl bg-surface-sunken px-3 py-2 text-[12px] text-ink-3">
+            本题题干在音频中朗读
           </p>
         )}
 
@@ -138,25 +132,26 @@ export default function QuestionCard({
                     if (label) onSelect(label)
                   }}
                   aria-pressed={isSelected}
-                  className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                  className={cn(
+                    'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2.5 text-left transition-colors',
                     isSelected
                       ? 'border-brand-500 bg-brand-50'
-                      : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
-                  }`}
+                      : 'border-line hover:border-line-strong hover:bg-surface-sunken'
+                  )}
                 >
                   <span
-                    className={`mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full border font-mono text-[11px] font-bold ${
-                      isSelected
-                        ? 'border-brand-500 bg-brand-500 text-white'
-                        : 'border-slate-300 text-slate-500'
-                    }`}
+                    className={cn(
+                      'mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium',
+                      isSelected ? 'bg-brand-500 text-white' : 'bg-surface-sunken text-ink-3'
+                    )}
                   >
                     {option.label}
                   </span>
                   <span
-                    className={`selectable text-[13px] leading-relaxed ${
-                      isSelected ? 'text-slate-900' : 'text-slate-600'
-                    }`}
+                    className={cn(
+                      'selectable text-[13px] leading-[1.7]',
+                      isSelected ? 'text-ink' : 'text-ink-2'
+                    )}
                   >
                     {option.content}
                   </span>
@@ -167,60 +162,14 @@ export default function QuestionCard({
         </ul>
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-2.5">
-        <button
-          type="button"
-          onClick={onPrev}
-          disabled={index === 0}
-          className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            className="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
+      <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3">
+        <Button variant="subtle" size="sm" onClick={onPrev} disabled={index === 0}>
           上一题
-        </button>
-
-        <span className="text-[11px] text-slate-300">
-          <kbd className="rounded border border-slate-200 bg-slate-50 px-1 font-mono text-[10px]">
-            A–D
-          </kbd>{' '}
-          选择 ·{' '}
-          <kbd className="rounded border border-slate-200 bg-slate-50 px-1 font-mono text-[10px]">
-            ← →
-          </kbd>{' '}
-          切题
-        </span>
-
-        <button
-          type="button"
-          onClick={onNext}
-          disabled={index >= total - 1}
-          className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
-        >
+        </Button>
+        <Button variant="subtle" size="sm" onClick={onNext} disabled={index >= total - 1}>
           下一题
-          <svg
-            viewBox="0 0 24 24"
-            className="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M9 6l6 6-6 6" />
-          </svg>
-        </button>
+        </Button>
       </div>
-    </section>
+    </Card>
   )
 }

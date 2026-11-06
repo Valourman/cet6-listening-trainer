@@ -2,6 +2,8 @@ import { usePlayerStore, PLAYBACK_RATES } from '../../stores/player.store'
 import { playerEngine } from '../../lib/player-engine'
 import { findNextStart, findPrevStart } from '../../lib/sentences'
 import { formatClock } from '../../lib/format'
+import { IconButton } from '../ui'
+import { cn } from '../../lib/cn'
 
 /** 单独抽出来的叶子组件：只有它订阅 currentTimeMs，父级控制条不订阅 */
 function TimeCode(): React.JSX.Element {
@@ -9,10 +11,10 @@ function TimeCode(): React.JSX.Element {
   const durationMs = usePlayerStore((s) => s.durationMs)
 
   return (
-    <div className="font-mono text-sm tabular-nums text-slate-600">
-      <span className="text-slate-800">{formatClock(currentTimeMs)}</span>
-      <span className="mx-1 text-slate-300">/</span>
-      <span>{formatClock(durationMs)}</span>
+    <div className="flex shrink-0 items-baseline gap-1 text-[13px] tnum">
+      <span className="text-ink">{formatClock(currentTimeMs)}</span>
+      <span className="text-ink-4">/</span>
+      <span className="text-ink-3">{formatClock(durationMs)}</span>
     </div>
   )
 }
@@ -40,8 +42,8 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-      <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-3">
+      <div className="flex shrink-0 items-center gap-0.5">
         <IconButton
           label="上一句（←）"
           disabled={!hasSentences}
@@ -53,7 +55,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
         <IconButton label="后退 5 秒" onClick={() => playerEngine.skipSeconds(-5)}>
           <span className="relative flex items-center">
             <ReplayIcon />
-            <span className="absolute inset-0 flex items-center justify-center pt-px text-[8px] font-bold">
+            <span className="absolute inset-0 flex items-center justify-center pt-px text-[8px] font-semibold">
               5
             </span>
           </span>
@@ -64,7 +66,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
           onClick={() => playerEngine.togglePlay()}
           aria-label={playing ? '暂停（空格）' : '播放（空格）'}
           title={playing ? '暂停（空格）' : '播放（空格）'}
-          className="mx-1 flex h-12 w-12 items-center justify-center rounded-full bg-brand-500 text-white shadow-sm transition-colors hover:bg-brand-600 active:scale-95"
+          className="mx-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white transition-colors hover:bg-brand-600 active:bg-brand-700"
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
         </button>
@@ -72,7 +74,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
         <IconButton label="前进 5 秒" onClick={() => playerEngine.skipSeconds(5)}>
           <span className="relative flex items-center">
             <ForwardIcon />
-            <span className="absolute inset-0 flex items-center justify-center pt-px text-[8px] font-bold">
+            <span className="absolute inset-0 flex items-center justify-center pt-px text-[8px] font-semibold">
               5
             </span>
           </span>
@@ -87,14 +89,14 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
         </IconButton>
       </div>
 
-      <div className="h-6 w-px bg-slate-200" />
-
       <TimeCode />
 
-      <div className="h-6 w-px bg-slate-200" />
+      {!hasSentences && (
+        <span className="min-w-0 truncate text-[11px] text-warn">逐句时间轴尚未生成，跳句不可用</span>
+      )}
 
-      <div className="flex items-center gap-1">
-        <span className="mr-1 text-xs text-slate-400">倍速</span>
+      {/* 倍速：分段控件。选中项浮在浅凹面上，不再用实心蓝块抢播放键的注意力 */}
+      <div className="ml-auto flex shrink-0 items-center rounded-ctl bg-surface-sunken p-0.5">
         {PLAYBACK_RATES.map((value) => {
           const active = Math.abs(rate - value) < 1e-6
           return (
@@ -102,53 +104,26 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
               key={value}
               type="button"
               onClick={() => usePlayerStore.getState().setRate(value)}
-              className={`rounded-md px-2 py-1 font-mono text-xs transition-colors ${
+              aria-pressed={active}
+              className={cn(
+                'h-6 rounded-[8px] px-2 text-[11px] tnum transition-colors',
                 active
-                  ? 'bg-brand-500 font-semibold text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-              }`}
+                  ? 'bg-surface text-ink shadow-card'
+                  : 'text-ink-3 hover:text-ink-2'
+              )}
             >
               {value.toFixed(1)}×
             </button>
           )
         })}
       </div>
-
-      {!hasSentences && (
-        <span className="text-xs text-amber-600">逐句时间轴尚未生成，跳句不可用</span>
-      )}
     </div>
-  )
-}
-
-function IconButton({
-  label,
-  onClick,
-  disabled,
-  children
-}: {
-  label: string
-  onClick: () => void
-  disabled?: boolean
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={label}
-      title={label}
-      className="flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
-    >
-      {children}
-    </button>
   )
 }
 
 function PlayIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" className="ml-0.5 h-5 w-5" fill="currentColor" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="ml-0.5 h-[18px] w-[18px]" fill="currentColor" aria-hidden="true">
       <path d="M8 5.14v13.72a1 1 0 0 0 1.54.84l10.1-6.86a1 1 0 0 0 0-1.68L9.54 4.3A1 1 0 0 0 8 5.14Z" />
     </svg>
   )
@@ -156,7 +131,7 @@ function PlayIcon(): React.JSX.Element {
 
 function PauseIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden="true">
+    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="currentColor" aria-hidden="true">
       <rect x="6.5" y="5" width="4" height="14" rx="1.2" />
       <rect x="13.5" y="5" width="4" height="14" rx="1.2" />
     </svg>
@@ -167,7 +142,7 @@ function ReplayIcon(): React.JSX.Element {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="h-5 w-5"
+      className="h-4 w-4"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.8"
@@ -185,7 +160,7 @@ function ForwardIcon(): React.JSX.Element {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="h-5 w-5"
+      className="h-4 w-4"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.8"

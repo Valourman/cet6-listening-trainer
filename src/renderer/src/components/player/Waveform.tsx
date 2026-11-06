@@ -5,7 +5,7 @@ import type { PeaksPayload } from '@shared/types/domain'
 import { playerEngine } from '../../lib/player-engine'
 import { usePlayerStore } from '../../stores/player.store'
 
-const WAVE_COLOR = '#cbd5e1'
+const WAVE_COLOR = '#d3d8e2'
 const PROGRESS_COLOR = '#4a6cf7'
 const LOOP_REGION_ID = 'ab-loop'
 /** 状态回写节流：10Hz 足够进度条和歌词高亮，再高就是白烧 CPU */
@@ -80,15 +80,17 @@ export default function Waveform({
     const ws = WaveSurfer.create({
       container,
       url,
-      height: 96,
+      height: 76,
       waveColor: WAVE_COLOR,
       progressColor: PROGRESS_COLOR,
       cursorColor: PROGRESS_COLOR,
       cursorWidth: 2,
-      barWidth: 2,
-      barGap: 1,
-      barRadius: 2,
-      normalize: true,
+      // 5px 一节：800 个峰值塞进 640px 会糊成实心条码，拉开才有包络感
+      barWidth: 3,
+      barGap: 2,
+      barRadius: 1.5,
+      // 关掉自动归一化，安静段就该看起来安静
+      normalize: false,
       // 有缓存就先把图渲出来，省掉整段解码的等待
       ...(peakSeries ? { peaks: [peakSeries] } : {}),
       ...(peakSeries && knownDurationMs > 0 ? { duration: knownDurationMs / 1000 } : {}),
@@ -199,17 +201,17 @@ export default function Waveform({
     <div className="relative">
       <div
         ref={containerRef}
-        className={`min-h-24 w-full overflow-hidden rounded-lg bg-slate-50 ${
+        className={`min-h-20 w-full overflow-hidden rounded-ctl bg-surface-sunken ${
           phase === 'error' ? 'opacity-30' : ''
         }`}
       />
 
       {phase === 'loading' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 rounded-lg bg-slate-50/85">
-          <div className="text-xs text-slate-500">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-ctl bg-surface-sunken/90">
+          <div className="text-[12px] text-ink-3">
             正在解析音频波形{percent > 0 ? ` ${percent}%` : '…'}
           </div>
-          <div className="h-1 w-40 overflow-hidden rounded-full bg-slate-200">
+          <div className="h-1 w-40 overflow-hidden rounded-full bg-line-strong">
             <div
               className="h-full rounded-full bg-brand-500 transition-[width] duration-150"
               style={{ width: `${Math.max(percent, 6)}%` }}

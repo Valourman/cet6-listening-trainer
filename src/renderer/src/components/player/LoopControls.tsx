@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
-import { formatClock, formatSpan } from '../../lib/format'
+import { formatClock } from '../../lib/format'
+import { Button } from '../ui'
+import { cn } from '../../lib/cn'
 
 /**
  * A-B 复读控制。
@@ -33,61 +35,55 @@ export default function LoopControls(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <span className="text-xs font-medium text-slate-500">A-B 复读</span>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <span className="mr-1 text-[11px] text-ink-3">A-B 复读</span>
 
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="subtle"
         onClick={markA}
         title="设 A 点（快捷键 [）"
-        className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-brand-500 hover:text-brand-600"
       >
-        设 A <span className="ml-0.5 font-mono text-[10px] text-slate-400">[</span>
-      </button>
+        设 A
+        <span className="font-mono text-[11px] text-ink-4">[</span>
+      </Button>
 
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="subtle"
         onClick={markB}
         disabled={anchorMs === null}
         title={anchorMs === null ? '请先设 A 点' : '设 B 点（快捷键 ]）'}
-        className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-brand-500 hover:text-brand-600 disabled:cursor-not-allowed disabled:border-slate-100 disabled:text-slate-300"
       >
-        设 B <span className="ml-0.5 font-mono text-[10px] text-slate-400">]</span>
-      </button>
+        设 B
+        <span className="font-mono text-[11px] text-ink-4">]</span>
+      </Button>
 
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="ghost"
         onClick={clear}
         disabled={anchorMs === null && loopRegion === null}
         title="清除 A-B（快捷键 Esc）"
-        className="rounded-md px-2 py-1 text-xs text-slate-400 transition-colors hover:text-red-500 disabled:cursor-not-allowed disabled:text-slate-200"
       >
         清除
-      </button>
+      </Button>
 
-      <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-slate-500">
-        <span>
-          A <span className={anchorMs === null ? 'text-slate-300' : 'text-slate-800'}>
-            {anchorMs === null ? '--:--' : formatClock(anchorMs)}
-          </span>
-        </span>
-        <span>
-          B{' '}
-          <span className={loopRegion ? 'text-slate-800' : 'text-slate-300'}>
-            {loopRegion ? formatClock(loopRegion.endMs) : '--:--'}
-          </span>
-        </span>
-        {loopRegion && (
-          <span className="rounded bg-brand-50 px-1.5 py-0.5 text-brand-600">
-            {formatSpan(loopRegion.endMs - loopRegion.startMs)}
-          </span>
-        )}
-      </div>
-
-      {hint && <span className="text-xs text-amber-600">{hint}</span>}
+      {hint && <span className="text-[11px] text-warn">{hint}</span>}
       {!loopRegion && anchorMs !== null && !hint && (
-        <span className="text-xs text-slate-400">A 点已打，播放到终点再设 B</span>
+        <span className="text-[11px] text-ink-4">A 点已打，播放到终点再设 B</span>
       )}
+
+      <span
+        className={cn(
+          'ml-auto shrink-0 text-[11px] tnum',
+          anchorMs === null ? 'text-ink-4' : 'text-ink-3'
+        )}
+      >
+        A {anchorMs === null ? '—' : formatClock(anchorMs)}
+        <span className="mx-1.5 text-ink-4">→</span>
+        B {loopRegion ? formatClock(loopRegion.endMs) : '—'}
+      </span>
     </div>
   )
 }

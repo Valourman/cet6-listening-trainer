@@ -1,4 +1,5 @@
 import type { SectionGroup } from '@shared/types/domain'
+import { Badge, Card } from '../ui'
 
 /**
  * 题目只读列表。M2 阶段不做作答交互（答题卡、选项选中、判分都在 M3），
@@ -9,68 +10,58 @@ export default function QuestionList({ sections }: { sections: SectionGroup[] })
 
   if (total === 0) {
     return (
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <p className="text-sm text-slate-500">这套试卷还没有题目数据</p>
-      </section>
+      <Card>
+        <p className="text-[13px] text-ink-2">这套试卷还没有题目数据</p>
+      </Card>
     )
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-baseline justify-between border-b border-slate-100 px-5 py-3">
-        <h2 className="text-sm font-semibold text-slate-800">题目</h2>
-        <span className="text-xs text-slate-400">共 {total} 题 · 本阶段仅展示，作答在 M3</span>
+    <Card flush>
+      <div className="flex items-baseline justify-between border-b border-line px-5 py-3">
+        <h2 className="text-[13px] font-medium text-ink">题目</h2>
+        <span className="tnum text-[11px] text-ink-3">共 {total} 题</span>
       </div>
 
-      <div className="divide-y divide-slate-100">
+      <div>
         {sections
           .filter((section) => section.questions.length > 0)
           .map((section) => (
-            <div key={section.code} className="px-5 py-4">
-              <div className="mb-3 flex items-center gap-2">
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                  {section.code}
-                </span>
-                <h3 className="text-xs font-semibold tracking-wide text-slate-500">
-                  {section.title}
-                </h3>
-                <span className="text-[11px] text-slate-300">
+            <div key={section.code} className="border-b border-line px-5 py-4 last:border-0">
+              <div className="flex items-center gap-2">
+                <Badge>{section.code}</Badge>
+                <h3 className="text-[13px] text-ink-2">{section.title}</h3>
+                <span className="ml-auto tnum text-[11px] text-ink-3">
                   {section.questions[0]?.qNo}–{section.questions[section.questions.length - 1]?.qNo}
                 </span>
               </div>
 
-              <ol className="grid gap-x-8 gap-y-4 md:grid-cols-2">
-                {section.questions.map((question) => (
-                  <li key={question.id}>
-                    <div className="flex gap-2">
-                      <span className="mt-px w-6 shrink-0 text-right font-mono text-xs font-semibold text-slate-400">
-                        {question.qNo}
-                      </span>
-                      <div className="min-w-0">
-                        {question.stem ? (
-                          <p className="selectable text-sm leading-relaxed text-slate-800">
-                            {question.stem}
-                          </p>
-                        ) : (
-                          <p className="text-xs italic text-slate-300">
-                            题干在音频中朗读，试卷不印出
-                          </p>
-                        )}
+              {/* 每节说一次就够，不必在 25 道题下重复同一句话 */}
+              <p className="mt-1.5 text-[11px] text-ink-4">题干在音频中朗读，试卷不印出</p>
 
-                        <ul className="mt-1.5 space-y-1">
-                          {question.options.map((option) => (
-                            <li
-                              key={option.label}
-                              className="selectable flex gap-1.5 text-[13px] leading-relaxed text-slate-600"
-                            >
-                              <span className="shrink-0 font-mono text-slate-400">
-                                {option.label}.
-                              </span>
-                              <span>{option.content}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+              <ol className="mt-3 space-y-4">
+                {section.questions.map((question) => (
+                  <li key={question.id} className="flex gap-3">
+                    <span className="w-5 shrink-0 pt-0.5 font-mono text-[11px] tnum text-ink-3">
+                      {question.qNo}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      {question.stem && (
+                        <p className="selectable mb-1 text-[13px] leading-[1.6] text-ink">
+                          {question.stem}
+                        </p>
+                      )}
+                      <ul className="space-y-0.5">
+                        {question.options.map((option) => (
+                          <li
+                            key={option.label}
+                            className="selectable flex gap-2 text-[12px] leading-[1.7] text-ink-2"
+                          >
+                            <span className="shrink-0 font-mono text-ink-4">{option.label}</span>
+                            <span>{option.content}</span>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   </li>
                 ))}
@@ -78,6 +69,6 @@ export default function QuestionList({ sections }: { sections: SectionGroup[] })
             </div>
           ))}
       </div>
-    </section>
+    </Card>
   )
 }

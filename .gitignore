@@ -48,3 +48,8 @@ scripts/.venv/
 __pycache__/
 *.pyc
 *.pyo
+
+# 截图工具产物
+_*.png
+_*.cjs
+*.png
