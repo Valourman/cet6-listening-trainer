@@ -1,13 +1,7 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
-import { existsSync } from 'node:fs'
-import { IPC } from '../shared/ipc-channels'
-import type { AppHealth } from '../shared/types/domain'
-
-/** 素材根目录：开发期指向仓库内 assets/raw/cet6，打包后指向用户数据目录 */
-const ASSETS_ROOT = app.isPackaged
-  ? join(app.getPath('userData'), 'assets')
-  : join(app.getAppPath(), 'assets', 'raw', 'cet6')
+import { getDb } from './db'
+import { registerAllIpc } from './ipc'
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -42,25 +36,15 @@ function createWindow(): void {
   }
 }
 
-function registerIpc(): void {
-  ipcMain.handle(IPC.APP_HEALTH, (): AppHealth => {
-    return {
-      ok: true,
-      appVersion: app.getVersion(),
-      electronVersion: process.versions.electron,
-      nodeVersion: process.versions.node,
-      platform: process.platform,
-      dbReady: false,
-      paperCount: 0,
-      assetsRoot: ASSETS_ROOT,
-      assetsRootExists: existsSync(ASSETS_ROOT),
-      timestamp: new Date().toISOString()
-    }
-  })
-}
-
 app.whenReady().then(() => {
-  registerIpc()
+  // 先建连接跑迁移，再注册 IPC / 建窗口：渲染进程一挂载就会调 paper:list
+  try {
+    getDb()
+  } catch (error) {
+    console.error('[main] 数据库初始化失败，应用以降级模式启动：', error)
+  }
+
+  registerAllIpc()
   createWindow()
 
   app.on('activate', () => {

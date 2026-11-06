@@ -1,0 +1,42 @@
+/**
+ * IPC 错误包装。
+ *
+ * Electron 把主进程抛出的异常序列化到渲染进程时只保留 message，
+ * 因此业务错误必须自己带前缀，渲染进程侧按前缀还原成结构化错误。
+ * 约定见 docs/03-接口契约.md §3：
+ *   [NOT_FOUND] 试卷 12 不存在
+ *   [VALIDATION] paperId 必须为正整数
+ *   [DB] database is locked
+ */
+
+export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'DB' | 'UNKNOWN'
+
+export class IpcFailure extends Error {
+  readonly code: IpcErrorCode
+
+  constructor(code: IpcErrorCode, message: string) {
+    super(`[${code}] ${message}`)
+    this.name = 'IpcFailure'
+    this.code = code
+  }
+}
+
+/** 抛出带前缀的业务错误（返回 never，便于在主流程里直接中断） */
+export function ipcFail(code: IpcErrorCode, message: string): never {
+  throw new IpcFailure(code, message)
+}
+
+function toFailure(error: unknown, fallback: IpcErrorCode): IpcFailure {
+  if (error instanceof IpcFailure) return error
+  const message = error instanceof Error ? error.message : String(error)
+  return new IpcFailure(fallback, message)
+}
+
+/** 包装 handler 主体：未分类异常统一按 fallback 归类（默认 DB） */
+export function guard<T>(fn: () => T, fallback: IpcErrorCode = 'DB'): T {
+  try {
+    return fn()
+  } catch (error) {
+    throw toFailure(error, fallback)
+  }
+}

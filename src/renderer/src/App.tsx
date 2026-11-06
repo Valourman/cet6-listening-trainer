@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { AppHealth } from '@shared/types/domain'
+import type { AppHealth, PaperSummary } from '@shared/types/domain'
+import { call } from './lib/ipc'
 
 const MILESTONES = [
   { id: 'M0', name: '工程底座', desc: '三层进程接线、类型契约、构建链路', done: true },
@@ -21,15 +22,33 @@ function Row({ label, value }: { label: string; value: string }): React.JSX.Elem
   )
 }
 
+function formatDuration(durationMs: number | null): string {
+  if (durationMs === null || durationMs <= 0) return '—'
+  return `${Math.round(durationMs / 60000)} 分钟`
+}
+
+function paperLabel(paper: PaperSummary): string {
+  return `${paper.year}年${paper.month}月 第${paper.setNo}套`
+}
+
 export default function App(): React.JSX.Element {
   const [health, setHealth] = useState<AppHealth | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const [papers, setPapers] = useState<PaperSummary[] | null>(null)
+  const [papersError, setPapersError] = useState<string | null>(null)
 
   useEffect(() => {
     window.api
       .health()
       .then(setHealth)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+
+  useEffect(() => {
+    call(() => window.api.paper.list())
+      .then(setPapers)
+      .catch((e: unknown) => setPapersError(e instanceof Error ? e.message : String(e)))
   }, [])
 
   return (
@@ -71,7 +90,8 @@ export default function App(): React.JSX.Element {
                 <Row label="Electron" value={health.electronVersion} />
                 <Row label="Node" value={health.nodeVersion} />
                 <Row label="平台" value={health.platform} />
-                <Row label="数据库" value={health.dbReady ? '已初始化' : '未初始化（M1 待接入）'} />
+                <Row label="数据库" value={health.dbReady ? '已初始化' : '未初始化'} />
+                <Row label="试卷数量" value={String(health.paperCount)} />
                 <Row label="素材目录" value={health.assetsRoot} />
                 <Row label="素材目录存在" value={health.assetsRootExists ? '是' : '否'} />
               </div>
@@ -103,6 +123,74 @@ export default function App(): React.JSX.Element {
             </ol>
           </section>
         </div>
+
+        <section className="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-3 flex items-baseline justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-800">试卷列表</h2>
+              <p className="mt-0.5 text-xs text-slate-400">数据来自 SQLite，经 paper:list 通道返回</p>
+            </div>
+            {papers && papers.length > 0 && (
+              <span className="shrink-0 text-xs text-slate-400">共 {papers.length} 套</span>
+            )}
+          </div>
+
+          {papersError && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+              加载失败：{papersError}
+            </div>
+          )}
+
+          {!papersError && papers === null && (
+            <div className="py-8 text-center text-sm text-slate-400">加载中…</div>
+          )}
+
+          {!papersError && papers !== null && papers.length === 0 && (
+            <div className="rounded-lg border border-dashed border-slate-200 px-4 py-10 text-center">
+              <p className="text-sm text-slate-500">尚未导入试卷</p>
+              <p className="mt-1.5 text-xs text-slate-400">
+                执行{' '}
+                <code className="rounded bg-slate-100 px-1 py-0.5 font-mono">npm run ingest</code>{' '}
+                导入真题素材
+              </p>
+            </div>
+          )}
+
+          {!papersError && papers !== null && papers.length > 0 && (
+            <ul className="divide-y divide-slate-100">
+              {papers.map((paper) => (
+                <li
+                  key={paper.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-800">{paperLabel(paper)}</div>
+                    <div className="mt-0.5 truncate text-xs text-slate-400" title={paper.title}>
+                      {paper.title}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
+                    <span className="rounded-md bg-slate-100 px-2 py-1">
+                      {paper.questionCount} 题
+                    </span>
+                    <span className="rounded-md bg-slate-100 px-2 py-1">
+                      {formatDuration(paper.durationMs)}
+                    </span>
+                    <span
+                      className={`rounded-md px-2 py-1 ${
+                        paper.lastScore === null
+                          ? 'bg-slate-100 text-slate-400'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      最近得分 {paper.lastScore === null ? '—' : paper.lastScore.toFixed(1)}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <p className="mt-6 text-xs text-slate-400">
           下一步：执行 <code className="rounded bg-slate-200/70 px-1 py-0.5">npm install</code> 后运行{' '}

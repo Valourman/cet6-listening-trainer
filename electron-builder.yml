@@ -13,6 +13,9 @@ files:
 
 # 音频等大体积素材不打进安装包，首次启动时由导入向导从本地目录挂载
 extraResources:
+  # 迁移 SQL 必须随包分发，运行时从 process.resourcesPath/migrations 读取
+  - from: src/main/db/migrations
+    to: migrations
   - from: resources/seed
     to: seed
     filter:

@@ -18,6 +18,12 @@ data/
 assets/raw/
 !assets/raw/.gitkeep
 
+# 派生数据：归一化音频、波形峰值、对齐结果，均可由脚本重建
+assets/processed/
+
+# 脚本临时产物
+.tmp-test/
+
 # 环境变量与密钥
 .env
 .env.*
@@ -36,3 +42,9 @@ desktop.ini
 # 日志
 *.log
 npm-debug.log*
+
+# Python（ASR 对齐脚本用，venv 里有上万个文件，绝不入库）
+scripts/.venv/
+__pycache__/
+*.pyc
+*.pyo

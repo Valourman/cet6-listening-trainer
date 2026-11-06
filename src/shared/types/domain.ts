@@ -7,6 +7,33 @@ export type QuestionType = 'long_conversation' | 'passage' | 'lecture'
 
 export type AttemptMode = 'mock' | 'practice' | 'review'
 
+/** 题干来源：printed 原卷印出 / asr 语音识别生成 / null 无题干 */
+export type StemSource = 'printed' | 'asr'
+
+export type OptionLabel = 'A' | 'B' | 'C' | 'D'
+
+/** 错题掌握度：0 未掌握 / 1 模糊 / 2 已掌握 */
+export type MasteredLevel = 0 | 1 | 2
+
+export interface OptionItem {
+  label: string
+  content: string
+}
+
+/** 各 Section 的展示标题，主进程分组与渲染进程标题共用一份 */
+export const SECTION_TITLES: Record<SectionCode, string> = {
+  A: 'Section A 长对话',
+  B: 'Section B 听力篇章',
+  C: 'Section C 讲座讲话'
+}
+
+/** Section 与题型的固定对应关系 */
+export const SECTION_QUESTION_TYPE: Record<SectionCode, QuestionType> = {
+  A: 'long_conversation',
+  B: 'passage',
+  C: 'lecture'
+}
+
 export interface PaperSummary {
   id: number
   year: number
@@ -15,8 +42,210 @@ export interface PaperSummary {
   title: string
   questionCount: number
   durationMs: number | null
-  /** 该卷最近一次作答得分（0-248.5），未做过为 null */
+  /** 该卷最近一次已提交作答的估算分（0-248.5），未做过为 null */
   lastScore: number | null
+  /** 该卷已提交的作答次数 */
+  attemptCount: number
+}
+
+export interface PaperDetail {
+  paper: PaperSummary
+  audio: AudioAssetInfo | null
+  sections: SectionGroup[]
+}
+
+export interface AudioAssetInfo {
+  id: number
+  /** 绝对路径，渲染进程直接交给 wavesurfer */
+  absolutePath: string
+  durationMs: number
+  peaks: number[] | null
+}
+
+export interface SectionGroup {
+  code: SectionCode
+  /** 如 'Section A 长对话' */
+  title: string
+  questions: QuestionDetail[]
+  transcripts: TranscriptLine[]
+}
+
+export interface QuestionDetail {
+  id: number
+  qNo: number
+  type: QuestionType
+  /** CET6 听力题干只在音频中朗读，试卷只印选项，故可为 null */
+  stem: string | null
+  /** 题干来源：printed 原卷印出 / asr 语音识别生成 / null 无题干 */
+  stemSource: StemSource | null
+  options: OptionItem[]
+  audioStartMs: number | null
+  audioEndMs: number | null
+  /** 注意：作答前不下发 answerLabel，防止 DevTools 偷看 */
+}
+
+export interface TranscriptLine {
+  id: number
+  seq: number
+  speaker: string | null
+  textEn: string
+  textZh: string | null
+  startMs: number
+  endMs: number
+  questionId: number | null
+}
+
+// ---- 作答与评分 ----
+
+export interface SubmitAnswer {
+  questionId: number
+  selectedLabel: OptionLabel | null
+  timeSpentMs: number
+  flagged: boolean
+}
+
+export interface AttemptResult {
+  attemptId: number
+  paperId: number
+  mode: AttemptMode
+  durationMs: number
+  totalCount: number
+  correctCount: number
+  /** 估算分 0–248.5，UI 必须标注「估算」 */
+  scaledScore: number
+  /** 分项统计 */
+  sectionStats: {
+    code: SectionCode
+    total: number
+    correct: number
+  }[]
+  items: AttemptResultItem[]
+}
+
+export interface AttemptResultItem {
+  questionId: number
+  qNo: number
+  selectedLabel: string | null
+  answerLabel: string
+  isCorrect: boolean
+  explanation: string | null
+}
+
+// ---- 错题本 ----
+
+export interface WrongBookQuery {
+  mastered?: MasteredLevel
+  tag?: string
+  section?: SectionCode
+  limit?: number
+  offset?: number
+}
+
+export interface WrongBookItem {
+  questionId: number
+  qNo: number
+  paperTitle: string
+  section: SectionCode
+  stem: string | null
+  options: OptionItem[]
+  answerLabel: string
+  wrongCount: number
+  lastWrongAt: string
+  mastered: MasteredLevel
+  note: string | null
+  tags: string[]
+}
+
+// ---- 生词本 ----
+
+export interface VocabAddInput {
+  word: string
+  definition: string
+  phonetic?: string | null
+  sourceQuestionId?: number | null
+}
+
+export interface VocabItem {
+  id: number
+  word: string
+  phonetic: string | null
+  definition: string
+  sourceQuestionId: number | null
+  srsEase: number
+  srsIntervalDays: number
+  srsReps: number
+  srsDueAt: string | null
+  createdAt: string
+}
+
+// ---- 统计 ----
+
+export type StatsRange = '7d' | '30d' | '90d' | 'all'
+
+export interface StatsOverview {
+  totalAttempts: number
+  totalStudyMs: number
+  streakDays: number
+  accuracyTrend: { date: string; accuracy: number; count: number }[]
+  sectionAccuracy: { code: SectionCode; accuracy: number; total: number }[]
+  typeAccuracy: { type: QuestionType; accuracy: number; total: number }[]
+  wrongByTag: { tag: string; count: number }[]
+}
+
+// ---- 导入（Repository 入参） ----
+
+export interface PaperUpsertInput {
+  paper: {
+    year: number
+    month: number
+    setNo?: number
+    title: string
+    level?: string
+    totalQuestions?: number
+    durationMs?: number | null
+    sourceUrl?: string | null
+  }
+  audio?: AudioUpsertInput | null
+  questions: QuestionUpsertInput[]
+  transcripts: TranscriptUpsertInput[]
+}
+
+export interface AudioUpsertInput {
+  /** 相对 assetsRoot 的路径 */
+  filePath: string
+  format: string
+  durationMs: number
+  sampleRate?: number | null
+  channels?: number | null
+  byteSize?: number | null
+  checksum?: string | null
+  peaks?: number[] | null
+}
+
+export interface QuestionUpsertInput {
+  section: SectionCode
+  qNo: number
+  type: QuestionType
+  stem?: string | null
+  stemSource?: StemSource | null
+  audioStartMs?: number | null
+  audioEndMs?: number | null
+  answerLabel: string
+  explanation?: string | null
+  difficulty?: number | null
+  options: OptionItem[]
+}
+
+export interface TranscriptUpsertInput {
+  section: SectionCode
+  seq: number
+  speaker?: string | null
+  textEn: string
+  textZh?: string | null
+  startMs: number
+  endMs: number
+  /** 归属题号（同卷内），导入时解析为 question_id */
+  qNo?: number | null
 }
 
 export interface AppHealth {
