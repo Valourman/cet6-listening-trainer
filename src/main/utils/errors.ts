@@ -6,10 +6,11 @@
  * 约定见 docs/03-接口契约.md §3：
  *   [NOT_FOUND] 试卷 12 不存在
  *   [VALIDATION] paperId 必须为正整数
+ *   [CONFLICT] 该作答已提交
  *   [DB] database is locked
  */
 
-export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'DB' | 'UNKNOWN'
+export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT' | 'DB' | 'UNKNOWN'
 
 export class IpcFailure extends Error {
   readonly code: IpcErrorCode

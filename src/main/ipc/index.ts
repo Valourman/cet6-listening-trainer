@@ -1,4 +1,5 @@
 import { registerAppIpc } from './app.ipc'
+import { registerAttemptIpc } from './attempt.ipc'
 import { registerPaperIpc } from './paper.ipc'
 
 /**
@@ -7,4 +8,5 @@ import { registerPaperIpc } from './paper.ipc'
 export function registerAllIpc(): void {
   registerAppIpc()
   registerPaperIpc()
+  registerAttemptIpc()
 }
