@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { AppHealth, PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import PlayerPage from './pages/PlayerPage'
@@ -49,14 +49,24 @@ export default function App(): React.JSX.Element {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
   }, [])
 
-  useEffect(() => {
+  const loadPapers = useCallback(() => {
     call(() => window.api.paper.list())
       .then(setPapers)
       .catch((e: unknown) => setPapersError(e instanceof Error ? e.message : String(e)))
   }, [])
 
+  useEffect(() => {
+    loadPapers()
+  }, [loadPapers])
+
+  // 交卷会改变该卷的「最近得分」，回到列表时必须重拉，否则显示的还是进卷前的旧值
+  const backToList = useCallback(() => {
+    setActivePaperId(null)
+    loadPapers()
+  }, [loadPapers])
+
   if (activePaperId !== null) {
-    return <PlayerPage paperId={activePaperId} onBack={() => setActivePaperId(null)} />
+    return <PlayerPage paperId={activePaperId} onBack={backToList} />
   }
 
   return (

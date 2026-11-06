@@ -215,6 +215,18 @@ describe('AttemptRepository — 交卷主链路', () => {
       /\[CONFLICT\]/
     )
 
+    // 必须是 IpcFailure 实例且 code 为 CONFLICT。
+    // 若这里退化成带前缀的普通 Error，IPC 层 guard 会再包一层 [DB]，
+    // 渲染进程拿到的消息变成 `[DB] [CONFLICT] ...`，就无法按 code 判定。
+    let thrown: unknown
+    try {
+      attemptRepo.submit(firstAttemptId, buildAnswers(questions))
+    } catch (error) {
+      thrown = error
+    }
+    expect((thrown as { code?: string }).code).toBe('CONFLICT')
+    expect((thrown as Error).message.startsWith('[CONFLICT]')).toBe(true)
+
     expect(countRows(`SELECT COUNT(*) AS cnt FROM wrong_book`)).toBe(9)
     const wrongIds = questions.filter((q) => WRONG.has(q.q_no)).map((q) => q.id)
     for (const id of wrongIds) expect(wrongCountOf(id)).toBe(1)

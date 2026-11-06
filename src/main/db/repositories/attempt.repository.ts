@@ -66,11 +66,14 @@ interface ResultRow {
 }
 
 /**
- * `[CONFLICT]` 不在 utils/errors 的 IpcErrorCode 枚举内（那份枚举是 M0 定稿的公共契约），
- * 这里直接抛带前缀的普通 Error；IPC 层的 guardAttempt 会识别前缀原样透传。
+ * 已提交的作答不可重复提交，否则 wrong_book.wrong_count 会被重复累加。
+ *
+ * 必须用 `ipcFail` 抛 `IpcFailure` 实例而不是带前缀的普通 Error：
+ * IPC 层的 `guard` 只对 `IpcFailure` 原样透传，普通 Error 会被再包一层 `[DB]`，
+ * 渲染进程拿到的就变成 `[DB] [CONFLICT] ...`，无法按 code 判定。
  */
 function conflict(message: string): never {
-  throw new Error(`[CONFLICT] ${message}`)
+  return ipcFail('CONFLICT', message)
 }
 
 function toSection(raw: string): SectionCode {
