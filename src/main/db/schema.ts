@@ -102,6 +102,8 @@ export const transcripts = sqliteTable(
     textZh: text('text_zh'),
     startMs: integer('start_ms').notNull(),
     endMs: integer('end_ms').notNull(),
+    // 时间戳可信度：1 = 来自词级强制对齐；0 = 纯插值（误差秒级），不得用于卡拉 OK 高亮
+    aligned: integer('aligned').notNull().default(1),
     questionId: integer('question_id').references(() => questions.id, { onDelete: 'set null' })
   },
   (t) => [

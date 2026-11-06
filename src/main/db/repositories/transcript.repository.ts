@@ -21,9 +21,10 @@ interface TranscriptRow {
   start_ms: number
   end_ms: number
   question_id: number | null
+  aligned: number
 }
 
-const COLUMNS = `id, seq, speaker, text_en, text_zh, start_ms, end_ms, question_id`
+const COLUMNS = `id, seq, speaker, text_en, text_zh, start_ms, end_ms, question_id, aligned`
 
 function mapRow(row: TranscriptRow): TranscriptLine {
   return {
@@ -34,7 +35,8 @@ function mapRow(row: TranscriptRow): TranscriptLine {
     textZh: row.text_zh,
     startMs: row.start_ms,
     endMs: row.end_ms,
-    questionId: row.question_id
+    questionId: row.question_id,
+    aligned: row.aligned === 0 ? 0 : 1
   }
 }
 

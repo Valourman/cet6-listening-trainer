@@ -1,5 +1,8 @@
 /**
- * 音频归一化（docs/06 §2.1）：44.1kHz / 单声道 / mp3 128kbps + loudnorm。
+ * 音频归一化（docs/06 §2.1）：44.1kHz / 单声道 / mp3 64kbps + loudnorm。
+ *
+ * 码率说明：原始素材是 24kbps 的 AAC，转 128kbps 属于纯膨胀（体积 5.5 倍、音质零提升）。
+ * 64kbps 单声道对语音足够，29 套合计约 360MB 而不是 725MB。
  *
  * 用法：
  *   npx tsx scripts/audio/normalize.ts                 # 处理 assets/raw/cet6 下全部整套卷
@@ -60,7 +63,7 @@ export function normalizeAudio(srcPath: string, force = false): NormalizeResult 
       '-c:a',
       'libmp3lame',
       '-b:a',
-      '128k',
+      '64k',
       '-af',
       LOUDNORM,
       out

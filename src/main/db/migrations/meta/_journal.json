@@ -8,6 +8,13 @@
       "when": 1793972666263,
       "tag": "0000_lethal_moondragon",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1793975772079,
+      "tag": "0001_confused_stranger",
+      "breakpoints": true
     }
   ]
 }

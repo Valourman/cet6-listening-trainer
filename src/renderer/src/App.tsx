@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AppHealth, PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
+import PlayerPage from './pages/PlayerPage'
 
 const MILESTONES = [
   { id: 'M0', name: '工程底座', desc: '三层进程接线、类型契约、构建链路', done: true },
@@ -38,6 +39,9 @@ export default function App(): React.JSX.Element {
   const [papers, setPapers] = useState<PaperSummary[] | null>(null)
   const [papersError, setPapersError] = useState<string | null>(null)
 
+  // 视图切换用最朴素的 state：本阶段只有「列表 / 播放器」两屏，不值得引路由
+  const [activePaperId, setActivePaperId] = useState<number | null>(null)
+
   useEffect(() => {
     window.api
       .health()
@@ -50,6 +54,10 @@ export default function App(): React.JSX.Element {
       .then(setPapers)
       .catch((e: unknown) => setPapersError(e instanceof Error ? e.message : String(e)))
   }, [])
+
+  if (activePaperId !== null) {
+    return <PlayerPage paperId={activePaperId} onBack={() => setActivePaperId(null)} />
+  }
 
   return (
     <div className="min-h-full bg-slate-50 px-8 py-10 text-slate-900">
@@ -159,33 +167,41 @@ export default function App(): React.JSX.Element {
           {!papersError && papers !== null && papers.length > 0 && (
             <ul className="divide-y divide-slate-100">
               {papers.map((paper) => (
-                <li
-                  key={paper.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-800">{paperLabel(paper)}</div>
-                    <div className="mt-0.5 truncate text-xs text-slate-400" title={paper.title}>
-                      {paper.title}
+                <li key={paper.id}>
+                  <button
+                    type="button"
+                    onClick={() => setActivePaperId(paper.id)}
+                    className="group flex w-full flex-wrap items-center justify-between gap-3 py-3 text-left transition-colors hover:bg-slate-50"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-800 group-hover:text-brand-600">
+                        {paperLabel(paper)}
+                      </div>
+                      <div className="mt-0.5 truncate text-xs text-slate-400" title={paper.title}>
+                        {paper.title}
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
-                    <span className="rounded-md bg-slate-100 px-2 py-1">
-                      {paper.questionCount} 题
-                    </span>
-                    <span className="rounded-md bg-slate-100 px-2 py-1">
-                      {formatDuration(paper.durationMs)}
-                    </span>
-                    <span
-                      className={`rounded-md px-2 py-1 ${
-                        paper.lastScore === null
-                          ? 'bg-slate-100 text-slate-400'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      最近得分 {paper.lastScore === null ? '—' : paper.lastScore.toFixed(1)}
-                    </span>
-                  </div>
+                    <div className="flex shrink-0 items-center gap-2 text-xs text-slate-500">
+                      <span className="rounded-md bg-slate-100 px-2 py-1">
+                        {paper.questionCount} 题
+                      </span>
+                      <span className="rounded-md bg-slate-100 px-2 py-1">
+                        {formatDuration(paper.durationMs)}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-1 ${
+                          paper.lastScore === null
+                            ? 'bg-slate-100 text-slate-400'
+                            : 'bg-emerald-50 text-emerald-700'
+                        }`}
+                      >
+                        最近得分 {paper.lastScore === null ? '—' : paper.lastScore.toFixed(1)}
+                      </span>
+                      <span className="text-slate-300 transition-colors group-hover:text-brand-500">
+                        ›
+                      </span>
+                    </div>
+                  </button>
                 </li>
               ))}
             </ul>

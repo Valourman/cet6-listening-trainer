@@ -30,6 +30,8 @@ def main() -> int:
     parser.add_argument("--language", default="en")
     parser.add_argument("--beam-size", type=int, default=5)
     parser.add_argument("--no-vad", action="store_true", help="关闭 VAD 过滤")
+    parser.add_argument("--cpu-threads", type=int, default=0, help="CPU 线程数，0 表示由 ctranslate2 决定")
+    parser.add_argument("--no-words", action="store_true", help="不输出词级时间戳（更快）")
     parser.add_argument("--limit-sec", type=float, default=0, help="只转写前 N 秒（调试用）")
     args = parser.parse_args()
 
@@ -49,7 +51,10 @@ def main() -> int:
 
     print(f"加载模型 {args.model} ({args.device}/{args.compute_type}) …", flush=True)
     t0 = time.time()
-    model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
+    kwargs = {}
+    if args.cpu_threads > 0:
+        kwargs["cpu_threads"] = args.cpu_threads
+    model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type, **kwargs)
     print(f"模型就绪，耗时 {time.time() - t0:.1f}s", flush=True)
 
     t1 = time.time()
@@ -60,12 +65,13 @@ def main() -> int:
         vad_filter=not args.no_vad,
         vad_parameters={"min_silence_duration_ms": 300},
         condition_on_previous_text=False,
-        word_timestamps=False,
+        word_timestamps=not args.no_words,
     )
 
     total = info.duration or 0
     limit = args.limit_sec or total
     segments: list[dict] = []
+    words: list[dict] = []
     last_report = 0.0
 
     for seg in segments_iter:
@@ -83,11 +89,25 @@ def main() -> int:
                 "noSpeechProb": round(float(seg.no_speech_prob), 4),
             }
         )
+        for w in seg.words or []:
+            token = w.word.strip()
+            if not token:
+                continue
+            words.append(
+                {
+                    "word": token,
+                    "startMs": int(round(w.start * 1000)),
+                    "endMs": int(round(w.end * 1000)),
+                }
+            )
         now = time.time()
         if now - last_report > 5:
             last_report = now
             pct = (seg.end / total * 100) if total else 0
-            print(f"  {seg.end:7.1f}s / {total:.0f}s ({pct:5.1f}%) 段数 {len(segments)}", flush=True)
+            print(
+                f"  {seg.end:7.1f}s / {total:.0f}s ({pct:5.1f}%) 段 {len(segments)} 词 {len(words)}",
+                flush=True,
+            )
 
     elapsed = time.time() - t1
     payload = {
@@ -100,11 +120,12 @@ def main() -> int:
         "elapsedSec": round(elapsed, 1),
         "realtimeFactor": round(elapsed / total, 3) if total else None,
         "segments": segments,
+        "words": words,
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
-    print(f"\n完成：{len(segments)} 段，用时 {elapsed:.1f}s（{elapsed / total:.2f}x 实时）")
+    print(f"\n完成：{len(segments)} 段 / {len(words)} 词，用时 {elapsed:.1f}s（{elapsed / total:.2f}x 实时）")
     print(f"输出 {out}")
     return 0
 

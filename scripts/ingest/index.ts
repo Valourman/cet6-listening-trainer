@@ -13,7 +13,7 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ANSWER_LABELS, parseAnswers, TOTAL_ANSWERS, type AnswerLabel } from './parse-answers'
 import { parseQuestions, TOTAL_QUESTIONS } from './parse-questions'
-import { parseTranscript } from './parse-transcript'
+import { parseTranscript, type ParsedTranscriptLine } from './parse-transcript'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const RAW_DIR = join(ROOT, 'assets', 'raw', 'cet6')
@@ -83,7 +83,7 @@ interface IngestJson {
   paper: PaperJson
   audio: AudioJson | null
   questions: QuestionJson[]
-  transcripts: ReturnType<typeof parseTranscript>
+  transcripts: ParsedTranscriptLine[]
 }
 
 interface SetResult {
@@ -92,6 +92,8 @@ interface SetResult {
   optionCount: number
   answerCount: number
   transcriptCount: number
+  /** 去重丢掉多少句（重复块） */
+  dedupeRemoved: number
   status: 'OK' | 'SKIP' | 'FAIL'
   detail: string
 }
@@ -175,7 +177,16 @@ function validateSet(
 
 function processItem(item: ManifestItem): SetResult {
   const key = `${item.year}-${String(item.month).padStart(2, '0')}-set${item.set}`
-  const empty: SetResult = { key, qCount: 0, optionCount: 0, answerCount: 0, transcriptCount: 0, status: 'SKIP', detail: '' }
+  const empty: SetResult = {
+    key,
+    qCount: 0,
+    optionCount: 0,
+    answerCount: 0,
+    transcriptCount: 0,
+    dedupeRemoved: 0,
+    status: 'SKIP',
+    detail: '',
+  }
 
   if (item.questions_path === null || item.answers_path === null) {
     const missing = [item.questions_path === null ? '题库' : '', item.answers_path === null ? '答案' : '']
@@ -196,12 +207,21 @@ function processItem(item: ManifestItem): SetResult {
   const outOfOrder = questions.some((question, index) => index > 0 && question.lineNo < questions[index - 1].lineNo)
   if (outOfOrder) notes.push('题库题块在文件中乱序，已按题号重排')
 
-  let transcripts: ReturnType<typeof parseTranscript> = []
+  let transcripts: ParsedTranscriptLine[] = []
+  let dedupeRemoved = 0
   if (item.transcript_path !== null) {
     const transcriptFile = join(RAW_DIR, item.transcript_path)
     if (existsSync(transcriptFile)) {
-      transcripts = parseTranscript(readFileSync(transcriptFile, 'utf8'))
+      const parsed = parseTranscript(readFileSync(transcriptFile, 'utf8'))
+      transcripts = parsed.lines
+      dedupeRemoved = parsed.dedupe.removed
       if (transcripts.length === 0) notes.push('原文无可解析正文')
+      if (dedupeRemoved > 0) {
+        const detail = parsed.dedupe.blocks
+          .map((block) => `原 seq ${block.startSeq}–${block.startSeq + block.length - 1} 重复 seq ${block.similarToSeq}`)
+          .join('、')
+        notes.push(`去掉重复块 ${dedupeRemoved} 句（${detail}）`)
+      }
     } else {
       notes.push('原文文件不存在')
     }
@@ -238,6 +258,7 @@ function processItem(item: ManifestItem): SetResult {
     optionCount: payload.questions.reduce((sum, q) => sum + q.options.length, 0),
     answerCount: answers.size,
     transcriptCount: transcripts.length,
+    dedupeRemoved,
     status: errors.length > 0 ? 'FAIL' : 'OK',
     detail: [...errors, ...warnings, ...notes].filter((part) => part !== '').join('；'),
   }
@@ -271,6 +292,7 @@ function main(): void {
         optionCount: 0,
         answerCount: 0,
         transcriptCount: 0,
+        dedupeRemoved: 0,
         status: 'FAIL',
         detail: error instanceof Error ? error.message : String(error),
       })
@@ -278,10 +300,12 @@ function main(): void {
     }
   }
 
-  const columns = [15, 6, 8, 8, 10, 6]
-  const header = ['卷', '题数', '选项数', '答案数', '原文句数', '状态'].map((title, index) => padDisplay(title, columns[index]))
+  const columns = [15, 6, 8, 8, 10, 10, 6]
+  const header = ['卷', '题数', '选项数', '答案数', '原文句数', '去重句数', '状态'].map((title, index) =>
+    padDisplay(title, columns[index]),
+  )
   console.log(header.join(''))
-  console.log('-'.repeat(60))
+  console.log('-'.repeat(68))
   for (const result of results) {
     const row = [
       padDisplay(result.key, columns[0]),
@@ -289,7 +313,8 @@ function main(): void {
       padDisplay(String(result.optionCount), columns[2]),
       padDisplay(String(result.answerCount), columns[3]),
       padDisplay(String(result.transcriptCount), columns[4]),
-      padDisplay(result.status, columns[5]),
+      padDisplay(result.dedupeRemoved === 0 ? '-' : `-${result.dedupeRemoved}`, columns[5]),
+      padDisplay(result.status, columns[6]),
     ]
     console.log(row.join('') + (result.detail === '' ? '' : `  ${result.detail}`))
   }
@@ -302,7 +327,8 @@ function main(): void {
   console.log('-'.repeat(56))
   console.log(
     `合计：成功 ${ok.length} 套 / 失败 ${failed.length} 套 / 跳过 ${skipped.length} 套；` +
-      `题目 ${sum((r) => r.qCount)}、选项 ${sum((r) => r.optionCount)}、答案 ${sum((r) => r.answerCount)}、原文 ${sum((r) => r.transcriptCount)} 句`,
+      `题目 ${sum((r) => r.qCount)}、选项 ${sum((r) => r.optionCount)}、答案 ${sum((r) => r.answerCount)}、` +
+      `原文 ${sum((r) => r.transcriptCount)} 句（已去掉重复块 ${sum((r) => r.dedupeRemoved)} 句）`,
   )
   console.log(`输出目录：${OUT_DIR}`)
   if (crashCount > 0) console.log(`其中抛异常的套数：${crashCount}`)

@@ -8,6 +8,7 @@ import {
   type PaperDetail,
   type PaperSummary,
   type PaperUpsertInput,
+  type PeaksPayload,
   type QuestionDetail,
   type QuestionType,
   type SectionCode,
@@ -79,6 +80,7 @@ interface TranscriptRow {
   start_ms: number
   end_ms: number
   question_id: number | null
+  aligned: number
 }
 
 /** 列表与详情共用的聚合 SELECT：题数、最近一次已提交得分、已提交次数 */
@@ -109,11 +111,31 @@ function toStemSource(raw: string | null): StemSource | null {
   return null
 }
 
-function parsePeaks(raw: string | null): number[] | null {
+function parsePeaks(raw: string | null): PeaksPayload | null {
   if (!raw) return null
   try {
     const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as number[]) : null
+    // 兼容早期只存扁平数组的形态：当作 peaks，rms 复用同一份
+    if (Array.isArray(parsed)) {
+      const series = parsed as number[]
+      if (series.length === 0) return null
+      return { points: series.length, sampleRate: 0, durationMs: 0, peaks: series, rms: series }
+    }
+    if (parsed && typeof parsed === 'object') {
+      const o = parsed as Record<string, unknown>
+      const peaks = Array.isArray(o.peaks) ? (o.peaks as number[]) : null
+      const rms = Array.isArray(o.rms) ? (o.rms as number[]) : null
+      const series = peaks ?? rms
+      if (!series || series.length === 0) return null
+      return {
+        points: typeof o.points === 'number' ? o.points : series.length,
+        sampleRate: typeof o.sampleRate === 'number' ? o.sampleRate : 0,
+        durationMs: typeof o.durationMs === 'number' ? o.durationMs : 0,
+        peaks: peaks ?? series,
+        rms: rms ?? series
+      }
+    }
+    return null
   } catch {
     return null
   }
@@ -156,7 +178,8 @@ function mapTranscript(row: TranscriptRow): TranscriptLine {
     textZh: row.text_zh,
     startMs: row.start_ms,
     endMs: row.end_ms,
-    questionId: row.question_id
+    questionId: row.question_id,
+    aligned: row.aligned === 0 ? 0 : 1
   }
 }
 
@@ -177,7 +200,7 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
       ORDER BY o.question_id, o.label`
   )
   const transcriptsStmt = db.prepare(
-    `SELECT id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, question_id
+    `SELECT id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, question_id, aligned
        FROM transcripts WHERE paper_id = ? ORDER BY seq`
   )
 

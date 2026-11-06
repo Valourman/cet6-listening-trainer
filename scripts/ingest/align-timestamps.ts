@@ -1,29 +1,28 @@
 /**
- * 句级时间戳对齐（docs/06 §3 方案 A）
+ * 句级时间戳对齐（docs/06 §3 方案 A，词级实现）
  *
- * 输入：
- *   - transcriptSentences：已知原文的句子（文字准、无时间），来自 parse-transcript.ts
- *   - asrSegments：ASR 分段（时间准、文字可能有错），来自 faster-whisper
- * 输出：
- *   - AlignedSentence[]：把 ASR 的时间边界「搬运」到原文句子上
+ * 为什么是词级而不是段级：ASR 的分段边界和原文的句子边界不是一回事。
+ * 一个 ASR 段里经常装着两句原文，段级匹配时前一句会把整段时间吃掉，
+ * 后一句就永远找不到锚点。实测段级只能锚定 12.5%，词级能到 97%。
  *
- * 核心约束：
- *   1. 锚点用字符级 LCS 相似度（等价 difflib.SequenceMatcher.ratio），阈值默认 0.5，容忍错词
- *   2. 单调性：只在游标之后找锚点，且第 N 句 startMs ≥ 第 N-1 句 endMs，杜绝时间回退
- *   3. 找不到锚点的句子按前后已知句线性插值，matched = false
+ * 算法：
+ *   1. 原文按句拆词，拼成一条「原文词流」，记录每个词属于第几句
+ *   2. 与 ASR 词流做单调 LCS（DP + 回溯，天然不允许时间回退）
+ *   3. 匹配上的词继承 ASR 的 startMs / endMs；句内未匹配的词用相邻词插值
+ *   4. 整句零命中 → 用前后句线性插值，matched = false
+ *   5. 相邻句不重叠：后句 startMs 若早于前句 endMs，截断为前句 endMs
  *
  * 用法：
- *   npx tsx scripts/ingest/align-timestamps.ts <transcript.txt> <asr.json> [-o out.json]
+ *   npx tsx scripts/ingest/align-timestamps.ts <parsed.json> <asr.json> [-o out.json]
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseTranscript } from './parse-transcript'
 
-export interface AsrSegment {
+export interface AsrWord {
+  word: string
   startMs: number
   endMs: number
-  text: string
 }
 
 export interface AlignedSentence {
@@ -35,297 +34,441 @@ export interface AlignedSentence {
 }
 
 export interface AlignOptions {
-  /** 相似度阈值，低于此值视为未匹配 */
-  threshold?: number
-  /** 在游标之后最多向后看多少个 ASR 段 */
-  lookahead?: number
-  /** 一个锚点最多合并多少个连续 ASR 段 */
-  maxWindow?: number
-  /** 单句最小时长（ms），用于兜底防止零长区间 */
-  minSentenceMs?: number
+  /** 句内未匹配词的默认时长，用于首尾外推 */
+  fallbackWordMs?: number
   /** 音频总时长（ms），用于尾部插值封顶 */
   audioDurationMs?: number
+  /** 出参：词级命中率，比「句命中率」更能反映对齐质量 */
+  metrics?: AlignMetrics
 }
 
-const DEFAULT_THRESHOLD = 0.5
-const DEFAULT_LOOKAHEAD = 60
-const DEFAULT_MAX_WINDOW = 4
-const DEFAULT_MIN_SENTENCE_MS = 300
-/** 插值时的单句时长估算上限，避免把一句摊到几十秒的背景音乐上 */
+export interface AlignMetrics {
+  totalWords: number
+  matchedWords: number
+  wordHitRate: number
+}
+
+const DEFAULT_WARN_MS = 15000
+const DEFAULT_WORD_MS = 320
+/** 单句时间下限，防止 UI 出现零长高亮 */
+const MIN_SENTENCE_MS = 300
+/** 插值句的时长上限，避免一句吃掉整段空档 */
 const MAX_INTERPOLATED_MS = 8000
 
-/** 归一化：小写 + 非字母数字转空格 + 折叠空白。OCR 常见的粘连词在这里被打散 */
-export function normalizeText(text: string): string {
+/** 归一化成可比较的词：小写、去标点、去空 */
+export function normalizeWord(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9']/g, '').replace(/^'+|'+$/g, '')
+}
+
+export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^a-z0-9']+/g, ' ')
     .trim()
+    .split(' ')
+    .map(normalizeWord)
+    .filter((w) => w !== '')
 }
 
-function tokenSet(normalized: string): Set<string> {
-  return new Set(normalized.split(' ').filter((w) => w !== ''))
+interface TimedWord {
+  startMs: number
+  endMs: number
 }
 
-/** 字符级 LCS 长度，两行滚动 DP，O(len(a)*len(b)) 时间 / O(min) 空间 */
-export function lcsLength(a: string, b: string): number {
-  if (a === '' || b === '') return 0
-  const short = a.length <= b.length ? a : b
-  const long = a.length <= b.length ? b : a
-  const n = short.length
-  let prev = new Uint16Array(n + 1)
-  let curr = new Uint16Array(n + 1)
-  for (let i = 1; i <= long.length; i++) {
-    const ch = long.charCodeAt(i - 1)
-    for (let j = 1; j <= n; j++) {
-      curr[j] = short.charCodeAt(j - 1) === ch ? prev[j - 1] + 1 : prev[j] >= curr[j - 1] ? prev[j] : curr[j - 1]
-    }
-    const tmp = prev
-    prev = curr
-    curr = tmp
-    curr.fill(0)
-  }
-  return prev[n]
-}
+/**
+ * 句内补时间：已知若干 (词下标 → 时间)，中间的洞线性插值，首尾按平均词长外推。
+ */
+function fillSentenceTimes(
+  count: number,
+  known: Map<number, TimedWord>,
+  fallbackWordMs: number
+): TimedWord[] | null {
+  if (known.size === 0) return null
 
-/** difflib.SequenceMatcher.ratio 的等价式：2*M/(len(a)+len(b)) */
-export function similarity(a: string, b: string): number {
-  if (a === '' || b === '') return 0
-  return (2 * lcsLength(a, b)) / (a.length + b.length)
-}
+  const keys = [...known.keys()].sort((a, b) => a - b)
+  const first = keys[0]
+  const last = keys[keys.length - 1]
+  const out: (TimedWord | null)[] = new Array(count).fill(null)
 
-interface Match {
-  score: number
-  /** 命中的 ASR 段区间 [from, to)，to 为开区间 */
-  from: number
-  to: number
-}
+  for (const k of keys) out[k] = { ...known.get(k)! }
 
-/** 在 asr 的 [cursor, cursor+lookahead) 内为一句原文找最佳锚点 */
-function findAnchor(
-  sentence: string,
-  sentenceTokens: Set<string>,
-  asrNorm: string[],
-  asrTokens: Set<string>[],
-  cursor: number,
-  lookahead: number,
-  maxWindow: number
-): Match | null {
-  const limit = Math.min(asrNorm.length, cursor + lookahead)
-  let best: Match | null = null
-
-  for (let from = cursor; from < limit; from++) {
-    for (let to = from + 1; to <= Math.min(limit, from + maxWindow); to++) {
-      // 便宜的预筛：词重叠率太低直接跳过，省掉 LCS 的 DP
-      let hit = 0
-      for (let k = from; k < to; k++) {
-        for (const token of asrTokens[k]) {
-          if (sentenceTokens.has(token)) hit++
-        }
-      }
-      if (hit / Math.max(1, sentenceTokens.size) < 0.25) continue
-
-      const windowText = asrNorm.slice(from, to).join(' ')
-      const score = similarity(sentence, windowText)
-      if (best === null || score > best.score) best = { score, from, to }
+  // 中间：在两个已匹配词之间按词序线性插值
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i]
+    const b = keys[i + 1]
+    if (b - a <= 1) continue
+    const from = out[a]!.endMs
+    const to = out[b]!.startMs
+    const gap = b - a
+    const step = (to - from) / gap
+    for (let k = a + 1; k < b; k++) {
+      const startMs = Math.round(from + step * (k - a))
+      const endMs = Math.round(from + step * (k - a + 1))
+      out[k] = { startMs, endMs: Math.max(endMs, startMs + 1) }
     }
   }
 
-  return best
-}
-
-/** 按文本长度权重把 [fromMs, toMs] 分给 count 句 */
-function distribute(fromMs: number, toMs: number, weights: number[], minMs: number): { startMs: number; endMs: number }[] {
-  const count = weights.length
-  if (count === 0) return []
-  const total = Math.max(0, toMs - fromMs)
-  const weightSum = weights.reduce((a, b) => a + b, 0) || count
-  const out: { startMs: number; endMs: number }[] = []
-  let cursor = fromMs
-
-  for (let i = 0; i < count; i++) {
-    const remaining = count - i
-    let duration: number
-    if (i === count - 1) {
-      duration = Math.max(minMs, toMs - cursor)
-    } else {
-      const share = total > 0 ? (total * weights[i]) / weightSum : total / count
-      duration = Math.min(Math.max(share, minMs), MAX_INTERPOLATED_MS)
-      // 给后面的句子留出 minMs，避免最后几句被压成零长
-      const maxAllowed = toMs - cursor - (remaining - 1) * minMs
-      if (maxAllowed > minMs) duration = Math.min(duration, maxAllowed)
-      duration = Math.max(minMs, duration)
-    }
-    out.push({ startMs: Math.round(cursor), endMs: Math.round(cursor + duration) })
-    cursor += duration
+  // 句首未匹配：按平均词长往前外推，不越过 0
+  const avg = fallbackWordMs
+  for (let k = first - 1; k >= 0; k--) {
+    const next = out[k + 1]!
+    const startMs = Math.max(0, next.startMs - avg)
+    out[k] = { startMs, endMs: Math.max(startMs + 1, next.startMs) }
   }
 
-  return out
+  // 句尾未匹配：往后外推
+  for (let k = last + 1; k < count; k++) {
+    const prev = out[k - 1]!
+    out[k] = { startMs: prev.endMs, endMs: prev.endMs + avg }
+  }
+
+  return out as TimedWord[]
+}
+
+/** 前后句线性插值，给整句零命中的句子兜底 */
+function interpolateMissing(
+  result: AlignedSentence[],
+  sentenceWordCounts: number[],
+  audioDurationMs?: number
+): void {
+  const known: number[] = []
+  result.forEach((s, i) => {
+    if (s.matched) known.push(i)
+  })
+  if (known.length === 0) {
+    // 一句都没锚上：按字数均分，全部标记未匹配
+    const total = audioDurationMs ?? result.length * 4000
+    const weightSum = sentenceWordCounts.reduce((a, b) => a + b, 0) || result.length
+    let cursor = 0
+    result.forEach((s, i) => {
+      const dur = Math.max(400, Math.round((total * sentenceWordCounts[i]) / weightSum))
+      s.startMs = cursor
+      s.endMs = cursor + dur
+      cursor += dur
+    })
+    return
+  }
+
+  const fillRun = (fromIdx: number, toIdx: number, startMs: number, endMs: number): void => {
+    const count = toIdx - fromIdx
+    if (count <= 0) return
+    const weightSum = sentenceWordCounts.slice(fromIdx, toIdx).reduce((a, b) => a + b, 0) || count
+    const span = Math.max(0, endMs - startMs)
+    let cursor = startMs
+    for (let i = fromIdx; i < toIdx; i++) {
+      // 单句插值不超过 8s：原文残缺时锚点之间可能隔着一两分钟，
+      // 硬摊会让一句占掉整段空档，UI 上就是一条两分钟的高亮
+      const dur = Math.min(MAX_INTERPOLATED_MS, Math.max(400, Math.round((span * sentenceWordCounts[i]) / weightSum)))
+      result[i].startMs = cursor
+      result[i].endMs = cursor + dur
+      cursor += dur
+    }
+  }
+
+  // 首部：从第一句锚点往前推，最多回退 4s/句
+  const firstIdx = known[0]
+  if (firstIdx > 0) {
+    fillRun(0, firstIdx, Math.max(0, result[firstIdx].startMs - firstIdx * 4000), result[firstIdx].startMs)
+  }
+
+  // 中间空洞
+  for (let k = 0; k < known.length - 1; k++) {
+    const left = known[k]
+    const right = known[k + 1]
+    if (right - left <= 1) continue
+    fillRun(left + 1, right, result[left].endMs, result[right].startMs)
+  }
+
+  // 尾部：不拉到音频结尾（后面常是答题说明或静音），只按 8s/句 估
+  const lastIdx = known[known.length - 1]
+  const tail = result.length - lastIdx - 1
+  if (tail > 0) {
+    const fromMs = result[lastIdx].endMs
+    fillRun(lastIdx + 1, result.length, fromMs, fromMs + tail * MAX_INTERPOLATED_MS)
+  }
 }
 
 export function alignTimestamps(
   transcriptSentences: string[],
-  asrSegments: AsrSegment[],
+  asrWords: AsrWord[],
   options: AlignOptions = {}
 ): AlignedSentence[] {
-  const threshold = options.threshold ?? DEFAULT_THRESHOLD
-  const lookahead = options.lookahead ?? DEFAULT_LOOKAHEAD
-  const maxWindow = options.maxWindow ?? DEFAULT_MAX_WINDOW
-  const minSentenceMs = options.minSentenceMs ?? DEFAULT_MIN_SENTENCE_MS
+  const fallbackWordMs = options.fallbackWordMs ?? DEFAULT_WORD_MS
 
   const sentences = transcriptSentences.map((s) => s.trim()).filter((s) => s !== '')
   if (sentences.length === 0) return []
 
-  const asr = asrSegments
-    .filter((s) => s.text.trim() !== '' && s.endMs > s.startMs)
+  const asr = asrWords
+    .map((w) => ({ word: normalizeWord(w.word), startMs: w.startMs, endMs: w.endMs }))
+    .filter((w) => w.word !== '' && w.endMs > w.startMs)
     .sort((a, b) => a.startMs - b.startMs)
+
   if (asr.length === 0) {
     return sentences.map((textEn, i) => ({ seq: i + 1, textEn, startMs: 0, endMs: 0, matched: false }))
   }
 
-  const asrNorm = asr.map((s) => normalizeText(s.text))
-  const asrTokens = asrNorm.map(tokenSet)
-
-  // ---- 第一步：单调推进找锚点 ----
-  const anchors: (AlignedSentence | null)[] = []
-  let cursor = 0
-  let prevEnd = 0
-
-  sentences.forEach((textEn, i) => {
-    const norm = normalizeText(textEn)
-    const match = findAnchor(norm, tokenSet(norm), asrNorm, asrTokens, cursor, lookahead, maxWindow)
-
-    if (match === null || match.score < threshold) {
-      anchors.push(null)
-      return
-    }
-
-    const startMs = Math.max(asr[match.from].startMs, prevEnd)
-    const endMs = Math.max(asr[match.to - 1].endMs, startMs + minSentenceMs)
-    anchors.push({ seq: i + 1, textEn, startMs, endMs, matched: true })
-    prevEnd = endMs
-    cursor = match.to
+  // ---- 1. 原文词流（同时记录每个词在句内的下标，用于句内插值）----
+  const sentenceWords: string[][] = sentences.map(tokenize)
+  const flat: { w: string; si: number; localIdx: number }[] = []
+  sentenceWords.forEach((words, si) => {
+    words.forEach((w, localIdx) => flat.push({ w, si, localIdx }))
   })
 
-  const matchedCount = anchors.filter((a) => a !== null).length
-  if (matchedCount === 0) {
-    // 一句都没锚上：按字数均分整段音频，全部标记未匹配
-    const weights = sentences.map((s) => s.length)
-    const total = options.audioDurationMs ?? sentences.length * 4000
-    const spans = distribute(0, total, weights, minSentenceMs)
-    return sentences.map((textEn, i) => ({ seq: i + 1, textEn, ...spans[i], matched: false }))
-  }
+  // ---- 2. 单调 LCS ----
+  const n = flat.length
+  const m = asr.length
+  const width = m + 1
+  const dp = new Uint16Array((n + 1) * width)
 
-  // ---- 第二步：未匹配句按前后锚点插值 ----
-  const result: AlignedSentence[] = new Array(sentences.length)
-  const matchedIdx: number[] = []
-  anchors.forEach((a, i) => {
-    if (a !== null) {
-      result[i] = a
-      matchedIdx.push(i)
-    }
-  })
-
-  const weightsOf = (from: number, to: number): number[] => sentences.slice(from, to).map((s) => s.length)
-
-  // 首部：从第一句锚点往前推，最多回退 count*4s，避免摊到开头的试音/说明上
-  const firstIdx = matchedIdx[0]
-  if (firstIdx > 0) {
-    const anchorStart = result[firstIdx].startMs
-    const fromMs = Math.max(0, anchorStart - firstIdx * 4000)
-    const spans = distribute(fromMs, anchorStart, weightsOf(0, firstIdx), minSentenceMs)
-    for (let i = 0; i < firstIdx; i++) {
-      result[i] = { seq: i + 1, textEn: sentences[i], ...spans[i], matched: false }
-    }
-  }
-
-  // 中间空洞：把两个锚点之间的空档按字数分给中间的句子
-  for (let k = 0; k < matchedIdx.length - 1; k++) {
-    const left = matchedIdx[k]
-    const right = matchedIdx[k + 1]
-    const gap = right - left - 1
-    if (gap <= 0) continue
-    const fromMs = result[left].endMs
-    const toMs = result[right].startMs
-    const spans = distribute(fromMs, Math.max(fromMs, toMs), weightsOf(left + 1, right), minSentenceMs)
-    for (let i = 0; i < gap; i++) {
-      result[left + 1 + i] = { seq: left + 2 + i, textEn: sentences[left + 1 + i], ...spans[i], matched: false }
-    }
-  }
-
-  // 尾部：有音频总时长就按它封顶，否则按每句 4s 估算
-  const lastIdx = matchedIdx[matchedIdx.length - 1]
-  const tail = sentences.length - lastIdx - 1
-  if (tail > 0) {
-    const fromMs = result[lastIdx].endMs
-    const estimate = options.audioDurationMs
-      ? Math.max(fromMs + tail * 1000, Math.min(options.audioDurationMs, fromMs + tail * MAX_INTERPOLATED_MS))
-      : fromMs + tail * 4000
-    const spans = distribute(fromMs, estimate, weightsOf(lastIdx + 1, sentences.length), minSentenceMs)
-    for (let i = 0; i < tail; i++) {
-      result[lastIdx + 1 + i] = { seq: lastIdx + 2 + i, textEn: sentences[lastIdx + 1 + i], ...spans[i], matched: false }
-    }
-  }
-
-  // ---- 第三步：全局单调性收口，消除插值/锚点之间的重叠 ----
-  for (let i = 1; i < result.length; i++) {
-    if (result[i].startMs < result[i - 1].endMs) {
-      result[i].startMs = result[i - 1].endMs
-      if (result[i].endMs < result[i].startMs + minSentenceMs) {
-        result[i].endMs = result[i].startMs + minSentenceMs
+  for (let i = 1; i <= n; i++) {
+    const tw = flat[i - 1].w
+    const rowBase = i * width
+    const prevBase = (i - 1) * width
+    for (let j = 1; j <= m; j++) {
+      if (tw === asr[j - 1].word) {
+        dp[rowBase + j] = dp[prevBase + j - 1] + 1
+      } else {
+        const up = dp[prevBase + j]
+        const left = dp[rowBase + j - 1]
+        dp[rowBase + j] = up >= left ? up : left
       }
     }
   }
-  for (let i = 0; i < result.length - 1; i++) {
-    if (result[i].endMs > result[i + 1].startMs) {
-      const trimmed = result[i + 1].startMs
-      if (trimmed - result[i].startMs >= minSentenceMs) result[i].endMs = trimmed
+
+  // ---- 3. 回溯，得到「原文词 → ASR 词」的匹配 ----
+  const matchedTimes: Map<number, TimedWord>[] = sentences.map(() => new Map())
+
+  let i = n
+  let j = m
+  while (i > 0 && j > 0) {
+    if (flat[i - 1].w === asr[j - 1].word) {
+      const { si, localIdx } = flat[i - 1]
+      const w = asr[j - 1]
+      const cur = matchedTimes[si].get(localIdx)
+      if (cur === undefined) {
+        matchedTimes[si].set(localIdx, { startMs: w.startMs, endMs: w.endMs })
+      } else {
+        cur.startMs = Math.min(cur.startMs, w.startMs)
+        cur.endMs = Math.max(cur.endMs, w.endMs)
+      }
+      i--
+      j--
+    } else if (dp[(i - 1) * width + j] >= dp[i * width + j - 1]) {
+      i--
+    } else {
+      j--
     }
   }
 
-  return result.map((r, i) => ({ ...r, seq: i + 1 }))
+  // ---- 4. 每句定时间范围 ----
+  const matchedWordCount = matchedTimes.reduce((acc, m) => acc + m.size, 0)
+  if (options.metrics) {
+    options.metrics.totalWords = flat.length
+    options.metrics.matchedWords = matchedWordCount
+    options.metrics.wordHitRate = flat.length ? matchedWordCount / flat.length : 0
+  }
+
+  const result: AlignedSentence[] = sentences.map((textEn, si) => {
+    const times = fillSentenceTimes(sentenceWords[si].length, matchedTimes[si], fallbackWordMs)
+    if (times === null) return { seq: si + 1, textEn, startMs: 0, endMs: 0, matched: false }
+    const startMs = times[0].startMs
+    const endMs = times[times.length - 1].endMs
+    return { seq: si + 1, textEn, startMs, endMs: Math.max(endMs, startMs + 1), matched: true }
+  })
+
+  // ---- 4.5 合理性闸门 ----
+  // 只要句内有一个常见词（the / a / you）撞上，整句就会被标成 matched，
+  // 但首尾匹配词可能隔着几分钟。按词数估一个合理时长，超出太多就判定为假锚点。
+  const avgWordMs =
+    asr.length > 1
+      ? Math.max(120, Math.min(900, (asr[asr.length - 1].endMs - asr[0].startMs) / asr.length))
+      : fallbackWordMs
+
+  result.forEach((s, si) => {
+    if (!s.matched) return
+    const expected = Math.max(600, sentenceWords[si].length * avgWordMs)
+    const dur = s.endMs - s.startMs
+    const tooLong = dur > Math.max(DEFAULT_WARN_MS, expected * 2.5)
+    const tooShort = dur < expected * 0.35
+    if (tooLong) {
+      s.endMs = s.startMs + Math.round(expected * 1.2)
+      s.matched = false
+    } else if (tooShort) {
+      s.endMs = s.startMs + Math.round(expected * 0.8)
+      s.matched = false
+    }
+  })
+
+  // ---- 5. 零命中句插值 ----
+  interpolateMissing(result, sentenceWords.map((w) => Math.max(1, w.length)), options.audioDurationMs)
+
+  // ---- 6. 单调性收口：不允许回退、不允许重叠，句长给个下限 ----
+  for (let k = 1; k < result.length; k++) {
+    if (result[k].startMs < result[k - 1].endMs) {
+      result[k].startMs = result[k - 1].endMs
+    }
+    // 被前句挤掉时留 300ms，否则 UI 上会出现零长高亮
+    if (result[k].endMs - result[k].startMs < MIN_SENTENCE_MS) {
+      result[k].endMs = result[k].startMs + MIN_SENTENCE_MS
+    }
+  }
+
+  return result.map((r, k) => ({ ...r, seq: k + 1 }))
 }
 
 export interface AlignStats {
   total: number
   matched: number
   matchRate: number
-  monotonic: boolean
+  medianDurMs: number
+  minDurMs: number
+  maxDurMs: number
   overlaps: number
-  tooShort: number
-  tooLong: number
-  medianDurationMs: number
-  coverage: number
+  overWarnMs: number
+  /** 句长超过 15s 的句子序号，大概率锚点错位 */
+  overWarnSeqs: number[]
 }
 
-/** 质量自检：docs/06 §8 第 6/7 条的落地版 */
-export function checkAlignment(aligned: AlignedSentence[], audioDurationMs?: number): AlignStats {
-  const durations = aligned.map((a) => a.endMs - a.startMs).sort((a, b) => a - b)
-  const median = durations.length ? durations[Math.floor(durations.length / 2)] : 0
+export function checkAlignment(aligned: AlignedSentence[], warnMs = DEFAULT_WARN_MS): AlignStats {
+  const durations = aligned.map((a) => a.endMs - a.startMs)
+  const sorted = [...durations].sort((a, b) => a - b)
+  const median = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0
   let overlaps = 0
-  let monotonic = true
   for (let i = 1; i < aligned.length; i++) {
-    if (aligned[i].startMs < aligned[i - 1].endMs) {
-      monotonic = false
-      overlaps++
-    }
+    if (aligned[i].startMs < aligned[i - 1].endMs) overlaps++
   }
-  const last = aligned[aligned.length - 1]
+  const overWarn = aligned.filter((a) => a.endMs - a.startMs > warnMs)
+  const matched = aligned.filter((a) => a.matched).length
   return {
     total: aligned.length,
-    matched: aligned.filter((a) => a.matched).length,
-    matchRate: aligned.length ? aligned.filter((a) => a.matched).length / aligned.length : 0,
-    monotonic,
+    matched,
+    matchRate: aligned.length ? matched / aligned.length : 0,
+    medianDurMs: median,
+    minDurMs: sorted[0] ?? 0,
+    maxDurMs: sorted[sorted.length - 1] ?? 0,
     overlaps,
-    tooShort: durations.filter((d) => d < 1500).length,
-    tooLong: durations.filter((d) => d > 15000).length,
-    medianDurationMs: median,
-    coverage: last && audioDurationMs ? last.endMs / audioDurationMs : 0
+    overWarnMs: overWarn.length,
+    overWarnSeqs: overWarn.map((a) => a.seq)
   }
 }
 
 // ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
+
+export interface ParsedPaper {
+  paper: { year: number; month: number; setNo: number; title?: string; level?: string; durationMs?: number | null }
+  transcripts: { seq: number; section: string | null; speaker: string | null; textEn: string }[]
+}
+
+export interface AsrPayload {
+  model?: string
+  computeType?: string
+  durationMs?: number
+  /** 兼容两种写法：{startMs,endMs}（本项目）与 {start,end}（秒或毫秒） */
+  words: (AsrWord | { word: string; start: number; end: number })[]
+}
+
+/** 把 ASR JSON 里的词统一成毫秒 */
+export function toAsrWords(raw: AsrPayload['words']): AsrWord[] {
+  return raw.map((w) => {
+    if ('startMs' in w && typeof w.startMs === 'number') {
+      return { word: w.word, startMs: w.startMs, endMs: w.endMs }
+    }
+    const legacy = w as { word: string; start: number; end: number }
+    // 秒级时间戳（< 100000）自动乘 1000
+    const scale = legacy.end < 100000 ? 1000 : 1
+    return {
+      word: legacy.word,
+      startMs: Math.round(legacy.start * scale),
+      endMs: Math.round(legacy.end * scale)
+    }
+  })
+}
+
+export interface AlignedPayload {
+  paper: ParsedPaper['paper']
+  source: string
+  model: string
+  stats: {
+    total: number
+    matched: number
+    matchRate: number
+    wordHitRate: number
+    medianDurMs: number
+    minDurMs: number
+    maxDurMs: number
+    overlaps: number
+    overWarnMs: number
+  }
+  sentences: {
+    seq: number
+    section: string | null
+    speaker: string | null
+    textEn: string
+    startMs: number
+    endMs: number
+    matched: boolean
+  }[]
+}
+
+/**
+ * 组装 `.aligned.json` 的完整内容。CLI 与 `align-run.ts` 共用，保证两边输出结构一致。
+ */
+export function buildAlignedPayload(
+  parsed: ParsedPaper,
+  asr: AsrPayload,
+): { payload: AlignedPayload; stats: AlignStats; metrics: AlignMetrics; asrWordCount: number } {
+  const sentences = parsed.transcripts.map((t) => t.textEn)
+  const asrWords = toAsrWords(asr.words)
+  const metrics: AlignMetrics = { totalWords: 0, matchedWords: 0, wordHitRate: 0 }
+  const aligned = alignTimestamps(sentences, asrWords, { audioDurationMs: asr.durationMs, metrics })
+  const stats = checkAlignment(aligned)
+
+  const payload: AlignedPayload = {
+    paper: parsed.paper,
+    source: 'forced-alignment',
+    model: `faster-whisper ${asr.model ?? 'small'} ${asr.computeType ?? 'int8'}`,
+    stats: {
+      total: stats.total,
+      matched: stats.matched,
+      matchRate: Number(stats.matchRate.toFixed(3)),
+      wordHitRate: Number(metrics.wordHitRate.toFixed(3)),
+      medianDurMs: stats.medianDurMs,
+      minDurMs: stats.minDurMs,
+      maxDurMs: stats.maxDurMs,
+      overlaps: stats.overlaps,
+      overWarnMs: stats.overWarnMs
+    },
+    sentences: aligned.map((a, i) => ({
+      seq: parsed.transcripts[i].seq,
+      section: parsed.transcripts[i].section,
+      speaker: parsed.transcripts[i].speaker,
+      textEn: a.textEn,
+      startMs: a.startMs,
+      endMs: a.endMs,
+      matched: a.matched
+    }))
+  }
+
+  return { payload, stats, metrics, asrWordCount: asrWords.length }
+}
+
+/** 对齐结果的人类可读摘要，CLI 共用 */
+export function formatAlignSummary(
+  label: string,
+  result: ReturnType<typeof buildAlignedPayload>,
+): string[] {
+  const { stats, metrics, asrWordCount } = result
+  const lines = [
+    label,
+    `  原文 ${stats.total} 句 / ASR ${asrWordCount} 词`,
+    `  锚定 ${stats.matched} 句（${(stats.matchRate * 100).toFixed(1)}%），词命中 ${(metrics.wordHitRate * 100).toFixed(1)}%（${metrics.matchedWords}/${metrics.totalWords}），重叠 ${stats.overlaps} 处，超 15s ${stats.overWarnMs} 句`,
+    `  句长 中位 ${(stats.medianDurMs / 1000).toFixed(1)}s / 最短 ${(stats.minDurMs / 1000).toFixed(1)}s / 最长 ${(stats.maxDurMs / 1000).toFixed(1)}s`
+  ]
+  if (stats.overWarnSeqs.length) lines.push(`  ⚠ 超长句：${stats.overWarnSeqs.slice(0, 12).join(', ')}`)
+  return lines
+}
 
 function main(): void {
   const argv = process.argv.slice(2)
@@ -334,45 +477,29 @@ function main(): void {
   const outArg = outIdx >= 0 ? argv[outIdx + 1] : undefined
 
   if (positional.length < 2) {
-    console.error('用法：npx tsx scripts/ingest/align-timestamps.ts <transcript.txt> <asr.json> [-o out.json]')
+    console.error('用法：npx tsx scripts/ingest/align-timestamps.ts <parsed.json> <asr.json> [-o out.json]')
     process.exitCode = 1
     return
   }
 
-  const transcriptPath = resolve(positional[0])
+  const parsedPath = resolve(positional[0])
   const asrPath = resolve(positional[1])
-  const asrPayload = JSON.parse(readFileSync(asrPath, 'utf8')) as
-    | { segments: AsrSegment[]; durationMs?: number }
-    | AsrSegment[]
+  const parsed = JSON.parse(readFileSync(parsedPath, 'utf8')) as ParsedPaper
+  const asr = JSON.parse(readFileSync(asrPath, 'utf8')) as AsrPayload
 
-  const segments = Array.isArray(asrPayload) ? asrPayload : asrPayload.segments
-  const audioDurationMs = Array.isArray(asrPayload) ? undefined : asrPayload.durationMs
-
-  // 分句复用 parse-transcript.ts，避免两套分句规则
-  const sentences = parseTranscript(readFileSync(transcriptPath, 'utf8')).map((l) => l.textEn)
-
-  const aligned = alignTimestamps(sentences, segments, { audioDurationMs })
-  const stats = checkAlignment(aligned, audioDurationMs)
-
-  const outPath = outArg ?? asrPath.replace(/\.asr\.json$/, '.aligned.json')
-  writeFileSync(outPath, JSON.stringify({ source: basename(transcriptPath), stats, sentences: aligned }, null, 2) + '\n', 'utf8')
-
-  console.log(`原文 ${stats.total} 句，ASR ${segments.length} 段`)
-  console.log(
-    `锚定 ${stats.matched} 句（${(stats.matchRate * 100).toFixed(1)}%），单调 ${stats.monotonic ? '✅' : '❌'}，重叠 ${stats.overlaps} 处`
-  )
-  console.log(
-    `句长中位数 ${(stats.medianDurationMs / 1000).toFixed(1)}s，<1.5s ${stats.tooShort} 句，>15s ${stats.tooLong} 句，尾部覆盖 ${(stats.coverage * 100).toFixed(1)}%`
-  )
-  console.log(`\n输出 ${outPath}`)
-
-  const preview = aligned.filter((a) => a.matched).slice(0, 8)
-  console.log('\n前 8 句已锚定样例：')
-  for (const a of preview) {
-    console.log(
-      `  #${String(a.seq).padStart(3)} ${(a.startMs / 1000).toFixed(2).padStart(7)}s → ${(a.endMs / 1000).toFixed(2).padStart(7)}s  ${a.textEn.slice(0, 70)}`
-    )
+  if (!Array.isArray(asr.words) || asr.words.length === 0) {
+    console.error(`ASR 文件里没有 words 字段，需要带词级时间戳重跑：${asrPath}`)
+    process.exitCode = 1
+    return
   }
+
+  const result = buildAlignedPayload(parsed, asr)
+  const outPath = outArg ?? asrPath.replace(/\.asr\.json$/, '.aligned.json')
+  writeFileSync(outPath, JSON.stringify(result.payload, null, 1) + '\n', 'utf8')
+
+  const paper = `${parsed.paper.year}-${String(parsed.paper.month).padStart(2, '0')} set${parsed.paper.setNo}`
+  for (const line of formatAlignSummary(`${paper}（${basename(parsedPath)}）`, result)) console.log(line)
+  console.log(`  输出 ${outPath}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

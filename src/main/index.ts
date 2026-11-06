@@ -2,6 +2,10 @@ import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { registerAllIpc } from './ipc'
+import { registerAudioProtocolHandler, registerAudioSchemePrivileges } from './protocol/audio.protocol'
+
+// 必须在 app ready 之前登记：Chromium 只在启动早期接受 scheme 权限声明
+registerAudioSchemePrivileges()
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -45,6 +49,7 @@ app.whenReady().then(() => {
   }
 
   registerAllIpc()
+  registerAudioProtocolHandler()
   createWindow()
 
   app.on('activate', () => {

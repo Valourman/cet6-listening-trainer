@@ -54,12 +54,28 @@ export interface PaperDetail {
   sections: SectionGroup[]
 }
 
+/**
+ * 波形峰值载荷。`peaks` 是每桶绝对值最大值，`rms` 是均方根。
+ *
+ * 画波形必须用 `rms`：实测 `peaks` 有 27% 的桶顶到 1.0，画出来是一块实心方块，
+ * 没有包络信息；`rms` 才有可辨识的起伏。
+ */
+export interface PeaksPayload {
+  /** 采样点数，通常 800 */
+  points: number
+  sampleRate: number
+  durationMs: number
+  peaks: number[]
+  rms: number[]
+}
+
 export interface AudioAssetInfo {
   id: number
   /** 绝对路径，渲染进程直接交给 wavesurfer */
   absolutePath: string
   durationMs: number
-  peaks: number[] | null
+  /** 波形峰值缓存；为 null 时渲染进程需自行解码（27 分钟音频约 6–8 秒） */
+  peaks: PeaksPayload | null
 }
 
 export interface SectionGroup {
@@ -93,6 +109,11 @@ export interface TranscriptLine {
   startMs: number
   endMs: number
   questionId: number | null
+  /**
+   * 时间戳可信度：`1` = 词级对齐，误差 ±250ms 内，可用于卡拉OK高亮；
+   * `0` = 纯插值，误差秒级，**必须跳过高亮**（否则字幕会乱跳），但仍应正常显示文本。
+   */
+  aligned: 0 | 1
 }
 
 // ---- 作答与评分 ----
