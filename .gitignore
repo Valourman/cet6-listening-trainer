@@ -1,0 +1,38 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+out/
+dist/
+release/
+*.tsbuildinfo
+
+# 数据库与运行时数据（不入库）
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# 素材原始文件：体积大，走独立存储，不入 Git
+assets/raw/
+!assets/raw/.gitkeep
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 编辑器
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# 日志
+*.log
+npm-debug.log*

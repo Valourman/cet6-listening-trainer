@@ -1,0 +1,47 @@
+appId: com.cet6.listeningtrainer
+productName: CET6 听力训练
+copyright: Copyright © 2026
+
+directories:
+  buildResources: resources
+  output: release/${version}
+
+files:
+  - out/**/*
+  - package.json
+  - '!**/*.map'
+
+# 音频等大体积素材不打进安装包，首次启动时由导入向导从本地目录挂载
+extraResources:
+  - from: resources/seed
+    to: seed
+    filter:
+      - '**/*'
+
+asar: true
+asarUnpack:
+  - '**/node_modules/better-sqlite3/**'
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: always
+  shortcutName: CET6 听力训练
+
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  category: public.app-category.education
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+linux:
+  target: [AppImage]
+  category: Education

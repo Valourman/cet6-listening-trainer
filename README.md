@@ -1,0 +1,57 @@
+# CET6 听力训练
+
+CET-6 听力训练桌面应用。真题播放、逐句同步高亮、A-B 复读、自动评分、错题本与 AI 解析。
+
+> 当前阶段：**M0 工程底座已就绪**，下一步 M1 数据层。
+
+## 快速开始
+
+```bash
+npm install          # 首次安装（会自动重建 better-sqlite3 原生模块）
+npm run dev          # 开发模式，带 HMR
+npm run typecheck    # 双端类型检查
+npm run build        # 产出 out/ 三端产物
+```
+
+## 技术栈
+
+Electron 45 + React 19 + TypeScript 5.9 + electron-vite 6 + SQLite(better-sqlite3) + Drizzle ORM + Tailwind CSS 4 + wavesurfer.js 8 + Zustand 5 + ECharts 6
+
+## 文档
+
+全部设计文档在 [`docs/`](./docs/)，建议按顺序阅读：
+
+| 文档 | 内容 |
+|---|---|
+| [00 文档索引](./docs/00-README.md) | 文档地图与阅读顺序 |
+| [01 技术架构](./docs/01-技术架构.md) | 选型理由、进程模型、数据流、密钥安全 |
+| [02 数据模型](./docs/02-数据模型.md) | E-R 关系、12 张表 DDL、索引与迁移 |
+| [03 接口契约](./docs/03-接口契约.md) | IPC 通道全表、核心类型、Repository 契约 |
+| [04 目录规范](./docs/04-目录规范.md) | 目录树、分层依赖、命名与 Git 约定 |
+| [05 开发路线图](./docs/05-开发路线图.md) | M0–M6 里程碑与验收标准 |
+| [06 数据导入与清洗规范](./docs/06-数据导入与清洗规范.md) | 素材格式、音频预处理、**时间戳对齐方案** |
+| [07 环境搭建与排错](./docs/07-环境搭建与排错.md) | 环境基线、三个必踩的坑、诊断命令 |
+
+## 目录速览
+
+```
+src/main/       主进程：窗口、IPC 路由、SQLite、LLM 调用
+src/preload/    contextBridge，只暴露具名方法
+src/renderer/   React 界面
+src/shared/     主/渲染共用类型与通道常量（禁止 import electron）
+scripts/        素材导入与音频处理脚本，不参与打包
+assets/raw/     原始素材，不入 Git
+docs/           设计文档
+```
+
+## 重要约定
+
+1. **数据库只在主进程**。渲染进程不 import `better-sqlite3`，一切走 IPC。
+2. **API Key 只在主进程**。`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文。
+3. **音频走 `file://` 直读**，不经 IPC 搬运。
+4. **作答过程不落库**，交卷时单事务写入。
+5. **估算分必须标注「估算」**，不等于官方成绩。
+
+## 素材说明
+
+本仓库不包含任何真题素材。用户需自备音频与文本，按 `docs/06-数据导入与清洗规范.md` 的目录约定放入 `assets/raw/cet6/` 后执行 `npm run ingest` 导入。
