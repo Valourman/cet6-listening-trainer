@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   MasteredLevel,
   SectionCode,
@@ -8,7 +8,12 @@ import type {
 import { call, IpcError, toIpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { Button, EmptyState, Spinner } from '../components/ui'
-import { FilterBar, ReviewMode, WrongItemCard, type WrongBookPatch } from '../components/wrongbook'
+import {
+  FilterBar,
+  ReviewMode,
+  WrongItemCard,
+  type WrongBookPatchInput
+} from '../components/wrongbook'
 
 interface WrongBookPageProps {
   onGoLibrary: () => void
@@ -30,6 +35,13 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   const [mode, setMode] = useState<'list' | 'review'>('list')
   const [reviewQs, setReviewQs] = useState<WrongBookItem[]>([])
 
+  /** items 的同步镜像：编辑要在「上一次乐观更新之后」的基础上算 patch，不能只靠 props */
+  const itemsRef = useRef<WrongBookItem[]>([])
+  /** 只接受最新一次 list 的响应，避免快速切筛选时旧请求后到覆盖新结果 */
+  const loadSeqRef = useRef(0)
+  /** 同一题的写入串行化，防止后发先至让旧 patch 覆盖新 patch */
+  const writeQueues = useRef(new Map<number, Promise<void>>())
+
   const query = useMemo<WrongBookQuery>(
     () => ({
       ...(mastered !== 'all' ? { mastered: Number(mastered) as MasteredLevel } : {}),
@@ -40,16 +52,24 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   )
 
   const load = useCallback((q: WrongBookQuery) => {
+    const seq = ++loadSeqRef.current
     setRefreshing(true)
     return call(() => window.api.wrongbook.list(q))
       .then((data) => {
+        if (seq !== loadSeqRef.current) return
+        itemsRef.current = data
         setItems(data)
         setLoadError(null)
       })
-      .catch((e: unknown) => setLoadError(toIpcError(e)))
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) setLoadError(toIpcError(e))
+      })
       .finally(() => {
-        setLoading(false)
-        setRefreshing(false)
+        // 过期请求不能关掉 loading，否则新请求还在飞时界面会闪一下
+        if (seq === loadSeqRef.current) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       })
   }, [])
 
@@ -57,25 +77,46 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
     void load(query)
   }, [query, load])
 
-  /** 所有编辑：成功就地更新本地 state，不整页重拉；失败显式提示。 */
-  const updateItem = useCallback((questionId: number, patch: WrongBookPatch) => {
-    call(() => window.api.wrongbook.update(questionId, patch))
-      .then(() => {
-        setEditError(null)
-        setItems((prev) =>
-          prev.map((it) =>
-            it.questionId === questionId
-              ? {
-                  ...it,
-                  ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
-                  ...(patch.note !== undefined ? { note: patch.note } : {}),
-                  ...(patch.tags !== undefined ? { tags: patch.tags } : {})
-                }
-              : it
-          )
-        )
-      })
+  /**
+   * 所有编辑的单一入口。
+   *
+   * 两件事必须同时做，缺一个都还会丢标签：
+   * 1. patch 用函数形式从 itemsRef 的**最新乐观状态**算出（连点两个标签时第二个包含第一个）
+   * 2. 同一题的 IPC 写入排队，保证后算出的 patch 后到达
+   *
+   * 成功后就地更新本地 state，不整页重拉；失败显式提示（不回滚乐观更新，用户可重试）。
+   */
+  const updateItem = useCallback((questionId: number, input: WrongBookPatchInput): void => {
+    const current = itemsRef.current.find((it) => it.questionId === questionId)
+    if (!current) return
+
+    const patch = typeof input === 'function' ? input(current) : input
+    // 空 patch 会被后端的「至少改一个字段」校验拒绝，别发
+    if (
+      patch.mastered === undefined &&
+      patch.note === undefined &&
+      patch.tags === undefined
+    ) {
+      return
+    }
+    const next: WrongBookItem = {
+      ...current,
+      ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
+      ...(patch.note !== undefined ? { note: patch.note } : {}),
+      ...(patch.tags !== undefined ? { tags: patch.tags } : {})
+    }
+    itemsRef.current = itemsRef.current.map((it) =>
+      it.questionId === questionId ? next : it
+    )
+    setItems(itemsRef.current)
+
+    const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
+    const task = prev
+      .catch(() => undefined)
+      .then(() => call(() => window.api.wrongbook.update(questionId, patch)))
+      .then(() => setEditError(null))
       .catch((e: unknown) => setEditError(toIpcError(e).message))
+    writeQueues.current.set(questionId, task)
   }, [])
 
   const toggleExpand = useCallback((id: number) => {

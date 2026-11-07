@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EChartsOption } from 'echarts'
 import type { StatsOverview, StatsRange } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
@@ -79,17 +79,26 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<IpcError | null>(null)
 
+  /** 快速切换 range 时，只接受最新一次请求的响应 */
+  const loadSeq = useRef(0)
+
   const load = useCallback((r: StatsRange) => {
+    const seq = ++loadSeq.current
     setRefreshing(true)
     return call(() => window.api.stats.overview(r))
       .then((d) => {
+        if (seq !== loadSeq.current) return
         setData(d)
         setError(null)
       })
-      .catch((e: unknown) => setError(toIpcError(e)))
+      .catch((e: unknown) => {
+        if (seq === loadSeq.current) setError(toIpcError(e))
+      })
       .finally(() => {
-        setLoading(false)
-        setRefreshing(false)
+        if (seq === loadSeq.current) {
+          setLoading(false)
+          setRefreshing(false)
+        }
       })
   }, [])
 

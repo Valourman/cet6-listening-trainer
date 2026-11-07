@@ -29,7 +29,8 @@ const submitAnswerInput = z.object({
 
 const submitInput = z.object({
   attemptId: z.number().int().positive(),
-  answers: z.array(submitAnswerInput)
+  // 一套卷固定 25 题；给数组设上限，避免异常入参把单次事务撑到几万行
+  answers: z.array(submitAnswerInput).max(25)
 })
 
 function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {

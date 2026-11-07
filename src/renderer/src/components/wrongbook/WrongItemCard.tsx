@@ -3,7 +3,7 @@ import { WRONGBOOK_PRESET_TAGS, type MasteredLevel, type WrongBookItem } from '@
 import { cn } from '../../lib/cn'
 import { Badge, Button, Card } from '../ui'
 import { Segmented, type SegmentedOption } from './Segmented'
-import type { WrongBookPatch } from './m4-api'
+import type { WrongBookPatchInput } from './m4-api'
 
 const PRESET_TAGS: readonly string[] = WRONGBOOK_PRESET_TAGS
 
@@ -35,7 +35,7 @@ export function WrongItemCard({
   expanded: boolean
   collapsible: boolean
   onToggle: () => void
-  onUpdate: (questionId: number, patch: WrongBookPatch) => void
+  onUpdate: (questionId: number, patch: WrongBookPatchInput) => void
 }): React.JSX.Element {
   const [showAnswer, setShowAnswer] = useState(false)
   const [editingNote, setEditingNote] = useState(false)
@@ -45,22 +45,26 @@ export function WrongItemCard({
 
   const customTags = item.tags.filter((t) => !PRESET_TAGS.includes(t))
 
-  const update = (patch: WrongBookPatch): void => onUpdate(item.questionId, patch)
+  const update = (input: WrongBookPatchInput): void => onUpdate(item.questionId, input)
 
+  /** 增量编辑一律用函数形式：从页面维护的最新乐观状态算，连点多个标签不会互相覆盖 */
   const toggleTag = (tag: string): void => {
-    const tags = item.tags.includes(tag)
-      ? item.tags.filter((t) => t !== tag)
-      : [...item.tags, tag]
-    update({ tags })
+    update((cur) => ({
+      tags: cur.tags.includes(tag)
+        ? cur.tags.filter((t) => t !== tag)
+        : [...cur.tags, tag]
+    }))
   }
 
   const removeTag = (tag: string): void => {
-    update({ tags: item.tags.filter((t) => t !== tag) })
+    update((cur) => ({ tags: cur.tags.filter((t) => t !== tag) }))
   }
 
   const commitTag = (): void => {
     const tag = tagDraft.trim()
-    if (tag && !item.tags.includes(tag)) update({ tags: [...item.tags, tag] })
+    if (tag) {
+      update((cur) => (cur.tags.includes(tag) ? {} : { tags: [...cur.tags, tag] }))
+    }
     setTagDraft('')
     setAddingTag(false)
   }

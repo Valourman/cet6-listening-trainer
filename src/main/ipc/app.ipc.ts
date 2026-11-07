@@ -4,6 +4,7 @@ import { IPC } from '../../shared/ipc-channels'
 import type { AppHealth } from '../../shared/types/domain'
 import { getDb } from '../db'
 import { getAssetsRoot } from '../utils/paths'
+import { guard } from '../utils/errors'
 
 /**
  * 环境自检通道。
@@ -24,21 +25,23 @@ function readPaperCount(): number | null {
 }
 
 export function registerAppIpc(): void {
-  ipcMain.handle(IPC.APP_HEALTH, (): AppHealth => {
-    const paperCount = readPaperCount()
-    const assetsRoot = getAssetsRoot()
+  ipcMain.handle(IPC.APP_HEALTH, () =>
+    guard((): AppHealth => {
+      const paperCount = readPaperCount()
+      const assetsRoot = getAssetsRoot()
 
-    return {
-      ok: true,
-      appVersion: app.getVersion(),
-      electronVersion: process.versions.electron,
-      nodeVersion: process.versions.node,
-      platform: process.platform,
-      dbReady: paperCount !== null,
-      paperCount: paperCount ?? 0,
-      assetsRoot,
-      assetsRootExists: existsSync(assetsRoot),
-      timestamp: new Date().toISOString()
-    }
-  })
+      return {
+        ok: true,
+        appVersion: app.getVersion(),
+        electronVersion: process.versions.electron,
+        nodeVersion: process.versions.node,
+        platform: process.platform,
+        dbReady: paperCount !== null,
+        paperCount: paperCount ?? 0,
+        assetsRoot,
+        assetsRootExists: existsSync(assetsRoot),
+        timestamp: new Date().toISOString()
+      }
+    })
+  )
 }

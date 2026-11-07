@@ -1,4 +1,4 @@
-export { type WrongBookPatch } from './m4-api'
+export { type WrongBookPatch, type WrongBookPatchInput } from './m4-api'
 export { Segmented, type SegmentedOption } from './Segmented'
 export { FilterBar } from './FilterBar'
 export { WrongItemCard } from './WrongItemCard'
