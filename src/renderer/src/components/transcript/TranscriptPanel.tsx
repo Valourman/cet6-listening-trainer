@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { usePlayerStore } from '../../stores/player.store'
 import { pickActiveSentenceId } from './pickActiveSentence'
@@ -7,6 +7,31 @@ import { cn } from '../../lib/cn'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
 const USER_SCROLL_PAUSE_MS = 3000
+
+/**
+ * 考试说明句：每套开头都有 5–7 句（"College English Test, Band 6…"、"In this section…"、
+ * "Then mark the corresponding letter…"）。音频里确实有，但作为「原文」价值为零，
+ * 全展开会让用户第一眼看到一屏废话，所以默认折叠成一行。
+ *
+ * 刻意不匹配 "Questions 1 to 4 are based on…" 和 "Conversation 1"——
+ * 那是有效结构提示，折掉反而看不懂。
+ */
+const INSTRUCTION_RE =
+  /^(College English Test|Part\s+(?:\d|I{1,3})\b|Section\s+[A-C]\b|Directions\b|In this section|At the end of each|Both the conversation|After you hear|Then mark|The recordings will be played|You will hear)/i
+
+function isInstruction(text: string): boolean {
+  return INSTRUCTION_RE.test(text.trim())
+}
+
+/** 每个 Section 开头连续说明句的条数 */
+function countLeadingInstructions(lines: TranscriptLine[]): number {
+  let count = 0
+  for (const line of lines) {
+    if (!isInstruction(line.textEn)) break
+    count += 1
+  }
+  return count
+}
 
 interface TranscriptPanelProps {
   sections: SectionGroup[]
@@ -42,11 +67,50 @@ export default function TranscriptPanel({
 
   const activeId = usePlayerStore((state) => pickActiveSentenceId(state.currentTimeMs, sorted))
 
-  // 换卷：滚动位置和「暂停自动滚动」都归零
+  /** 用户手动展开过的 Section */
+  const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
+  /** 因播放进入说明段而自动展开的 Section：只加不减，否则播放到正文时突然收起，内容会跳 */
+  const [autoRevealed, setAutoRevealed] = useState<Set<string>>(() => new Set())
+
+  // 换卷：滚动位置、暂停自动滚动、展开状态都归零
   useEffect(() => {
     pauseAutoScrollUntil.current = 0
+    setRevealed(new Set())
+    setAutoRevealed(new Set())
     containerRef.current?.scrollTo({ top: 0 })
   }, [sorted])
+
+  const instructionCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const section of sections) {
+      map.set(section.code, countLeadingInstructions(section.transcripts))
+    }
+    return map
+  }, [sections])
+
+  /**
+   * 当前句落进折叠区时展开它。
+   * 否则播到开头 30 秒时面板上没有 aria-current 元素：高亮看不见，
+   * 自动滚动也会因为找不到目标行而停住。
+   */
+  useEffect(() => {
+    if (activeId === null) return
+    const hits = sections
+      .filter((section) => {
+        const count = instructionCounts.get(section.code) ?? 0
+        if (count === 0) return false
+        return section.transcripts.slice(0, count).some((line) => line.id === activeId)
+      })
+      .map((section) => section.code)
+    if (hits.length === 0) return
+
+    setAutoRevealed((prev) => {
+      if (hits.every((code) => prev.has(code))) return prev
+      const next = new Set(prev)
+      for (const code of hits) next.add(code)
+      return next
+    })
+  }, [activeId, sections, instructionCounts])
 
   // 用户手动滚动（滚轮 / 触屏 / 拖滚动条）时暂停自动滚动，否则想回看会被拽走
   useEffect(() => {
@@ -121,8 +185,19 @@ export default function TranscriptPanel({
             </p>
           </div>
         ) : (
-          sections.map((section) =>
-            section.transcripts.length === 0 ? null : (
+          sections.map((section) => {
+            if (section.transcripts.length === 0) return null
+
+            const instructionCount = instructionCounts.get(section.code) ?? 0
+            const expanded =
+              revealed.has(section.code) || autoRevealed.has(section.code)
+            // 只有 1 句说明时不折：省 1 行却多一次点击，净收益为零
+            const collapsed = instructionCount >= 2 && !expanded
+            const visible = collapsed
+              ? section.transcripts.slice(instructionCount)
+              : section.transcripts
+
+            return (
               <div key={section.code} className="mb-2 last:mb-0">
                 <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 bg-surface px-5 py-2">
                   <Badge>{section.code}</Badge>
@@ -132,8 +207,35 @@ export default function TranscriptPanel({
                   </span>
                 </div>
 
+                {collapsed && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRevealed((prev) => new Set(prev).add(section.code))
+                    }
+                    className="mt-1 flex w-full items-center gap-1.5 rounded-ctl px-2.5 py-1.5 text-left text-[12px] text-ink-4 transition-colors hover:bg-surface-sunken hover:text-ink-3"
+                  >
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M4 6l4 4 4-4"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    考试说明 · {instructionCount} 句
+                  </button>
+                )}
+
                 <ul className="mt-1 space-y-1.5">
-                  {section.transcripts.map((line) => {
+                  {visible.map((line) => {
                     const active = line.id === activeId
                     const interpolated = line.aligned === 0
                     return (
@@ -180,7 +282,7 @@ export default function TranscriptPanel({
                 </ul>
               </div>
             )
-          )
+          })
         )}
       </div>
 
