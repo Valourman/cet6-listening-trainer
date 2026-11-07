@@ -42,6 +42,13 @@ interface Options {
   only: string | null
   force: boolean
   dryRun: boolean
+  /**
+   * 用现有 ASR 缓存重做原文并覆盖库内行，但**不重新转写**。
+   *
+   * `--force` 把「允许覆盖库」和「重新跑 ASR」绑在了一起，
+   * 补一套已有缓存的残缺原文时没必要白跑几分钟 ASR。
+   */
+  overwriteDb: boolean
 }
 
 interface Candidate {
@@ -79,7 +86,14 @@ function defaultDbPath(): string {
 }
 
 function parseArgs(argv: string[]): Options {
-  const options: Options = { dbPath: defaultDbPath(), limit: null, only: null, force: false, dryRun: false }
+  const options: Options = {
+    dbPath: defaultDbPath(),
+    limit: null,
+    only: null,
+    force: false,
+    dryRun: false,
+    overwriteDb: false,
+  }
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -103,11 +117,17 @@ function parseArgs(argv: string[]): Options {
       i += 1
     } else if (arg === '--force') {
       options.force = true
+    } else if (arg === '--overwrite-db') {
+      options.overwriteDb = true
     } else if (arg === '--dry-run') {
       options.dryRun = true
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        '用法：npx tsx scripts/ingest/asr-batch.ts [--limit N] [--only <key>] [--force] [--dry-run] [--db <path>]',
+        '用法：npx tsx scripts/ingest/asr-batch.ts [--limit N] [--only <key>] [--force]\n' +
+          '       [--overwrite-db] [--dry-run] [--db <path>]\n\n' +
+          '--overwrite-db  复用现有 asr.json 缓存重做原文并覆盖库，不重新转写\n' +
+          '                用于修补「原文残缺但 ASR 缓存完整」的卷，必须配 --only\n' +
+          '--force         强制重新转写（会覆盖 ASR 缓存），耗时数分钟',
       )
       process.exit(0)
     } else {
@@ -141,10 +161,15 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
     if (hit === undefined) throw new Error(`--only ${options.only} 不在 papers 表里`)
 
     // 只保护「人工原文对齐」的产物；本脚本自己写的 asr-transcribe 产物允许重跑（幂等）
-    if (hit.tc > 0 && !options.force && sourceOfAlignedFile(hit.key) !== 'asr-transcribe') {
+    if (
+      hit.tc > 0 &&
+      !options.force &&
+      !options.overwriteDb &&
+      sourceOfAlignedFile(hit.key) !== 'asr-transcribe'
+    ) {
       throw new Error(
         `--only ${options.only} 已有 ${hit.tc} 行 transcripts（来源不是 asr-transcribe），` +
-          `方案 B 会用 ASR 文本覆盖它；确认要覆盖请加 --force`,
+          `方案 B 会用 ASR 文本覆盖它；确认要覆盖请加 --overwrite-db（复用缓存）或 --force（重跑 ASR）`,
       )
     }
     return [{ paperId: hit.id, key: hit.key, filePath: hit.filePath, durationMs: hit.durationMs }]
@@ -279,10 +304,16 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     return { ...base, detail: `找不到音频：${candidate.filePath}` }
   }
 
-  // ---- 断点续跑：ASR 缓存 + aligned.json + 库内行都在，直接跳过 ----
+  // ---- 断点续跑：ASR 缓存 + aligned.json + 库内行都在，且没要求重做，直接跳过 ----
   const cache = inspectCache(asrPath, candidate.durationMs)
   const alreadyInDb = countRows(db, candidate.paperId) > 0
-  if (!options.force && cache.valid && existsSync(alignedPath) && alreadyInDb) {
+  if (
+    !options.force &&
+    !options.overwriteDb &&
+    cache.valid &&
+    existsSync(alignedPath) &&
+    alreadyInDb
+  ) {
     const asr = cache.asr!
     return {
       ...base,

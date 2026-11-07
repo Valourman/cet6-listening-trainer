@@ -133,10 +133,20 @@ const QUESTION_MARKER = new RegExp(
 const ORDINAL_MARKER = /^(\d{1,2})\s*[.、)]\s+(\S[\s\S]*)$/
 
 /**
- * 分组标题偶尔用单数：「Question 16 to 18 are based on the recording...」
- * 这种不是题号标记，必须挡掉，否则会拿 "to 18 are based on..." 当第 16 题的题干。
+ * 分组标题的尾巴：「Questions 1 to 4 are based on...」。
+ *
+ * 数字可能是阿拉伯数字也可能是英文词（ASR 常输出 `to four` / `to eight`），
+ * 只认 `to \d+` 会漏，漏了就会把 "to four are based on..." 当成第 1 题的题干。
+ * 曾因此污染 21 道题，且聚合质量指标没抓到，是看界面截图才发现的。
  */
-const RANGE_TAIL = /^(?:to|through|until|-|–)\s*\d+/i
+const RANGE_TAIL = new RegExp(
+  `^(?:to|through|until|-|–)\\s*(?:\\d{1,2}|${NUMBER_WORD})\\b`,
+  'i'
+)
+
+/** 内容兜底：不管题号怎么被听错，分组标题的这些字样都不该出现在题干里 */
+const GROUP_HEADER_TEXT =
+  /\b(?:are based on|based on the|you have just heard|you've just heard|you will hear)\b/i
 
 /** 板块口播与指令语：题干必须在此终止 */
 const BOUNDARY =
@@ -266,8 +276,8 @@ export function extractFromPaper(rows: TranscriptRow[]): Extracted[] {
     }
 
     const stem = cleanStem(parts.join(' '))
-    // 少于 3 个词基本是切分残留，宁可留空也不写脏数据
-    if (stem.split(/\s+/).length < 3) continue
+    // 少于 3 个词、或仍是分组标题残片，宁可留空也不写脏数据
+    if (stem.split(/\s+/).length < 3 || GROUP_HEADER_TEXT.test(stem)) continue
 
     out.push({ qNo: marker.qNo, stem, startMs: segment.startMs, endMs })
   }
@@ -453,8 +463,12 @@ function main(): void {
           updateStmt.run(hit.stem, hit.startMs, hit.endMs, question.id)
         }
         filled += 1
-        // 只标真正的污染（题号残留），不要因为题干里正常出现 "question" 就报警
-        if (hit.stem.split(/\s+/).length < 4 || CONTAMINATION.test(hit.stem)) {
+        // 只标真正的污染（题号残留、分组标题残片），不要因为题干里正常出现 "question" 就报警
+        if (
+          hit.stem.split(/\s+/).length < 4 ||
+          CONTAMINATION.test(hit.stem) ||
+          GROUP_HEADER_TEXT.test(hit.stem)
+        ) {
           dirty.push({ key, qNo: question.q_no, stem: hit.stem })
         }
       }
