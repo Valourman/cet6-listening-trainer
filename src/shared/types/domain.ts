@@ -27,6 +27,13 @@ export const SECTION_TITLES: Record<SectionCode, string> = {
   C: 'Section C 讲座讲话'
 }
 
+/** 题型码的中文标题，统计图表与筛选器共用 */
+export const QUESTION_TYPE_TITLES: Record<QuestionType, string> = {
+  long_conversation: '长对话',
+  passage: '听力篇章',
+  lecture: '讲座讲话'
+}
+
 /** Section 与题型的固定对应关系 */
 export const SECTION_QUESTION_TYPE: Record<SectionCode, QuestionType> = {
   A: 'long_conversation',
@@ -153,6 +160,15 @@ export interface AttemptResultItem {
 }
 
 // ---- 错题本 ----
+
+/** 错题标签预置项，渲染端与统计聚合共用，不要各写一份 */
+export const WRONGBOOK_PRESET_TAGS = [
+  '词汇',
+  '长难句',
+  '连读弱读',
+  '粗心',
+  '背景知识'
+] as const
 
 export interface WrongBookQuery {
   mastered?: MasteredLevel

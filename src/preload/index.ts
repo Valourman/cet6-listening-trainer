@@ -4,9 +4,14 @@ import type {
   AppHealth,
   AttemptMode,
   AttemptResult,
+  MasteredLevel,
   PaperDetail,
   PaperSummary,
-  SubmitAnswer
+  StatsOverview,
+  StatsRange,
+  SubmitAnswer,
+  WrongBookItem,
+  WrongBookQuery
 } from '../shared/types/domain'
 
 /**
@@ -41,6 +46,20 @@ const api = {
     /** 中途退出：把会话标记为 abandoned */
     abandon: (attemptId: number): Promise<void> =>
       ipcRenderer.invoke(IPC.ATTEMPT_ABANDON, { attemptId })
+  },
+
+  wrongbook: {
+    list: (q?: WrongBookQuery): Promise<WrongBookItem[]> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_LIST, q ?? {}),
+    update: (
+      questionId: number,
+      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
+    ): Promise<void> => ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE, { questionId, patch })
+  },
+
+  stats: {
+    overview: (range: StatsRange): Promise<StatsOverview> =>
+      ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range })
   }
 }
 

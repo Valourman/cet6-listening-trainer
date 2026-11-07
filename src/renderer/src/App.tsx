@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
+import { cn } from './lib/cn'
 import { Card, EmptyState, SectionLabel, Spinner } from './components/ui'
 import PlayerPage from './pages/PlayerPage'
+import WrongBookPage from './pages/WrongBookPage'
+import StatsPage from './pages/StatsPage'
+
+type Tab = 'library' | 'wrongbook' | 'stats'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'library', label: '真题库' },
+  { id: 'wrongbook', label: '错题本' },
+  { id: 'stats', label: '统计' }
+]
 
 function minutes(durationMs: number | null): string | null {
   if (durationMs === null || durationMs <= 0) return null
@@ -64,6 +75,7 @@ export default function App(): React.JSX.Element {
   const [papers, setPapers] = useState<PaperSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [activePaperId, setActivePaperId] = useState<number | null>(null)
+  const [tab, setTab] = useState<Tab>('library')
 
   const loadPapers = useCallback(() => {
     setError(null)
@@ -94,42 +106,71 @@ export default function App(): React.JSX.Element {
           <p className="mt-1 text-[13px] text-ink-3">
             真题播放 · 逐句同步 · 自动评分 · 错题回顾
           </p>
+
+          <nav className="mt-6 flex items-center gap-6 border-b border-line">
+            {TABS.map((t) => {
+              const active = tab === t.id
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={cn(
+                    'relative -mb-px pb-3 text-[13px] transition-colors',
+                    active ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2'
+                  )}
+                >
+                  {t.label}
+                  {active && (
+                    <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-brand-500" />
+                  )}
+                </button>
+              )
+            })}
+          </nav>
         </header>
 
         <main className="rise">
-          <SectionLabel aside={papers ? `${papers.length} 套` : undefined}>真题库</SectionLabel>
+          {tab === 'library' && (
+            <>
+              <SectionLabel aside={papers ? `${papers.length} 套` : undefined}>真题库</SectionLabel>
 
-          {error && (
-            <Card className="border-bad/30 bg-bad-soft">
-              <p className="text-[13px] text-bad">加载失败：{error}</p>
-            </Card>
-          )}
+              {error && (
+                <Card className="border-bad/30 bg-bad-soft">
+                  <p className="text-[13px] text-bad">加载失败：{error}</p>
+                </Card>
+              )}
 
-          {!error && papers === null && (
-            <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-ink-3">
-              <Spinner />
-              正在读取题库…
-            </div>
-          )}
+              {!error && papers === null && (
+                <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-ink-3">
+                  <Spinner />
+                  正在读取题库…
+                </div>
+              )}
 
-          {!error && papers !== null && papers.length === 0 && (
-            <EmptyState
-              title="题库还是空的"
-              hint="把真题素材放进 assets/raw/cet6/，然后运行 npm run ingest 导入。"
-            />
-          )}
-
-          {!error && papers !== null && papers.length > 0 && (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-              {papers.map((paper) => (
-                <PaperCard
-                  key={paper.id}
-                  paper={paper}
-                  onOpen={() => setActivePaperId(paper.id)}
+              {!error && papers !== null && papers.length === 0 && (
+                <EmptyState
+                  title="题库还是空的"
+                  hint="把真题素材放进 assets/raw/cet6/，然后运行 npm run ingest 导入。"
                 />
-              ))}
-            </div>
+              )}
+
+              {!error && papers !== null && papers.length > 0 && (
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                  {papers.map((paper) => (
+                    <PaperCard
+                      key={paper.id}
+                      paper={paper}
+                      onOpen={() => setActivePaperId(paper.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
           )}
+
+          {tab === 'wrongbook' && <WrongBookPage onGoLibrary={() => setTab('library')} />}
+          {tab === 'stats' && <StatsPage onGoLibrary={() => setTab('library')} />}
         </main>
       </div>
     </div>

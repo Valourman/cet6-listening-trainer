@@ -1,0 +1,65 @@
+import { ipcMain } from 'electron'
+import { z } from 'zod'
+import { IPC } from '../../shared/ipc-channels'
+import { wrongBookRepo } from '../db/repositories/wrongbook.repository'
+import { guard, ipcFail } from '../utils/errors'
+
+/**
+ * 错题本通道。三段式：① Zod 校验入参 → ② 调仓储 → ③ 结构化错误。
+ * 复习场景，list 允许下发 answerLabel（作答前的 paper:detail 防作弊约束不在此列）。
+ */
+
+const mastered = z.union([z.literal(0), z.literal(1), z.literal(2)])
+
+const listInput = z
+  .object({
+    mastered: mastered.optional(),
+    tag: z.string().optional(),
+    section: z.enum(['A', 'B', 'C']).optional(),
+    limit: z.number().int().nonnegative().optional(),
+    offset: z.number().int().nonnegative().optional()
+  })
+  .strict()
+
+const patchInput = z
+  .object({
+    mastered: mastered.optional(),
+    note: z.string().max(2000).nullable().optional(),
+    tags: z.array(z.string().max(20)).max(10).optional()
+  })
+  .strict()
+  .refine((p) => Object.keys(p).length > 0, { message: 'patch 至少需要一个字段' })
+
+const updateInput = z
+  .object({
+    questionId: z.number().int().positive(),
+    patch: patchInput
+  })
+  .strict()
+
+function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
+  const parsed = schema.safeParse(raw)
+  if (!parsed.success) {
+    const reason = parsed.error.issues
+      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
+      .join('; ')
+    ipcFail('VALIDATION', `${hint}（${reason}）`)
+  }
+  return parsed.data
+}
+
+export function registerWrongBookIpc(): void {
+  ipcMain.handle(IPC.WRONGBOOK_LIST, (_event, raw: unknown) =>
+    guard(() => {
+      const q = parseOrFail(listInput, raw, 'WrongBookQuery 不合法')
+      return wrongBookRepo.list(q)
+    })
+  )
+
+  ipcMain.handle(IPC.WRONGBOOK_UPDATE, (_event, raw: unknown) =>
+    guard(() => {
+      const { questionId, patch } = parseOrFail(updateInput, raw, 'questionId 与 patch 不合法')
+      wrongBookRepo.update(questionId, patch)
+    })
+  )
+}
