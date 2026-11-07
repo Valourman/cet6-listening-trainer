@@ -23,21 +23,25 @@
  *
  * 纯 Node 运行，不 import electron。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 
 const DEFAULT_DB = join(homedir(), 'AppData', 'Roaming', 'cet6-listening-trainer', 'cet6.db')
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
 interface Options {
   dbPath: string
   dryRun: boolean
-  only: string | null
+  onlyKeys: string[]
   force: boolean
   samples: number
   /** 单套产出率低于此值就整卷放弃，防止把误匹配写进库 */
   minYield: number
+  /** 从 asr.json 的 whisper segments 取原文，而不是从 transcripts 表（OCR 卷用） */
+  fromAsr: boolean
 }
 
 interface TranscriptRow {
@@ -113,9 +117,15 @@ function parseSpokenNumber(raw: string): number | null {
   return null
 }
 
-/** 单数 Question + 数字。复数 Questions 一律是分组标题，不参与匹配。 */
+/**
+ * 题号标记。
+ *
+ * 用 `questions?` 匹配单复数：ASR 偶尔把「Question 17」听成「Questions 17. Why do...」。
+ * 真正的分组标题（"Questions 1 to 4 are based on..."）由 RANGE_TAIL 挡掉，
+ * 不能简单粗暴地「复数一律不算题号」。
+ */
 const QUESTION_MARKER = new RegExp(
-  `^question\\s+(${NUMBER_WORD}|\\d{1,2})\\b\\s*[.,:;]?\\s*([\\s\\S]*)$`,
+  `^questions?\\s+(${NUMBER_WORD}|\\d{1,2})\\b\\s*[.,:;]?\\s*([\\s\\S]*)$`,
   'i'
 )
 
@@ -272,24 +282,28 @@ function parseArgs(argv: string[]): Options {
   const options: Options = {
     dbPath: DEFAULT_DB,
     dryRun: false,
-    only: null,
+    onlyKeys: [],
     force: false,
     samples: 3,
-    minYield: 0.4
+    minYield: 0.3,
+    fromAsr: false
   }
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--db') options.dbPath = argv[++i]
     else if (arg === '--dry-run') options.dryRun = true
-    else if (arg === '--only') options.only = argv[++i]
+    else if (arg === '--only') options.onlyKeys = (argv[++i] ?? '').split(',').filter(Boolean)
     else if (arg === '--force') options.force = true
+    else if (arg === '--from-asr') options.fromAsr = true
     else if (arg === '--samples') options.samples = Number(argv[++i])
     else if (arg === '--min-yield') options.minYield = Number(argv[++i])
     else if (arg === '--help' || arg === '-h') {
       console.log(
-        '用法：npx tsx scripts/ingest/extract-stems.ts [--db <path>] [--dry-run] ' +
-          '[--only <year>-<month>-set<N>] [--force] [--samples N] [--min-yield 0.4]'
+        '用法：npx tsx scripts/ingest/extract-stems.ts [--db <path>] [--dry-run]\n' +
+          '       [--only <key[,key...]>] [--force] [--samples N] [--min-yield 0.4] [--from-asr]\n\n' +
+          '默认从 transcripts 表取原文。--from-asr 改从 assets/processed/<ym>/set<N>.asr.json\n' +
+          '的 whisper segments 取，用于那几套原文是 OCR 印刷体、不含题干口播的卷。'
       )
       process.exit(0)
     } else {
@@ -299,6 +313,30 @@ function parseArgs(argv: string[]): Options {
   }
 
   return options
+}
+
+/** 把 whisper 自带的 segments 转成提取器要的 TranscriptRow 形态 */
+function loadAsrSegments(
+  year: number,
+  month: number,
+  setNo: number
+): TranscriptRow[] {
+  const key = `${year}-${String(month).padStart(2, '0')}`
+  const file = join(ROOT, 'assets', 'processed', key, `set${setNo}.asr.json`)
+  if (!existsSync(file)) return []
+
+  const payload = JSON.parse(readFileSync(file, 'utf8')) as {
+    segments?: { startMs: number; endMs: number; text: string }[]
+  }
+  const segments = payload.segments ?? []
+  return segments
+    .filter((s) => typeof s.text === 'string' && s.text.trim())
+    .map((s, index) => ({
+      seq: index + 1,
+      start_ms: Math.round(s.startMs),
+      end_ms: Math.round(s.endMs),
+      text_en: s.text
+    }))
 }
 
 function main(): void {
@@ -311,21 +349,30 @@ function main(): void {
   const db = new Database(options.dbPath)
   db.pragma('foreign_keys = ON')
 
-  const papers = db
-    .prepare(
-      `SELECT id, year, month, set_no FROM papers
-        ${options.only ? "WHERE year || '-' || printf('%02d', month) || '-set' || set_no = ?" : ''}
-        ORDER BY year DESC, month DESC, set_no`
-    )
-    .all(...(options.only ? [options.only] : [])) as {
+  const allPapers = db
+    .prepare('SELECT id, year, month, set_no FROM papers ORDER BY year DESC, month DESC, set_no')
+    .all() as {
     id: number
     year: number
     month: number
     set_no: number
   }[]
 
+  const papers =
+    options.onlyKeys.length > 0
+      ? allPapers.filter((p) =>
+          options.onlyKeys.includes(
+            `${p.year}-${String(p.month).padStart(2, '0')}-set${p.set_no}`
+          )
+        )
+      : allPapers
+
   if (papers.length === 0) {
-    console.error(options.only ? `找不到试卷 ${options.only}` : '库里没有试卷')
+    console.error(
+      options.onlyKeys.length > 0
+        ? `找不到试卷 ${options.onlyKeys.join(', ')}`
+        : '库里没有试卷'
+    )
     process.exit(1)
   }
 
@@ -348,11 +395,13 @@ function main(): void {
   const write = db.transaction(() => {
     for (const paper of papers) {
       const key = `${paper.year}-${String(paper.month).padStart(2, '0')}-set${paper.set_no}`
-      const rows = transcriptStmt.all(paper.id) as TranscriptRow[]
+      const rows = options.fromAsr
+        ? loadAsrSegments(paper.year, paper.month, paper.set_no)
+        : (transcriptStmt.all(paper.id) as TranscriptRow[])
       const questions = questionStmt.all(paper.id) as QuestionRow[]
 
       if (rows.length === 0) {
-        console.log(`  ${key.padEnd(18)} 无原文，跳过`)
+        console.log(`  ${key.padEnd(18)} ${options.fromAsr ? '无 ASR 缓存' : '无原文'}，跳过`)
         totalMissing += questions.length
         continue
       }
