@@ -35,6 +35,37 @@ const COMMENT_LINE = /^\s*#/
 /** `## Answer Key` 之后是答案区，不属于题目区 */
 const ANSWER_KEY_HEADER = /^\s*#*\s*Answer\s+Key\b/i
 
+/**
+ * 匹配试卷排版误粘在选项末尾的题干引导语、分大题指令或答题卡提示。
+ *
+ * CET6 听力试卷各节之间会印有题干引导语，如：
+ *   "Questions 5 to 8 are based on the conversation you have just heard."
+ *   "Passage Two Questions 12 to 15 are based on the passage you have just heard."
+ *   "Section B Directions: In this section..."
+ *   "Part II Reading Comprehension (40 minutes)..."
+ * OCR 扫描转录时常直接拼在上一题 D 选项的同一行。
+ */
+const STEM_OR_DIRECTION_TAIL = new RegExp(
+  '\\s*(?:' +
+    "(?:(?:Passage|Recording|Conversation)\\s+(?:One|Two|Three|Four|\\d+)\\s+)?['\"`‘“]?\\s*Questions?\\s+\\d+(?:\\s*(?:to|and|-)\\s*\\d+)?\\s+(?:are|is)\\s+based\\s+on\\b.*" +
+    '|' +
+    '(?:Section\\s+[ABC]|Part\\s+[IVXLCDM\\d]+)\\s+(?:Directions|Reading\\s+Comprehension)\\b.*' +
+    '|' +
+    'Part\\s+[IVXLCDM\\d]+\\s+Reading\\s+Comprehension\\b.*' +
+    '|' +
+    '\\.?\\s*Then\\s+mark\\s+the\\s+corresponding\\s+letter\\s+on\\s+Answer\\s+Sheet\\b.*' +
+    ')',
+  'i'
+)
+
+/**
+ * 清洗选项内容，去除混入其中的题干导语或分卷指令。
+ */
+export function cleanOptionContent(content: string): string {
+  let cleaned = content.replace(STEM_OR_DIRECTION_TAIL, '').trimEnd()
+  return cleaned
+}
+
 const TYPE_BY_SECTION: Record<SectionCode, QuestionType> = {
   A: 'long_conversation',
   B: 'passage',
@@ -124,7 +155,7 @@ export function parseQuestions(text: string, sourcePath: string): ParsedQuestion
       if (current.options.some((o) => o.label === label)) {
         fail(sourcePath, lineNo, `第 ${current.qNo} 题选项 ${label} 重复出现`)
       }
-      current.options.push({ label, content: oMatch[2].trim() })
+      current.options.push({ label, content: cleanOptionContent(oMatch[2].trim()) })
       continue
     }
 

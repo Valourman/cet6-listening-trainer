@@ -13,7 +13,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type Database from 'better-sqlite3'
 import { openDatabase } from '../../src/main/db/client'
@@ -33,7 +33,16 @@ import type {
 } from '../../src/shared/types/domain'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
-const RAW_DIR = join(ROOT, 'assets', 'raw', 'cet6')
+
+function resolveRawDir(): string {
+  const local = join(ROOT, 'assets', 'raw', 'cet6')
+  if (existsSync(local)) return local
+  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', 'cet6')
+  if (existsSync(worktreeParent)) return worktreeParent
+  return local
+}
+
+const RAW_DIR = resolveRawDir()
 const PARSED_DIR = join(RAW_DIR, '_parsed')
 const INVENTORY_PATH = join(RAW_DIR, '_audio_inventory.json')
 const MIGRATIONS_DIR = join(ROOT, 'src', 'main', 'db', 'migrations')

@@ -9,14 +9,23 @@
  * 由 `scripts/audio/*` 的对齐任务回填。
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ANSWER_LABELS, parseAnswers, TOTAL_ANSWERS, type AnswerLabel } from './parse-answers'
 import { parseQuestions, TOTAL_QUESTIONS } from './parse-questions'
 import { parseTranscript, type ParsedTranscriptLine } from './parse-transcript'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
-const RAW_DIR = join(ROOT, 'assets', 'raw', 'cet6')
+
+function resolveRawDir(): string {
+  const local = join(ROOT, 'assets', 'raw', 'cet6')
+  if (existsSync(local)) return local
+  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', 'cet6')
+  if (existsSync(worktreeParent)) return worktreeParent
+  return local
+}
+
+const RAW_DIR = resolveRawDir()
 const OUT_DIR = join(RAW_DIR, '_parsed')
 const MANIFEST_PATH = join(RAW_DIR, '_manifest.json')
 
