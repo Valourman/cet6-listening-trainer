@@ -1,6 +1,7 @@
 appId: com.cet6.listeningtrainer
 productName: CET6 听力训练
 copyright: Copyright © 2026
+electronVersion: 45.2.3
 
 directories:
   buildResources: resources
@@ -28,6 +29,8 @@ asarUnpack:
 win:
   target:
     - target: nsis
+      arch: [x64]
+    - target: dir
       arch: [x64]
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
 
