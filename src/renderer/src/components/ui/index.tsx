@@ -104,14 +104,17 @@ export function Card({
   )
 }
 
-type Tone = 'neutral' | 'brand' | 'ok' | 'warn' | 'bad'
+type Tone = 'neutral' | 'brand' | 'ok' | 'warn' | 'bad' | 'sectionA' | 'sectionB' | 'sectionC'
 
 const TONE: Record<Tone, string> = {
   neutral: 'bg-surface-sunken text-ink-2',
   brand: 'bg-brand-50 text-brand-600',
   ok: 'bg-ok-soft text-ok',
   warn: 'bg-warn-soft text-warn',
-  bad: 'bg-bad-soft text-bad'
+  bad: 'bg-bad-soft text-bad',
+  sectionA: 'bg-[var(--color-sec-a-soft)] text-[var(--color-sec-a)] border border-[var(--color-sec-a-border)]',
+  sectionB: 'bg-[var(--color-sec-b-soft)] text-[var(--color-sec-b)] border border-[var(--color-sec-b-border)]',
+  sectionC: 'bg-[var(--color-sec-c-soft)] text-[var(--color-sec-c)] border border-[var(--color-sec-c-border)]'
 }
 
 export function Badge({

@@ -32,41 +32,51 @@ function PaperCard({
     <button
       type="button"
       onClick={onOpen}
-      className="group relative flex flex-col rounded-card border border-line bg-surface p-4 text-left shadow-card transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-float"
+      className="group relative flex flex-col overflow-hidden rounded-card border border-line bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-float"
     >
-      <div className="flex items-baseline gap-2">
-        <span className="tnum text-[17px] font-medium tracking-tight text-ink">
-          {paper.year}.{String(paper.month).padStart(2, '0')}
+      <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-500 via-indigo-500 to-sky-400 opacity-70 transition-opacity group-hover:opacity-100" />
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <span className="tnum text-[18px] font-semibold tracking-tight text-ink">
+            {paper.year}.{String(paper.month).padStart(2, '0')}
+          </span>
+          <span className="rounded-full border border-brand-200/60 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
+            第 {paper.setNo} 套
+          </span>
+        </div>
+        <span className="text-ink-4 transition-colors group-hover:text-brand-500">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M6 3.5L10.5 8L6 12.5"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </span>
-        <span className="text-[12px] text-ink-3">第 {paper.setNo} 套</span>
       </div>
 
-      <div className="mt-5 flex items-end justify-between gap-3">
+      <div className="mt-6 flex items-end justify-between gap-3 border-t border-line/50 pt-3">
         <div className="min-w-0 text-[12px] text-ink-3">
           {paper.questionCount} 题{duration && ` · ${duration}`}
         </div>
         <div className="shrink-0 text-right">
           {paper.lastScore === null ? (
-            <span className="text-[12px] text-ink-4">未作答</span>
-          ) : (
-            <span className="tnum text-[15px] font-medium text-brand-600">
-              {paper.lastScore.toFixed(1)}
+            <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] text-ink-4">
+              未作答
             </span>
+          ) : (
+            <div className="flex items-baseline gap-1">
+              <span className="text-[11px] text-ink-4">得分</span>
+              <span className="tnum text-[16px] font-semibold text-brand-600">
+                {paper.lastScore.toFixed(1)}
+              </span>
+            </div>
           )}
         </div>
       </div>
-
-      <span className="pointer-events-none absolute right-4 top-4 text-ink-4 transition-colors group-hover:text-brand-500">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M6 3.5L10.5 8L6 12.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </span>
     </button>
   )
 }
@@ -107,7 +117,7 @@ export default function App(): React.JSX.Element {
             真题播放 · 逐句同步 · 自动评分 · 错题回顾
           </p>
 
-          <nav className="mt-6 flex items-center gap-6 border-b border-line">
+          <nav className="mt-6 inline-flex items-center gap-1.5 rounded-xl border border-line/60 bg-surface-sunken/80 p-1.5 shadow-inner">
             {TABS.map((t) => {
               const active = tab === t.id
               return (
@@ -116,14 +126,13 @@ export default function App(): React.JSX.Element {
                   type="button"
                   onClick={() => setTab(t.id)}
                   className={cn(
-                    'relative -mb-px pb-3 text-[13px] transition-colors',
-                    active ? 'font-medium text-ink' : 'text-ink-3 hover:text-ink-2'
+                    'rounded-lg px-4 py-2 text-[13px] transition-all duration-150',
+                    active
+                      ? 'bg-surface font-semibold text-brand-600 shadow-sm ring-1 ring-line/50'
+                      : 'text-ink-3 hover:bg-surface/50 hover:text-ink-2'
                   )}
                 >
                   {t.label}
-                  {active && (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-brand-500" />
-                  )}
                 </button>
               )
             })}

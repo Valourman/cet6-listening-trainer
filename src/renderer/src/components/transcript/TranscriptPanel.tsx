@@ -197,11 +197,18 @@ export default function TranscriptPanel({
               ? section.transcripts.slice(instructionCount)
               : section.transcripts
 
+            const sectionTone =
+              section.code === 'A'
+                ? 'sectionA'
+                : section.code === 'B'
+                  ? 'sectionB'
+                  : 'sectionC'
+
             return (
               <div key={section.code} className="mb-2 last:mb-0">
-                <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 bg-surface px-5 py-2">
-                  <Badge>{section.code}</Badge>
-                  <h3 className="text-[13px] text-ink-2">{section.title}</h3>
+                <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 border-b border-line/60 bg-surface/95 backdrop-blur-sm px-5 py-2">
+                  <Badge tone={sectionTone}>{section.code}</Badge>
+                  <h3 className="text-[13px] font-medium text-ink-2">{section.title}</h3>
                   <span className="ml-auto tnum text-[11px] text-ink-3">
                     {section.transcripts.length} 句
                   </span>
@@ -247,17 +254,17 @@ export default function TranscriptPanel({
                           aria-current={active ? 'true' : undefined}
                           className={cn(
                             // 左侧竖条在两种状态下都占位，保证切换时文字不位移
-                            'block w-full rounded-r-ctl border-l-2 py-1 pr-3 pl-2.5 text-left transition-colors',
+                            'block w-full rounded-ctl border-l-4 py-2 pr-3.5 pl-3 text-left transition-all duration-150',
                             active
-                              ? 'border-brand-500 bg-brand-50'
-                              : 'border-transparent hover:bg-surface-sunken'
+                              ? 'border-brand-500 bg-brand-50/90 shadow-sm ring-1 ring-brand-100'
+                              : 'border-transparent hover:bg-surface-sunken/70'
                           )}
                         >
                           <span
                             className={cn(
                               'selectable text-[14px] leading-[1.75]',
                               active
-                                ? 'text-ink'
+                                ? 'font-medium text-ink'
                                 : interpolated
                                   ? 'text-ink-3'
                                   : 'text-ink-2'

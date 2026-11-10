@@ -81,11 +81,11 @@ export default function AnswerSheet({
                 }`}
                 aria-current={isCurrent ? 'true' : undefined}
                 className={cn(
-                  'relative flex aspect-square items-center justify-center rounded-ctl text-[12px] tnum transition-colors',
+                  'relative flex aspect-square items-center justify-center rounded-ctl text-[12.5px] font-medium tnum transition-all duration-150',
                   isAnswered
-                    ? 'bg-brand-500 text-white'
-                    : 'border border-line text-ink-3 hover:border-line-strong hover:text-ink-2',
-                  isCurrent && 'ring-2 ring-brand-200'
+                    ? 'bg-brand-600 font-semibold text-white shadow-sm hover:bg-brand-700'
+                    : 'border border-line bg-surface text-ink-3 hover:border-brand-200 hover:bg-surface-sunken hover:text-ink-2',
+                  isCurrent && 'ring-2 ring-brand-500 ring-offset-2'
                 )}
               >
                 {item.qNo}

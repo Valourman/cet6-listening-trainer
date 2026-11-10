@@ -13,40 +13,55 @@
     'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
 
-  /* 画布与表面 */
-  --color-canvas: #fafafb;
+  /* 画布与表面：淡石灰蓝画布（摆脱惨白），白底卡片形成鲜明立体空间感 */
+  --color-canvas: #edf1f7;
   --color-surface: #ffffff;
-  --color-surface-sunken: #f4f5f7;
-  --color-line: #ececf0;
-  --color-line-strong: #dfe1e6;
+  --color-surface-sunken: #e2e8f0;
+  --color-line: #dbe2ee;
+  --color-line-strong: #cbd5e1;
 
-  /* 中性色阶：文字与图标 */
-  --color-ink: #16181d;
-  --color-ink-2: #5f6470;
-  --color-ink-3: #9aa0ab;
-  --color-ink-4: #c4c8d0;
+  /* 中性色阶：深邃清晰的文字与次要图标 */
+  --color-ink: #0f172a;
+  --color-ink-2: #475569;
+  --color-ink-3: #64748b;
+  --color-ink-4: #94a3b8;
 
-  /* 强调色 */
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #dde5ff;
-  --color-brand-200: #c2d0ff;
-  --color-brand-500: #4a6cf7;
-  --color-brand-600: #3a56d4;
-  --color-brand-700: #2d43a8;
+  /* 核心品牌色（深蔚蓝） */
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
 
-  /* 语义色，克制使用：只用于对错与警示，不做装饰 */
-  --color-ok: #16a34a;
-  --color-ok-soft: #eefaf2;
-  --color-warn: #c2740b;
-  --color-warn-soft: #fdf6e9;
-  --color-bad: #dc3b41;
-  --color-bad-soft: #fdf0f0;
+  /* Section A（长对话 - 天蓝/海洋蓝） */
+  --color-sec-a: #0284c7;
+  --color-sec-a-soft: #f0f9ff;
+  --color-sec-a-border: #bae6fd;
 
-  /* 圆角与阴影 */
+  /* Section B（篇章理解 - 优雅紫罗兰） */
+  --color-sec-b: #7c3aed;
+  --color-sec-b-soft: #faf5ff;
+  --color-sec-b-border: #e9d5ff;
+
+  /* Section C（讲座讲话 - 典雅琥珀金） */
+  --color-sec-c: #d97706;
+  --color-sec-c-soft: #fffbeb;
+  --color-sec-c-border: #fde68a;
+
+  /* 语义对错与提醒色彩 */
+  --color-ok: #059669;
+  --color-ok-soft: #ecfdf5;
+  --color-warn: #d97706;
+  --color-warn-soft: #fffbeb;
+  --color-bad: #e11d48;
+  --color-bad-soft: #fff1f2;
+
+  /* 圆角与更有层次的现代柔和阴影 */
   --radius-card: 14px;
   --radius-ctl: 10px;
-  --shadow-card: 0 1px 2px rgb(16 18 29 / 0.04);
-  --shadow-float: 0 8px 24px -8px rgb(16 18 29 / 0.14), 0 2px 6px rgb(16 18 29 / 0.05);
+  --shadow-card: 0 2px 10px -2px rgb(15 23 42 / 0.06), 0 1px 3px rgb(15 23 42 / 0.04);
+  --shadow-float: 0 16px 32px -8px rgb(15 23 42 / 0.12), 0 4px 12px -2px rgb(15 23 42 / 0.06);
 }
 
 html,

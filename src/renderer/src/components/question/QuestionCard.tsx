@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { OptionLabel, QuestionDetail } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
-import { Button, Card, IconButton } from '../ui'
+import { Badge, Button, Card, IconButton } from '../ui'
 import { cn } from '../../lib/cn'
 
 interface QuestionCardProps {
@@ -17,10 +17,10 @@ interface QuestionCardProps {
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
 
-const TYPE_LABELS: Record<QuestionDetail['type'], string> = {
-  long_conversation: '长对话',
-  passage: '听力篇章',
-  lecture: '讲座讲话'
+const TYPE_CONFIG: Record<QuestionDetail['type'], { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }> = {
+  long_conversation: { label: '长对话', tone: 'sectionA' },
+  passage: { label: '听力篇章', tone: 'sectionB' },
+  lecture: { label: '讲座讲话', tone: 'sectionC' }
 }
 
 /**
@@ -82,12 +82,14 @@ export default function QuestionCard({
       <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-[24px] leading-none font-medium tnum text-ink">
+            <span className="text-[24px] leading-none font-bold tnum text-ink">
               {question.qNo}
             </span>
             <span className="tnum text-[12px] text-ink-3">/ {total}</span>
           </div>
-          <p className="mt-1.5 text-[11px] text-ink-3">{TYPE_LABELS[question.type]}</p>
+          <div className="mt-1.5">
+            <Badge tone={TYPE_CONFIG[question.type].tone}>{TYPE_CONFIG[question.type].label}</Badge>
+          </div>
         </div>
 
         <IconButton
@@ -133,24 +135,24 @@ export default function QuestionCard({
                   }}
                   aria-pressed={isSelected}
                   className={cn(
-                    'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2.5 text-left transition-colors',
+                    'flex w-full items-start gap-3 rounded-ctl border p-3 text-left transition-all duration-150',
                     isSelected
-                      ? 'border-brand-500 bg-brand-50'
-                      : 'border-line hover:border-line-strong hover:bg-surface-sunken'
+                      ? 'border-brand-500 bg-brand-50/80 shadow-sm ring-1 ring-brand-300/80'
+                      : 'border-line bg-surface hover:border-brand-200 hover:bg-surface-sunken/60 hover:shadow-sm'
                   )}
                 >
                   <span
                     className={cn(
-                      'mt-px flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium',
-                      isSelected ? 'bg-brand-500 text-white' : 'bg-surface-sunken text-ink-3'
+                      'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold transition-colors',
+                      isSelected ? 'bg-brand-600 text-white shadow-sm' : 'border border-line bg-surface-sunken text-ink-2'
                     )}
                   >
                     {option.label}
                   </span>
                   <span
                     className={cn(
-                      'selectable text-[13px] leading-[1.7]',
-                      isSelected ? 'text-ink' : 'text-ink-2'
+                      'selectable text-[13.5px] leading-[1.65]',
+                      isSelected ? 'font-medium text-ink' : 'text-ink-2'
                     )}
                   >
                     {option.content}

@@ -36,28 +36,26 @@ export default function ResultPage({
       <div className="mx-auto max-w-3xl">
         <p className="mb-3 text-center text-[11px] text-ink-4">{paperLabel} · 作答结果</p>
 
-        <Card className="flex flex-col items-center py-7 text-center">
+        <Card className="relative overflow-hidden flex flex-col items-center py-8 text-center shadow-md">
+          <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-brand-500 via-indigo-500 to-emerald-400" />
           <div className="flex items-baseline gap-2">
-            <span className="text-[44px] leading-none font-medium tnum text-ink">
+            <span className="text-[52px] leading-none font-bold tnum bg-gradient-to-br from-ink to-brand-700 bg-clip-text text-transparent">
               {result.scaledScore.toFixed(1)}
             </span>
-            <span className="tnum text-[13px] text-ink-3">/ 248.5</span>
+            <span className="tnum text-[14px] text-ink-3">/ 248.5</span>
           </div>
 
           <div className="mt-3">
-            <Badge tone="neutral">估算分</Badge>
+            <Badge tone="brand">估算分</Badge>
           </div>
           <p className="mt-2 text-[11px] text-ink-4">官方采用常模转换，此分数仅供趋势参考</p>
 
-          <p className="mt-3 text-[11px] text-ink-3">
-            正确{' '}
-            <span className="tnum text-ink-2">
-              {result.correctCount}/{result.totalCount}
-            </span>
-            <span className="mx-2 text-ink-4">·</span>
-            未作答 <span className="tnum text-ink-2">{unanswered}</span>
-            <span className="mx-2 text-ink-4">·</span>
-            用时 <span className="tnum text-ink-2">{formatClock(result.durationMs)}</span>
+          <p className="mt-4 flex items-center gap-2 rounded-full border border-line bg-surface-sunken/60 px-4 py-1.5 text-[12px] text-ink-3">
+            <span>正确 <span className="font-semibold text-ok">{result.correctCount}</span>/{result.totalCount}</span>
+            <span className="text-ink-4">·</span>
+            <span>未作答 <span className="font-semibold text-ink-2">{unanswered}</span></span>
+            <span className="text-ink-4">·</span>
+            <span>用时 <span className="font-semibold text-ink-2">{formatClock(result.durationMs)}</span></span>
           </p>
         </Card>
 
@@ -67,16 +65,33 @@ export default function ResultPage({
             const total = stat?.total ?? 0
             const correct = stat?.correct ?? 0
             const rate = total === 0 ? 0 : Math.round((correct / total) * 100)
+            const barBg =
+              code === 'A'
+                ? 'bg-[var(--color-sec-a)]'
+                : code === 'B'
+                  ? 'bg-[var(--color-sec-b)]'
+                  : 'bg-[var(--color-sec-c)]'
+            const tone =
+              code === 'A'
+                ? 'sectionA'
+                : code === 'B'
+                  ? 'sectionB'
+                  : 'sectionC'
+
             return (
               <div key={code}>
-                <div className="text-[11px] text-ink-3">{SECTION_TITLES[code]}</div>
-                <div className="mt-1 flex items-baseline gap-1">
-                  <span className="text-[17px] tnum text-ink">{correct}</span>
-                  <span className="text-[12px] tnum text-ink-3">/ {total}</span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[12px] font-medium text-ink-2">{SECTION_TITLES[code]}</span>
+                  <Badge tone={tone}>{code}</Badge>
                 </div>
-                <div className="mt-2 h-[3px] overflow-hidden rounded-full bg-surface-sunken">
+                <div className="mt-2 flex items-baseline gap-1">
+                  <span className="text-[18px] font-semibold tnum text-ink">{correct}</span>
+                  <span className="text-[12px] tnum text-ink-3">/ {total}</span>
+                  <span className="ml-auto text-[11px] tnum font-medium text-ink-3">{rate}%</span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-sunken">
                   <div
-                    className="h-full rounded-full bg-brand-500"
+                    className={cn('h-full rounded-full transition-all duration-300', barBg)}
                     style={{ width: `${rate}%` }}
                   />
                 </div>

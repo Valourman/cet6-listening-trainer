@@ -5,8 +5,8 @@ import type { PeaksPayload } from '@shared/types/domain'
 import { playerEngine } from '../../lib/player-engine'
 import { usePlayerStore } from '../../stores/player.store'
 
-const WAVE_COLOR = '#d3d8e2'
-const PROGRESS_COLOR = '#4a6cf7'
+const WAVE_COLOR = '#cbd5e1'
+const PROGRESS_COLOR = '#2563eb'
 const LOOP_REGION_ID = 'ab-loop'
 /** 状态回写节流：10Hz 足够进度条和歌词高亮，再高就是白烧 CPU */
 const TICK_INTERVAL_MS = 100

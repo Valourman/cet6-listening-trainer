@@ -274,8 +274,9 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
   }
 
   const playerCard = detail && audioUrl ? (
-    <section className="overflow-hidden rounded-card border border-line bg-surface shadow-card">
-      <div className="px-4 pt-4">
+    <section className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card transition-shadow hover:shadow-md">
+      <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400" />
+      <div className="px-5 pt-5">
         <Waveform
           url={audioUrl}
           peaks={detail.audio?.peaks ?? null}

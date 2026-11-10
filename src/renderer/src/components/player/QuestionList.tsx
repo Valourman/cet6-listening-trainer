@@ -26,15 +26,22 @@ export default function QuestionList({ sections }: { sections: SectionGroup[] })
       <div>
         {sections
           .filter((section) => section.questions.length > 0)
-          .map((section) => (
-            <div key={section.code} className="border-b border-line px-5 py-4 last:border-0">
-              <div className="flex items-center gap-2">
-                <Badge>{section.code}</Badge>
-                <h3 className="text-[13px] text-ink-2">{section.title}</h3>
-                <span className="ml-auto tnum text-[11px] text-ink-3">
-                  {section.questions[0]?.qNo}–{section.questions[section.questions.length - 1]?.qNo}
-                </span>
-              </div>
+          .map((section) => {
+            const sectionTone =
+              section.code === 'A'
+                ? 'sectionA'
+                : section.code === 'B'
+                  ? 'sectionB'
+                  : 'sectionC'
+            return (
+              <div key={section.code} className="border-b border-line px-5 py-4 last:border-0">
+                <div className="flex items-center gap-2">
+                  <Badge tone={sectionTone}>{section.code}</Badge>
+                  <h3 className="text-[13px] font-medium text-ink-2">{section.title}</h3>
+                  <span className="ml-auto tnum text-[11px] text-ink-3">
+                    {section.questions[0]?.qNo}–{section.questions[section.questions.length - 1]?.qNo}
+                  </span>
+                </div>
 
               {/* 每节说一次就够，不必在 25 道题下重复同一句话 */}
               <p className="mt-1.5 text-[11px] text-ink-4">题干在音频中朗读，试卷不印出</p>
@@ -67,7 +74,8 @@ export default function QuestionList({ sections }: { sections: SectionGroup[] })
                 ))}
               </ol>
             </div>
-          ))}
+          )
+        })}
       </div>
     </Card>
   )

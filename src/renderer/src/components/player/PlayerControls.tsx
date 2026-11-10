@@ -66,7 +66,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
           onClick={() => playerEngine.togglePlay()}
           aria-label={playing ? '暂停（空格）' : '播放（空格）'}
           title={playing ? '暂停（空格）' : '播放（空格）'}
-          className="mx-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white transition-colors hover:bg-brand-600 active:bg-brand-700"
+          className="mx-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-brand-600 to-indigo-500 text-white shadow-md shadow-brand-500/25 transition-all duration-150 hover:scale-105 hover:shadow-lg hover:shadow-brand-500/35 active:scale-95"
         >
           {playing ? <PauseIcon /> : <PlayIcon />}
         </button>
