@@ -100,7 +100,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="min-h-full bg-canvas">
-      <div className="mx-auto max-w-[1080px] px-10 py-9">
+      <div className="mx-auto max-w-[1360px] px-8 py-8 lg:px-12 lg:py-10">
         <header className="mb-9">
           <h1 className="text-[22px] font-medium tracking-tight text-ink">CET6 听力训练</h1>
           <p className="mt-1 text-[13px] text-ink-3">
@@ -156,7 +156,7 @@ export default function App(): React.JSX.Element {
               )}
 
               {!error && papers !== null && papers.length > 0 && (
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
                   {papers.map((paper) => (
                     <PaperCard
                       key={paper.id}

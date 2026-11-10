@@ -165,7 +165,7 @@ export default function TranscriptPanel({
   }, [activeId])
 
   return (
-    <Card flush className="flex flex-col overflow-hidden">
+    <Card flush className="flex flex-1 min-h-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-line px-5 py-3">
         <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
         <span className="tnum text-[11px] text-ink-3">
@@ -175,7 +175,7 @@ export default function TranscriptPanel({
 
       <div
         ref={containerRef}
-        className="max-h-[520px] min-h-[120px] overflow-y-auto overscroll-contain px-5 py-4"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
       >
         {sorted.length === 0 ? (
           <div className="py-12 text-center">

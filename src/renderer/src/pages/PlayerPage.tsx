@@ -378,7 +378,7 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
         )}
       </header>
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-8 py-5">
+      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-4 lg:overflow-hidden lg:px-8 lg:py-4">
         {state.status === 'loading' && (
           <div className="flex h-64 items-center justify-center gap-2 text-[13px] text-ink-3">
             <Spinner />
@@ -399,13 +399,19 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
         )}
 
         {state.status === 'ready' && (
-          <div className="rise mx-auto grid max-w-[1440px] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_400px]">
-            <div className="flex min-w-0 flex-col gap-4">
-              {!state.detail.audio || !audioUrl ? missingAudio : playerCard}
-              <TranscriptPanel sections={state.detail.sections} onSeek={seekTo} />
+          <div className="rise mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(380px,1fr)] lg:items-stretch">
+            {/* 左列：播放器固定在顶，听力原文自适应填满剩余高度并在内部流畅滚动 */}
+            <div className="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0">
+              <div className="shrink-0">
+                {!state.detail.audio || !audioUrl ? missingAudio : playerCard}
+              </div>
+              <div className="flex flex-1 min-h-0 flex-col">
+                <TranscriptPanel sections={state.detail.sections} onSeek={seekTo} />
+              </div>
             </div>
 
-            <div className="flex min-w-0 flex-col gap-4">
+            {/* 右列：大屏下独立滚动，作答和题目浏览绝不影响左侧播放器和原文 */}
+            <div className="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1">
               {answering && currentQuestion ? (
                 <>
                   <QuestionCard
