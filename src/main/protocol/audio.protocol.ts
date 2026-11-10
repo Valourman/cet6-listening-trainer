@@ -3,7 +3,7 @@ import { createReadStream, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { AUDIO_SCHEME } from '../../shared/audio-url'
-import { getAssetsRoot } from '../utils/paths'
+import { getAllowedAssetsRoots } from '../utils/paths'
 
 /**
  * 本地音频自定义协议 `cet6-audio:`。
@@ -129,10 +129,11 @@ function serve(request: Request): Response {
   const rawPath = url.searchParams.get('p')
   if (!rawPath) return fail(400, 'missing p')
 
-  const root = resolve(getAssetsRoot())
+  const allowedRoots = getAllowedAssetsRoots().map((r) => resolve(r))
   const target = resolve(rawPath)
-  // 路径穿越防护：解析后必须仍在素材根目录之下
-  if (!isInside(root, target)) {
+  // 路径穿越防护：解析后必须仍在合法的素材根目录之一之下
+  const isSafe = allowedRoots.some((root) => isInside(root, target))
+  if (!isSafe) {
     console.warn('[audio] 拒绝越权访问：', target)
     return fail(403, 'forbidden')
   }
