@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { OptionLabel, QuestionDetail } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Button, Card, IconButton } from '../ui'
 import { cn } from '../../lib/cn'
 
@@ -42,6 +43,8 @@ export default function QuestionCard({
 }: QuestionCardProps): React.JSX.Element {
   const selected = record?.selectedLabel ?? null
   const flagged = record?.flagged ?? false
+
+  const hideStem = useSettingsStore((state) => state.hideStem)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -114,7 +117,11 @@ export default function QuestionCard({
       </div>
 
       <div className="px-5 py-4">
-        {question.stem ? (
+        {hideStem ? (
+          <p className="rounded-ctl border border-line bg-surface-sunken/60 px-3 py-2 text-[12px] text-ink-3">
+            考场真题模拟：题干在音频中朗读（已开启隐藏）
+          </p>
+        ) : question.stem ? (
           <p className="selectable text-[13px] leading-[1.7] text-ink">{question.stem}</p>
         ) : (
           <p className="rounded-ctl bg-surface-sunken px-3 py-2 text-[12px] text-ink-3">

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { usePlayerStore } from '../../stores/player.store'
+import { useSettingsStore } from '../../stores/settings.store'
 import { pickActiveSentenceId } from './pickActiveSentence'
-import { Badge, Card } from '../ui'
+import { Badge, Button, Card } from '../ui'
 import { cn } from '../../lib/cn'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
@@ -67,6 +68,10 @@ export default function TranscriptPanel({
 
   const activeId = usePlayerStore((state) => pickActiveSentenceId(state.currentTimeMs, sorted))
 
+  const globalHideTranscript = useSettingsStore((state) => state.hideTranscript)
+  const [temporaryShow, setTemporaryShow] = useState(false)
+  const isHidden = globalHideTranscript && !temporaryShow
+
   /** 用户手动展开过的 Section */
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
   /** 因播放进入说明段而自动展开的 Section：只加不减，否则播放到正文时突然收起，内容会跳 */
@@ -77,6 +82,7 @@ export default function TranscriptPanel({
     pauseAutoScrollUntil.current = 0
     setRevealed(new Set())
     setAutoRevealed(new Set())
+    setTemporaryShow(false)
     containerRef.current?.scrollTo({ top: 0 })
   }, [sorted])
 
@@ -166,18 +172,57 @@ export default function TranscriptPanel({
 
   return (
     <Card flush className="flex flex-1 min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-baseline justify-between gap-2 border-b border-line px-5 py-3">
-        <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
-        <span className="tnum text-[11px] text-ink-3">
-          {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
-        </span>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
+          {globalHideTranscript && (
+            <Badge tone="warn" className="text-[10px]">
+              盲听模式
+            </Badge>
+          )}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="tnum text-[11px] text-ink-3">
+            {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
+          </span>
+          {globalHideTranscript && (
+            <button
+              type="button"
+              onClick={() => setTemporaryShow((v) => !v)}
+              className="text-[11px] font-medium text-brand-600 hover:text-brand-700 transition-colors"
+            >
+              {temporaryShow ? '收起原文' : '查看原文'}
+            </button>
+          )}
+        </div>
       </div>
 
       <div
         ref={containerRef}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
       >
-        {sorted.length === 0 ? (
+        {isHidden ? (
+          <div className="flex h-full flex-col items-center justify-center py-16 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 mb-3">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+              </svg>
+            </div>
+            <h3 className="text-[14px] font-medium text-ink">盲听精听模式已开启</h3>
+            <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-ink-3">
+              专注于耳朵听辨与纯音频理解，听力原文已自动隐藏。
+            </p>
+            <Button
+              variant="subtle"
+              size="sm"
+              className="mt-4 border border-line bg-surface hover:bg-surface-sunken"
+              onClick={() => setTemporaryShow(true)}
+            >
+              临时显示本卷原文
+            </Button>
+          </div>
+        ) : sorted.length === 0 ? (
           <div className="py-12 text-center">
             <p className="text-[13px] text-ink-2">本套暂无听力原文</p>
             <p className="mt-1.5 text-[12px] leading-relaxed text-ink-3">

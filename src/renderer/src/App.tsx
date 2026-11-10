@@ -6,13 +6,15 @@ import { Card, EmptyState, SectionLabel, Spinner } from './components/ui'
 import PlayerPage from './pages/PlayerPage'
 import WrongBookPage from './pages/WrongBookPage'
 import StatsPage from './pages/StatsPage'
+import SettingsPage from './pages/SettingsPage'
 
-type Tab = 'library' | 'wrongbook' | 'stats'
+type Tab = 'library' | 'wrongbook' | 'stats' | 'settings'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'library', label: '真题库' },
   { id: 'wrongbook', label: '错题本' },
-  { id: 'stats', label: '统计' }
+  { id: 'stats', label: '统计' },
+  { id: 'settings', label: '设置' }
 ]
 
 function minutes(durationMs: number | null): string | null {
@@ -180,6 +182,7 @@ export default function App(): React.JSX.Element {
 
           {tab === 'wrongbook' && <WrongBookPage onGoLibrary={() => setTab('library')} />}
           {tab === 'stats' && <StatsPage onGoLibrary={() => setTab('library')} />}
+          {tab === 'settings' && <SettingsPage />}
         </main>
       </div>
     </div>

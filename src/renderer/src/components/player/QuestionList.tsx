@@ -1,11 +1,12 @@
 import type { SectionGroup } from '@shared/types/domain'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Card } from '../ui'
 
 /**
- * 题目只读列表。M2 阶段不做作答交互（答题卡、选项选中、判分都在 M3），
- * 这里只是让用户对着音频看选项。
+ * 题目只读列表。让用户对着音频看选项。
  */
 export default function QuestionList({ sections }: { sections: SectionGroup[] }): React.JSX.Element {
+  const hideStem = useSettingsStore((state) => state.hideStem)
   const total = sections.reduce((sum, section) => sum + section.questions.length, 0)
 
   if (total === 0) {
@@ -53,7 +54,7 @@ export default function QuestionList({ sections }: { sections: SectionGroup[] })
                       {question.qNo}
                     </span>
                     <div className="min-w-0 flex-1">
-                      {question.stem && (
+                      {!hideStem && question.stem && (
                         <p className="selectable mb-1 text-[13px] leading-[1.6] text-ink">
                           {question.stem}
                         </p>
