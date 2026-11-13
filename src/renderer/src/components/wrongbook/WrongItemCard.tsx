@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { WRONGBOOK_PRESET_TAGS, type MasteredLevel, type WrongBookItem } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
 import { Badge, Button, Card } from '../ui'
+import AiExplanation from '../ai/AiExplanation'
 import { Segmented, type SegmentedOption } from './Segmented'
 import type { WrongBookPatchInput } from './m4-api'
 
@@ -50,9 +51,7 @@ export function WrongItemCard({
   /** 增量编辑一律用函数形式：从页面维护的最新乐观状态算，连点多个标签不会互相覆盖 */
   const toggleTag = (tag: string): void => {
     update((cur) => ({
-      tags: cur.tags.includes(tag)
-        ? cur.tags.filter((t) => t !== tag)
-        : [...cur.tags, tag]
+      tags: cur.tags.includes(tag) ? cur.tags.filter((t) => t !== tag) : [...cur.tags, tag]
     }))
   }
 
@@ -300,6 +299,7 @@ export function WrongItemCard({
           </button>
         )}
       </div>
+      <AiExplanation questionId={item.questionId} />
     </Card>
   )
 }

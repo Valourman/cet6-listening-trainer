@@ -101,7 +101,10 @@ const NUMBER_WORD =
 
 /** 题号可能是阿拉伯数字、英文单词、或「twenty one / twenty-one / twentyone」 */
 function parseSpokenNumber(raw: string): number | null {
-  const s = raw.toLowerCase().replace(/[-\s]+/g, ' ').trim()
+  const s = raw
+    .toLowerCase()
+    .replace(/[-\s]+/g, ' ')
+    .trim()
   if (/^\d{1,2}$/.test(s)) return Number(s)
   if (UNITS[s] !== undefined) return UNITS[s]
 
@@ -139,10 +142,7 @@ const ORDINAL_MARKER = /^(\d{1,2})\s*[.、)]\s+(\S[\s\S]*)$/
  * 只认 `to \d+` 会漏，漏了就会把 "to four are based on..." 当成第 1 题的题干。
  * 曾因此污染 21 道题，且聚合质量指标没抓到，是看界面截图才发现的。
  */
-const RANGE_TAIL = new RegExp(
-  `^(?:to|through|until|-|–)\\s*(?:\\d{1,2}|${NUMBER_WORD})\\b`,
-  'i'
-)
+const RANGE_TAIL = new RegExp(`^(?:to|through|until|-|–)\\s*(?:\\d{1,2}|${NUMBER_WORD})\\b`, 'i')
 
 /** 内容兜底：不管题号怎么被听错，分组标题的这些字样都不该出现在题干里 */
 const GROUP_HEADER_TEXT =
@@ -157,10 +157,7 @@ const BOUNDARY_SPLIT =
   /\b(?:in this section|you will hear|you will see|the recordings will be played|after you hear|then mark|directions|(?:recording|passage|conversation|section)\s+\d+)\b/gi
 
 /** 句中夹着的题号标记（含同音误识别） */
-const MID_MARKER = new RegExp(
-  `\\bquestions?\\s+(${NUMBER_WORD}|${HOMOPHONES}|\\d{1,2})\\b`,
-  'gi'
-)
+const MID_MARKER = new RegExp(`\\bquestions?\\s+(${NUMBER_WORD}|${HOMOPHONES}|\\d{1,2})\\b`, 'gi')
 
 /** 题干里若混进题号残留，从这里截断 */
 const CONTAMINATION = new RegExp(
@@ -169,10 +166,7 @@ const CONTAMINATION = new RegExp(
 )
 
 /** 单独一个数字词或 "number one"，是 ASR 的重复/噪声 */
-const NUMBER_ONLY = new RegExp(
-  `^(?:number\\s+)?(?:${NUMBER_WORD}|\\d{1,2})[.,]?$`,
-  'i'
-)
+const NUMBER_ONLY = new RegExp(`^(?:number\\s+)?(?:${NUMBER_WORD}|\\d{1,2})[.,]?$`, 'i')
 
 function clean(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
@@ -326,11 +320,7 @@ function parseArgs(argv: string[]): Options {
 }
 
 /** 把 whisper 自带的 segments 转成提取器要的 TranscriptRow 形态 */
-function loadAsrSegments(
-  year: number,
-  month: number,
-  setNo: number
-): TranscriptRow[] {
+function loadAsrSegments(year: number, month: number, setNo: number): TranscriptRow[] {
   const key = `${year}-${String(month).padStart(2, '0')}`
   const file = join(ROOT, 'assets', 'processed', key, `set${setNo}.asr.json`)
   if (!existsSync(file)) return []
@@ -371,17 +361,13 @@ function main(): void {
   const papers =
     options.onlyKeys.length > 0
       ? allPapers.filter((p) =>
-          options.onlyKeys.includes(
-            `${p.year}-${String(p.month).padStart(2, '0')}-set${p.set_no}`
-          )
+          options.onlyKeys.includes(`${p.year}-${String(p.month).padStart(2, '0')}-set${p.set_no}`)
         )
       : allPapers
 
   if (papers.length === 0) {
     console.error(
-      options.onlyKeys.length > 0
-        ? `找不到试卷 ${options.onlyKeys.join(', ')}`
-        : '库里没有试卷'
+      options.onlyKeys.length > 0 ? `找不到试卷 ${options.onlyKeys.join(', ')}` : '库里没有试卷'
     )
     process.exit(1)
   }

@@ -2,19 +2,20 @@ import { useCallback, useEffect, useState } from 'react'
 import type { PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { cn } from './lib/cn'
-import { Card, EmptyState, SectionLabel, Spinner } from './components/ui'
+import { Button, Card, EmptyState, SectionLabel, Spinner } from './components/ui'
 import PlayerPage from './pages/PlayerPage'
 import WrongBookPage from './pages/WrongBookPage'
+import VocabPage from './pages/VocabPage'
 import StatsPage from './pages/StatsPage'
-import SettingsPage from './pages/SettingsPage'
+import SettingsModal from './components/settings/SettingsModal'
 
-type Tab = 'library' | 'wrongbook' | 'stats' | 'settings'
+type Tab = 'library' | 'wrongbook' | 'vocab' | 'stats'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'library', label: '真题库' },
   { id: 'wrongbook', label: '错题本' },
-  { id: 'stats', label: '统计' },
-  { id: 'settings', label: '设置' }
+  { id: 'vocab', label: '生词本' },
+  { id: 'stats', label: '统计' }
 ]
 
 function minutes(durationMs: number | null): string | null {
@@ -88,6 +89,7 @@ export default function App(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [activePaperId, setActivePaperId] = useState<number | null>(null)
   const [tab, setTab] = useState<Tab>('library')
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
   const loadPapers = useCallback(() => {
     setError(null)
@@ -107,17 +109,49 @@ export default function App(): React.JSX.Element {
   }, [loadPapers])
 
   if (activePaperId !== null) {
-    return <PlayerPage paperId={activePaperId} onBack={backToList} />
+    return (
+      <PlayerPage
+        paperId={activePaperId}
+        onBack={backToList}
+        onGoWrongBook={() => {
+          setActivePaperId(null)
+          setTab('wrongbook')
+        }}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
+    )
   }
 
   return (
     <div className="min-h-full bg-canvas">
       <div className="mx-auto max-w-[1360px] px-8 py-8 lg:px-12 lg:py-10">
         <header className="mb-9">
-          <h1 className="text-[22px] font-medium tracking-tight text-ink">CET6 听力训练</h1>
-          <p className="mt-1 text-[13px] text-ink-3">
-            真题播放 · 逐句同步 · 自动评分 · 错题回顾
-          </p>
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-[22px] font-medium tracking-tight text-ink">CET6 听力训练</h1>
+              <p className="mt-1 text-[13px] text-ink-3">
+                真题播放 · 逐句同步 · 自动评分 · 错题回顾 · AI 名师解析
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              className="flex items-center gap-1.5 rounded-ctl border border-line bg-surface px-3 py-1.5 text-[12px] text-ink-2 hover:bg-surface-sunken hover:text-ink transition-colors shadow-xs"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              模型与设置
+            </button>
+          </div>
 
           <nav className="mt-6 inline-flex items-center gap-1.5 rounded-xl border border-line/60 bg-surface-sunken/80 p-1.5 shadow-inner">
             {TABS.map((t) => {
@@ -162,7 +196,22 @@ export default function App(): React.JSX.Element {
               {!error && papers !== null && papers.length === 0 && (
                 <EmptyState
                   title="题库还是空的"
-                  hint="把真题素材放进 assets/raw/cet6/，然后运行 npm run ingest 导入。"
+                  hint="应用未检测到真题音频素材。您可以点击下方按钮一键打开本地素材目录放入真题，或参考使用手册导入。"
+                  action={
+                    <div className="flex items-center gap-3">
+                      <Button
+                        variant="primary"
+                        onClick={() => {
+                          window.api.app?.openAssetsFolder?.().catch(() => {})
+                        }}
+                      >
+                        打开本地素材目录
+                      </Button>
+                      <Button variant="subtle" onClick={loadPapers}>
+                        重新检测题库
+                      </Button>
+                    </div>
+                  }
                 />
               )}
 
@@ -181,10 +230,11 @@ export default function App(): React.JSX.Element {
           )}
 
           {tab === 'wrongbook' && <WrongBookPage onGoLibrary={() => setTab('library')} />}
+          {tab === 'vocab' && <VocabPage onGoLibrary={() => setTab('library')} />}
           {tab === 'stats' && <StatsPage onGoLibrary={() => setTab('library')} />}
-          {tab === 'settings' && <SettingsPage />}
         </main>
       </div>
+      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
     </div>
   )
 }

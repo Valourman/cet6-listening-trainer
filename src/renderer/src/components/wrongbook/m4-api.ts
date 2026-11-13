@@ -14,6 +14,4 @@ export interface WrongBookPatch {
  * 两次点击若都基于同一份旧 props.item.tags 计算，会产出两个互不知情的 patch，
  * 后写覆盖前写，第一个标签丢失。函数形式让页面从最新的乐观状态里算。
  */
-export type WrongBookPatchInput =
-  | WrongBookPatch
-  | ((current: WrongBookItem) => WrongBookPatch)
+export type WrongBookPatchInput = WrongBookPatch | ((current: WrongBookItem) => WrongBookPatch)

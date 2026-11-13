@@ -121,7 +121,8 @@ function main(): void {
       }
     } catch (err) {
       failed++
-      const msg = err instanceof Error ? err.message.split('\n').slice(-3).join(' ').trim() : String(err)
+      const msg =
+        err instanceof Error ? err.message.split('\n').slice(-3).join(' ').trim() : String(err)
       console.log(`失败：${msg}`)
     }
   }

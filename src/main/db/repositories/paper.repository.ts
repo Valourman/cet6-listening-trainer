@@ -269,7 +269,9 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
 
       const run = db.transaction((): number => {
         const existing = db
-          .prepare(`SELECT id FROM papers WHERE year = ? AND month = ? AND set_no = ? AND level = ?`)
+          .prepare(
+            `SELECT id FROM papers WHERE year = ? AND month = ? AND set_no = ? AND level = ?`
+          )
           .get(input.paper.year, input.paper.month, setNo, level) as { id: number } | undefined
 
         let paperId: number

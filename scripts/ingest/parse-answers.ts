@@ -36,15 +36,18 @@ function collect(text: string): AnswerEntry[] {
   const body = lines.map((line) => (IGNORED_LINE.test(line) ? '' : line)).join('\n')
 
   // 先吃掉区间连写，再用空格替换，防止 `1-5 BCDAB` 被单题规则重复解析
-  const rest = body.replace(RANGE_ENTRY, (whole, fromRaw: string, toRaw: string, letters: string) => {
-    const from = Number(fromRaw)
-    const to = Number(toRaw)
-    if (to < from || letters.length !== to - from + 1) return whole
-    for (let i = 0; i < letters.length; i++) {
-      entries.push({ qNo: from + i, label: letters[i] })
+  const rest = body.replace(
+    RANGE_ENTRY,
+    (whole, fromRaw: string, toRaw: string, letters: string) => {
+      const from = Number(fromRaw)
+      const to = Number(toRaw)
+      if (to < from || letters.length !== to - from + 1) return whole
+      for (let i = 0; i < letters.length; i++) {
+        entries.push({ qNo: from + i, label: letters[i] })
+      }
+      return ' '.repeat(whole.length)
     }
-    return ' '.repeat(whole.length)
-  })
+  )
 
   for (const match of rest.matchAll(SINGLE_ENTRY)) {
     entries.push({ qNo: Number(match[1]), label: match[2] })
@@ -85,7 +88,9 @@ export function parseAnswers(text: string): Map<number, AnswerLabel> {
     const parts: string[] = []
     if (missing.length > 0) parts.push(`缺少题号 ${missing.join(',')}`)
     if (extra.length > 0) parts.push(`题号越界 ${extra.join(',')}`)
-    throw new Error(`答案数量不是 ${TOTAL_ANSWERS} 条（解析到 ${answers.size} 条）：${parts.join('；')}`)
+    throw new Error(
+      `答案数量不是 ${TOTAL_ANSWERS} 条（解析到 ${answers.size} 条）：${parts.join('；')}`
+    )
   }
 
   return answers

@@ -192,7 +192,11 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
             <ChartCard title="准确率趋势" empty={trendEmpty} option={options.trend} />
             <ChartCard title="Section 正确率" empty={sectionEmpty} option={options.section} />
             <ChartCard title="题型正确率" empty={typeEmpty} option={options.type} />
-            <ChartCard title="学习活跃度（按日题数）" empty={trendEmpty} option={options.activity} />
+            <ChartCard
+              title="学习活跃度（按日题数）"
+              empty={trendEmpty}
+              option={options.activity}
+            />
           </div>
 
           <Card className="mt-4 p-5">

@@ -1,4 +1,12 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import type Database from 'better-sqlite3'
 
@@ -131,9 +139,7 @@ export function runMigrations(db: Database.Database, migrationsDir?: string): vo
 
   backupDatabase(db)
 
-  const record = db.prepare(
-    `INSERT INTO ${MIGRATIONS_TABLE} (name, applied_at) VALUES (?, ?)`
-  )
+  const record = db.prepare(`INSERT INTO ${MIGRATIONS_TABLE} (name, applied_at) VALUES (?, ?)`)
 
   for (const name of pending) {
     const sql = readFileSync(join(dir, name), 'utf8')

@@ -3,6 +3,7 @@ import type { AttemptResult, SectionCode } from '@shared/types/domain'
 import { SECTION_TITLES } from '@shared/types/domain'
 import { formatClock } from '../lib/format'
 import { Badge, Button, Card } from '../components/ui'
+import AiExplanation from '../components/ai/AiExplanation'
 import { cn } from '../lib/cn'
 
 interface ResultPageProps {
@@ -10,6 +11,8 @@ interface ResultPageProps {
   /** 试卷标题，如「2023年6月 第1套」 */
   paperLabel: string
   onBack: () => void
+  onGoWrongBook?: () => void
+  onOpenSettings?: () => void
 }
 
 const SECTION_CODES: readonly SectionCode[] = ['A', 'B', 'C'] as const
@@ -24,7 +27,9 @@ const SECTION_CODES: readonly SectionCode[] = ['A', 'B', 'C'] as const
 export default function ResultPage({
   result,
   paperLabel,
-  onBack
+  onBack,
+  onGoWrongBook,
+  onOpenSettings
 }: ResultPageProps): React.JSX.Element {
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
@@ -51,11 +56,19 @@ export default function ResultPage({
           <p className="mt-2 text-[11px] text-ink-4">官方采用常模转换，此分数仅供趋势参考</p>
 
           <p className="mt-4 flex items-center gap-2 rounded-full border border-line bg-surface-sunken/60 px-4 py-1.5 text-[12px] text-ink-3">
-            <span>正确 <span className="font-semibold text-ok">{result.correctCount}</span>/{result.totalCount}</span>
+            <span>
+              正确 <span className="font-semibold text-ok">{result.correctCount}</span>/
+              {result.totalCount}
+            </span>
             <span className="text-ink-4">·</span>
-            <span>未作答 <span className="font-semibold text-ink-2">{unanswered}</span></span>
+            <span>
+              未作答 <span className="font-semibold text-ink-2">{unanswered}</span>
+            </span>
             <span className="text-ink-4">·</span>
-            <span>用时 <span className="font-semibold text-ink-2">{formatClock(result.durationMs)}</span></span>
+            <span>
+              用时{' '}
+              <span className="font-semibold text-ink-2">{formatClock(result.durationMs)}</span>
+            </span>
           </p>
         </Card>
 
@@ -71,12 +84,7 @@ export default function ResultPage({
                 : code === 'B'
                   ? 'bg-[var(--color-sec-b)]'
                   : 'bg-[var(--color-sec-c)]'
-            const tone =
-              code === 'A'
-                ? 'sectionA'
-                : code === 'B'
-                  ? 'sectionB'
-                  : 'sectionC'
+            const tone = code === 'A' ? 'sectionA' : code === 'B' ? 'sectionB' : 'sectionC'
 
             return (
               <div key={code}>
@@ -112,28 +120,22 @@ export default function ResultPage({
               const expanded = expandedId === item.questionId
 
               return (
-                <li
-                  key={item.questionId}
-                  className="border-b border-line last:border-0"
-                >
+                <li key={item.questionId} className="border-b border-line last:border-0">
                   <button
                     type="button"
                     onClick={() => setExpandedId(expanded ? null : item.questionId)}
                     aria-expanded={expanded}
                     className={cn(
                       'flex w-full items-center gap-3 px-5 py-2.5 text-left transition-colors',
-                      item.isCorrect ? 'hover:bg-surface-sunken' : 'bg-bad-soft/40 hover:bg-bad-soft'
+                      item.isCorrect
+                        ? 'hover:bg-surface-sunken'
+                        : 'bg-bad-soft/40 hover:bg-bad-soft'
                     )}
                   >
                     <span className="w-6 shrink-0 text-[12px] tnum text-ink-3">{item.qNo}</span>
 
                     <span className="flex items-center gap-1.5 text-[12px]">
-                      <span
-                        className={cn(
-                          'font-mono',
-                          isUnanswered ? 'text-ink-4' : 'text-ink-2'
-                        )}
-                      >
+                      <span className={cn('font-mono', isUnanswered ? 'text-ink-4' : 'text-ink-2')}>
                         {isUnanswered ? '—' : item.selectedLabel}
                       </span>
                       <span className="text-ink-4">→</span>
@@ -169,15 +171,12 @@ export default function ResultPage({
 
                   {expanded && (
                     <div className="border-t border-line bg-surface-sunken px-5 py-3">
-                      {item.explanation ? (
-                        <p className="selectable text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2">
+                      {item.explanation && (
+                        <p className="selectable text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2 mb-2">
                           {item.explanation}
                         </p>
-                      ) : (
-                        <p className="text-[12px] leading-relaxed text-ink-3">
-                          解析暂未生成。AI 逐题解析将在 M5 接入，届时可在这里查看干扰项剖析与原文定位。
-                        </p>
                       )}
+                      <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
                     </div>
                   )}
                 </li>
@@ -190,16 +189,12 @@ export default function ResultPage({
           <Button variant="subtle" onClick={onBack}>
             返回试卷列表
           </Button>
-          <Button
-            variant="subtle"
-            disabled
-            title="错题本页面将在 M4 提供；本次答错的题已自动入库"
-          >
-            查看错题本
-          </Button>
-          <span className="tnum text-[11px] text-ink-4">
-            答错的 {wrong} 题已自动加入错题本
-          </span>
+          {onGoWrongBook && (
+            <Button variant="subtle" onClick={onGoWrongBook} title="前往错题本集中攻克所有错题">
+              查看错题本
+            </Button>
+          )}
+          <span className="tnum text-[11px] text-ink-4">答错的 {wrong} 题已自动加入错题本</span>
         </div>
       </div>
     </div>

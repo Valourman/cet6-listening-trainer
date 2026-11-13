@@ -223,7 +223,10 @@ export default function Waveform({
   )
 }
 
-function regionParams(startMs: number, endMs: number): {
+function regionParams(
+  startMs: number,
+  endMs: number
+): {
   id: string
   start: number
   end: number

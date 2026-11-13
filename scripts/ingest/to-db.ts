@@ -301,10 +301,14 @@ function validateAndBuild(set: ParsedSet, inventory: Map<string, InventoryItem>)
 
   // 3b. section / type 取值合法（Repository 只接受枚举，提前拦下给出可读报错）
   const badEnum = questions.filter(
-    (q) => !SECTIONS.includes(q.section as SectionCode) || !QUESTION_TYPES.includes(q.type as QuestionType)
+    (q) =>
+      !SECTIONS.includes(q.section as SectionCode) ||
+      !QUESTION_TYPES.includes(q.type as QuestionType)
   )
   if (badEnum.length > 0) {
-    errors.push(`section/type 非法：${badEnum.map((q) => `第${q.qNo}题 ${q.section}/${q.type}`).join('、')}`)
+    errors.push(
+      `section/type 非法：${badEnum.map((q) => `第${q.qNo}题 ${q.section}/${q.type}`).join('、')}`
+    )
   }
 
   // 4. 答案分布（仅告警：多半是答案错位，但不阻断入库）
@@ -444,7 +448,8 @@ function displayWidth(text: string): number {
   return [...text].reduce((sum, ch) => {
     const code = ch.codePointAt(0) ?? 0
     const wide =
-      code >= 0x1100 && (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xff00 && code <= 0xff60))
+      code >= 0x1100 &&
+      (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xff00 && code <= 0xff60))
     return sum + (wide ? 2 : 1)
   }, 0)
 }
@@ -622,7 +627,9 @@ async function main(): Promise<void> {
 
     const count = (status: Status): number => rows.filter((row) => row.status === status).length
     const sum = (pick: (row: RowResult) => number): number =>
-      rows.filter((row) => row.status === 'OK' || row.status === 'DRY').reduce((total, row) => total + pick(row), 0)
+      rows
+        .filter((row) => row.status === 'OK' || row.status === 'DRY')
+        .reduce((total, row) => total + pick(row), 0)
 
     console.log('-'.repeat(78))
     console.log(
@@ -652,6 +659,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(`入库失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  console.error(
+    `入库失败：${error instanceof Error ? (error.stack ?? error.message) : String(error)}`
+  )
   process.exit(EXIT_FAIL)
 })

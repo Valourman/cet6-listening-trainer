@@ -69,7 +69,9 @@ export function getAssetsRoot(): string {
     }
   }
 
-  const fallback = app ? join(app.getPath('userData'), 'assets') : join(process.cwd(), 'assets', 'raw', 'cet6')
+  const fallback = app
+    ? join(app.getPath('userData'), 'assets')
+    : join(process.cwd(), 'assets', 'raw', 'cet6')
   cached = fallback
   return fallback
 }
@@ -100,5 +102,3 @@ export function getAllowedAssetsRoots(): string[] {
 
   return Array.from(roots).filter((p) => existsSync(p))
 }
-
-

@@ -302,7 +302,8 @@ function validate(set: LoadedSet, db: SqliteDb | null, minWordHit: number): Vali
   } else {
     const row = db
       .prepare(`SELECT id FROM papers WHERE year = ? AND month = ? AND set_no = ? AND level = ?`)
-      .get(paper.year, paper.month, paper.setNo, paper.level ?? 'CET6') as { id: number } | undefined
+      .get(paper.year, paper.month, paper.setNo, paper.level ?? 'CET6') as
+      { id: number } | undefined
     if (row) {
       paperId = row.id
       checks.push({ label: '试卷', ok: true, detail: `id=${row.id}` })
@@ -325,7 +326,9 @@ function validate(set: LoadedSet, db: SqliteDb | null, minWordHit: number): Vali
   // 8. seq 与 _parsed 一一对上（数量 + 序号）
   if (parsed === null) {
     checks.push({ label: 'seq', ok: false, detail: '缺 _parsed 原文' })
-    errors.push(`缺少 ${set.key} 的解析产物（assets/raw/cet6/_parsed/${set.key}.json），无法校验 seq`)
+    errors.push(
+      `缺少 ${set.key} 的解析产物（assets/raw/cet6/_parsed/${set.key}.json），无法校验 seq`
+    )
   } else {
     const parsedLines = parsed.transcripts ?? []
     const parsedSeqs = parsedLines.map((line) => line.seq)
@@ -423,7 +426,9 @@ function validate(set: LoadedSet, db: SqliteDb | null, minWordHit: number): Vali
   const wordHitRate = aligned.stats?.wordHitRate
   if (typeof wordHitRate !== 'number' || !Number.isFinite(wordHitRate)) {
     checks.push({ label: '词命中', ok: false, detail: '产物缺 wordHitRate' })
-    errors.push('对齐产物缺 stats.wordHitRate，无法做质量门槛判断（请用新版 align-timestamps 重跑）')
+    errors.push(
+      '对齐产物缺 stats.wordHitRate，无法做质量门槛判断（请用新版 align-timestamps 重跑）'
+    )
   } else if (wordHitRate >= minWordHit) {
     checks.push({
       label: '词命中',
@@ -565,7 +570,9 @@ function main(): void {
   console.log(`目标数据库：${options.dbPath}`)
   console.log(`词命中门槛：${(options.minWordHit * 100).toFixed(0)}%`)
   console.log(
-    options.dryRun ? '模式：dry-run（只校验，不写库，只读连库）' : '模式：真实回填（先删后插，幂等）'
+    options.dryRun
+      ? '模式：dry-run（只校验，不写库，只读连库）'
+      : '模式：真实回填（先删后插，幂等）'
   )
   console.log('')
 
@@ -690,6 +697,8 @@ function main(): void {
 try {
   main()
 } catch (error) {
-  console.error(`回填失败：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  console.error(
+    `回填失败：${error instanceof Error ? (error.stack ?? error.message) : String(error)}`
+  )
   process.exit(EXIT_FAIL)
 }

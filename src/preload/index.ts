@@ -1,6 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC } from '../shared/ipc-channels'
+import { IPC, IPC_EVENTS } from '../shared/ipc-channels'
 import type {
+  AiAnalyzeTranscriptInput,
+  AiConfigInput,
+  AiExplainResult,
+  AiPublicConfig,
+  AiStreamChunk,
+  AiStreamDone,
   AppHealth,
   AttemptMode,
   AttemptResult,
@@ -10,16 +16,25 @@ import type {
   StatsOverview,
   StatsRange,
   SubmitAnswer,
+  VocabAddInput,
+  VocabItem,
+  VocabLookupResult,
+  VocabQuery,
+  VocabReviewInput,
   WrongBookItem,
   WrongBookQuery
 } from '../shared/types/domain'
 
 /**
  * 渲染进程可见的唯一外部能力面。
- * 原则：只暴露具名方法，绝不透出 ipcRenderer 本体或 Node 能力。
  */
 const api = {
   health: (): Promise<AppHealth> => ipcRenderer.invoke(IPC.APP_HEALTH),
+  app: {
+    health: (): Promise<AppHealth> => ipcRenderer.invoke(IPC.APP_HEALTH),
+    openAssetsFolder: (): Promise<{ path: string }> =>
+      ipcRenderer.invoke(IPC.APP_OPEN_ASSETS_FOLDER)
+  },
 
   paper: {
     list: (): Promise<PaperSummary[]> => ipcRenderer.invoke(IPC.PAPER_LIST),
@@ -28,22 +43,18 @@ const api = {
   },
 
   attempt: {
-    /** 开考：只建会话，不落任何作答数据 */
     start: (input: {
       paperId: number
       mode: AttemptMode
     }): Promise<{ attemptId: number; totalCount: number }> =>
       ipcRenderer.invoke(IPC.ATTEMPT_START, input),
 
-    /** 交卷：答案随本次调用一次性上传，返回含逐题对错的完整结果 */
     submit: (input: { attemptId: number; answers: SubmitAnswer[] }): Promise<AttemptResult> =>
       ipcRenderer.invoke(IPC.ATTEMPT_SUBMIT, input),
 
-    /** 回看已提交的结果 */
     result: (attemptId: number): Promise<AttemptResult> =>
       ipcRenderer.invoke(IPC.ATTEMPT_RESULT, { attemptId }),
 
-    /** 中途退出：把会话标记为 abandoned */
     abandon: (attemptId: number): Promise<void> =>
       ipcRenderer.invoke(IPC.ATTEMPT_ABANDON, { attemptId })
   },
@@ -57,9 +68,61 @@ const api = {
     ): Promise<void> => ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE, { questionId, patch })
   },
 
+  vocab: {
+    add: (input: VocabAddInput): Promise<number> => ipcRenderer.invoke(IPC.VOCAB_ADD, input),
+    list: (q?: VocabQuery): Promise<VocabItem[]> => ipcRenderer.invoke(IPC.VOCAB_LIST, q ?? {}),
+    lookup: (word: string): Promise<VocabLookupResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_LOOKUP, { word }),
+    review: (input: VocabReviewInput): Promise<VocabItem> =>
+      ipcRenderer.invoke(IPC.VOCAB_REVIEW, input),
+    delete: (id: number): Promise<void> => ipcRenderer.invoke(IPC.VOCAB_DELETE, { id })
+  },
+
   stats: {
     overview: (range: StatsRange): Promise<StatsOverview> =>
       ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range })
+  },
+
+  settings: {
+    get: (key: string): Promise<string | null> => ipcRenderer.invoke(IPC.SETTINGS_GET, { key }),
+    set: (key: string, value: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.SETTINGS_SET, { key, value }),
+    getPublicAiConfig: (): Promise<AiPublicConfig> =>
+      ipcRenderer.invoke(IPC.SETTINGS_GET_PUBLIC_AI_CONFIG),
+    setAiConfig: (input: AiConfigInput): Promise<AiPublicConfig> =>
+      ipcRenderer.invoke(IPC.SETTINGS_SET_AI_CONFIG, input),
+    testConnection: (input?: {
+      baseUrl?: string
+      apiKey?: string
+      model?: string
+    }): Promise<{ ok: boolean; message: string }> =>
+      ipcRenderer.invoke(IPC.AI_TEST_CONNECTION, input)
+  },
+
+  ai: {
+    explainQuestion: (questionId: number, requestId?: string): Promise<AiExplainResult> => {
+      const reqId = requestId || `q_${questionId}_${Date.now()}`
+      return ipcRenderer.invoke(IPC.AI_EXPLAIN_QUESTION, { questionId, requestId: reqId })
+    },
+    analyzeTranscript: (input: AiAnalyzeTranscriptInput): Promise<AiExplainResult> => {
+      const reqId = input.requestId || `t_${input.paperId}_${input.section}_${Date.now()}`
+      return ipcRenderer.invoke(IPC.AI_ANALYZE_TRANSCRIPT, { ...input, requestId: reqId })
+    },
+    abort: (requestId: string): Promise<void> => ipcRenderer.invoke(IPC.AI_ABORT, { requestId }),
+    onChunk: (callback: (payload: AiStreamChunk) => void): (() => void) => {
+      const handler = (_event: unknown, payload: AiStreamChunk) => callback(payload)
+      ipcRenderer.on(IPC_EVENTS.AI_CHUNK, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC_EVENTS.AI_CHUNK, handler)
+      }
+    },
+    onDone: (callback: (payload: AiStreamDone) => void): (() => void) => {
+      const handler = (_event: unknown, payload: AiStreamDone) => callback(payload)
+      ipcRenderer.on(IPC_EVENTS.AI_DONE, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC_EVENTS.AI_DONE, handler)
+      }
+    }
   }
 }
 

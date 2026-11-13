@@ -57,7 +57,10 @@ const MAX_INTERPOLATED_MS = 8000
 
 /** 归一化成可比较的词：小写、去标点、去空 */
 export function normalizeWord(raw: string): string {
-  return raw.toLowerCase().replace(/[^a-z0-9']/g, '').replace(/^'+|'+$/g, '')
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9']/g, '')
+    .replace(/^'+|'+$/g, '')
 }
 
 export function tokenize(text: string): string[] {
@@ -158,7 +161,10 @@ function interpolateMissing(
     for (let i = fromIdx; i < toIdx; i++) {
       // 单句插值不超过 8s：原文残缺时锚点之间可能隔着一两分钟，
       // 硬摊会让一句占掉整段空档，UI 上就是一条两分钟的高亮
-      const dur = Math.min(MAX_INTERPOLATED_MS, Math.max(400, Math.round((span * sentenceWordCounts[i]) / weightSum)))
+      const dur = Math.min(
+        MAX_INTERPOLATED_MS,
+        Math.max(400, Math.round((span * sentenceWordCounts[i]) / weightSum))
+      )
       result[i].startMs = cursor
       result[i].endMs = cursor + dur
       cursor += dur
@@ -168,7 +174,12 @@ function interpolateMissing(
   // 首部：从第一句锚点往前推，最多回退 4s/句
   const firstIdx = known[0]
   if (firstIdx > 0) {
-    fillRun(0, firstIdx, Math.max(0, result[firstIdx].startMs - firstIdx * 4000), result[firstIdx].startMs)
+    fillRun(
+      0,
+      firstIdx,
+      Math.max(0, result[firstIdx].startMs - firstIdx * 4000),
+      result[firstIdx].startMs
+    )
   }
 
   // 中间空洞
@@ -204,7 +215,13 @@ export function alignTimestamps(
     .sort((a, b) => a.startMs - b.startMs)
 
   if (asr.length === 0) {
-    return sentences.map((textEn, i) => ({ seq: i + 1, textEn, startMs: 0, endMs: 0, matched: false }))
+    return sentences.map((textEn, i) => ({
+      seq: i + 1,
+      textEn,
+      startMs: 0,
+      endMs: 0,
+      matched: false
+    }))
   }
 
   // ---- 1. 原文词流（同时记录每个词在句内的下标，用于句内插值）----
@@ -300,7 +317,11 @@ export function alignTimestamps(
   })
 
   // ---- 5. 零命中句插值 ----
-  interpolateMissing(result, sentenceWords.map((w) => Math.max(1, w.length)), options.audioDurationMs)
+  interpolateMissing(
+    result,
+    sentenceWords.map((w) => Math.max(1, w.length)),
+    options.audioDurationMs
+  )
 
   // ---- 6. 单调性收口：不允许回退、不允许重叠，句长给个下限 ----
   for (let k = 1; k < result.length; k++) {
@@ -357,7 +378,14 @@ export function checkAlignment(aligned: AlignedSentence[], warnMs = DEFAULT_WARN
 // ---------------------------------------------------------------------------
 
 export interface ParsedPaper {
-  paper: { year: number; month: number; setNo: number; title?: string; level?: string; durationMs?: number | null }
+  paper: {
+    year: number
+    month: number
+    setNo: number
+    title?: string
+    level?: string
+    durationMs?: number | null
+  }
   transcripts: { seq: number; section: string | null; speaker: string | null; textEn: string }[]
 }
 
@@ -417,7 +445,7 @@ export interface AlignedPayload {
  */
 export function buildAlignedPayload(
   parsed: ParsedPaper,
-  asr: AsrPayload,
+  asr: AsrPayload
 ): { payload: AlignedPayload; stats: AlignStats; metrics: AlignMetrics; asrWordCount: number } {
   const sentences = parsed.transcripts.map((t) => t.textEn)
   const asrWords = toAsrWords(asr.words)
@@ -457,7 +485,7 @@ export function buildAlignedPayload(
 /** 对齐结果的人类可读摘要，CLI 共用 */
 export function formatAlignSummary(
   label: string,
-  result: ReturnType<typeof buildAlignedPayload>,
+  result: ReturnType<typeof buildAlignedPayload>
 ): string[] {
   const { stats, metrics, asrWordCount } = result
   const lines = [
@@ -466,7 +494,8 @@ export function formatAlignSummary(
     `  锚定 ${stats.matched} 句（${(stats.matchRate * 100).toFixed(1)}%），词命中 ${(metrics.wordHitRate * 100).toFixed(1)}%（${metrics.matchedWords}/${metrics.totalWords}），重叠 ${stats.overlaps} 处，超 15s ${stats.overWarnMs} 句`,
     `  句长 中位 ${(stats.medianDurMs / 1000).toFixed(1)}s / 最短 ${(stats.minDurMs / 1000).toFixed(1)}s / 最长 ${(stats.maxDurMs / 1000).toFixed(1)}s`
   ]
-  if (stats.overWarnSeqs.length) lines.push(`  ⚠ 超长句：${stats.overWarnSeqs.slice(0, 12).join(', ')}`)
+  if (stats.overWarnSeqs.length)
+    lines.push(`  ⚠ 超长句：${stats.overWarnSeqs.slice(0, 12).join(', ')}`)
   return lines
 }
 
@@ -477,7 +506,9 @@ function main(): void {
   const outArg = outIdx >= 0 ? argv[outIdx + 1] : undefined
 
   if (positional.length < 2) {
-    console.error('用法：npx tsx scripts/ingest/align-timestamps.ts <parsed.json> <asr.json> [-o out.json]')
+    console.error(
+      '用法：npx tsx scripts/ingest/align-timestamps.ts <parsed.json> <asr.json> [-o out.json]'
+    )
     process.exitCode = 1
     return
   }
@@ -498,7 +529,8 @@ function main(): void {
   writeFileSync(outPath, JSON.stringify(result.payload, null, 1) + '\n', 'utf8')
 
   const paper = `${parsed.paper.year}-${String(parsed.paper.month).padStart(2, '0')} set${parsed.paper.setNo}`
-  for (const line of formatAlignSummary(`${paper}（${basename(parsedPath)}）`, result)) console.log(line)
+  for (const line of formatAlignSummary(`${paper}（${basename(parsedPath)}）`, result))
+    console.log(line)
   console.log(`  输出 ${outPath}`)
 }
 

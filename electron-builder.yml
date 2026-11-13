@@ -22,6 +22,11 @@ extraResources:
     filter:
       - '**/*.m4a'
       - '**/*.mp3'
+  # 随包分发 CET6 词库（生词本查词用）
+  - from: resources
+    to: resources
+    filter:
+      - '**/*.json'
 
 asar: true
 asarUnpack:

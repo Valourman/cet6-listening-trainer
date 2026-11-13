@@ -41,7 +41,10 @@ export const playerEngine = {
   seekMs(ms: number): void {
     if (!instance) return
     const duration = instance.getDuration()
-    const seconds = Math.min(Math.max(ms / 1000, 0), duration > 0 ? duration : Number.MAX_SAFE_INTEGER)
+    const seconds = Math.min(
+      Math.max(ms / 1000, 0),
+      duration > 0 ? duration : Number.MAX_SAFE_INTEGER
+    )
     instance.setTime(seconds)
   },
 

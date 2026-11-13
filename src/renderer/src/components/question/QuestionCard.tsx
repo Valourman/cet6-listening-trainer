@@ -18,7 +18,10 @@ interface QuestionCardProps {
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
 
-const TYPE_CONFIG: Record<QuestionDetail['type'], { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }> = {
+const TYPE_CONFIG: Record<
+  QuestionDetail['type'],
+  { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
+> = {
   long_conversation: { label: '长对话', tone: 'sectionA' },
   passage: { label: '听力篇章', tone: 'sectionB' },
   lecture: { label: '讲座讲话', tone: 'sectionC' }
@@ -85,9 +88,7 @@ export default function QuestionCard({
       <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3">
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-[24px] leading-none font-bold tnum text-ink">
-              {question.qNo}
-            </span>
+            <span className="text-[24px] leading-none font-bold tnum text-ink">{question.qNo}</span>
             <span className="tnum text-[12px] text-ink-3">/ {total}</span>
           </div>
           <div className="mt-1.5">
@@ -151,7 +152,9 @@ export default function QuestionCard({
                   <span
                     className={cn(
                       'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold transition-colors',
-                      isSelected ? 'bg-brand-600 text-white shadow-sm' : 'border border-line bg-surface-sunken text-ink-2'
+                      isSelected
+                        ? 'bg-brand-600 text-white shadow-sm'
+                        : 'border border-line bg-surface-sunken text-ink-2'
                     )}
                   >
                     {option.label}

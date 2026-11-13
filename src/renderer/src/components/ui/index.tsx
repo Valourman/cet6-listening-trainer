@@ -112,9 +112,12 @@ const TONE: Record<Tone, string> = {
   ok: 'bg-ok-soft text-ok',
   warn: 'bg-warn-soft text-warn',
   bad: 'bg-bad-soft text-bad',
-  sectionA: 'bg-[var(--color-sec-a-soft)] text-[var(--color-sec-a)] border border-[var(--color-sec-a-border)]',
-  sectionB: 'bg-[var(--color-sec-b-soft)] text-[var(--color-sec-b)] border border-[var(--color-sec-b-border)]',
-  sectionC: 'bg-[var(--color-sec-c-soft)] text-[var(--color-sec-c)] border border-[var(--color-sec-c-border)]'
+  sectionA:
+    'bg-[var(--color-sec-a-soft)] text-[var(--color-sec-a)] border border-[var(--color-sec-a-border)]',
+  sectionB:
+    'bg-[var(--color-sec-b-soft)] text-[var(--color-sec-b)] border border-[var(--color-sec-b-border)]',
+  sectionC:
+    'bg-[var(--color-sec-c-soft)] text-[var(--color-sec-c)] border border-[var(--color-sec-c-border)]'
 }
 
 export function Badge({

@@ -162,13 +162,7 @@ export interface AttemptResultItem {
 // ---- 错题本 ----
 
 /** 错题标签预置项，渲染端与统计聚合共用，不要各写一份 */
-export const WRONGBOOK_PRESET_TAGS = [
-  '词汇',
-  '长难句',
-  '连读弱读',
-  '粗心',
-  '背景知识'
-] as const
+export const WRONGBOOK_PRESET_TAGS = ['词汇', '长难句', '连读弱读', '粗心', '背景知识'] as const
 
 export interface WrongBookQuery {
   mastered?: MasteredLevel
@@ -213,6 +207,24 @@ export interface VocabItem {
   srsReps: number
   srsDueAt: string | null
   createdAt: string
+}
+
+export interface VocabLookupResult {
+  found: boolean
+  word: string
+  phonetic?: string | null
+  definition?: string | null
+}
+
+export interface VocabReviewInput {
+  id: number
+  /** SM-2 评分: 0 (黑屏/完全遗忘) 到 5 (秒答/完美记忆) */
+  rating: number
+}
+
+export interface VocabQuery {
+  filter?: 'all' | 'due' | 'mastered' | 'learning'
+  search?: string
 }
 
 // ---- 统计 ----
@@ -300,4 +312,44 @@ export interface AppHealth {
   /** 素材根目录是否存在 */
   assetsRootExists: boolean
   timestamp: string
+}
+
+// ---- AI & 设置 ----
+
+export interface AiPublicConfig {
+  baseUrl: string
+  hasKey: boolean
+  maskedKey: string
+  model: string
+  temperature: number
+}
+
+export interface AiConfigInput {
+  baseUrl?: string
+  apiKey?: string
+  model?: string
+  temperature?: number
+}
+
+export interface AiStreamChunk {
+  requestId: string
+  delta: string
+}
+
+export interface AiStreamDone {
+  requestId: string
+  ok: boolean
+  error?: string
+}
+
+export interface AiExplainResult {
+  requestId: string
+  cached: boolean
+  cachedContent?: string
+}
+
+export interface AiAnalyzeTranscriptInput {
+  paperId: number
+  section: SectionCode
+  requestId?: string
 }
