@@ -61,11 +61,7 @@ export function registerAttemptIpc(): void {
 
   ipcMain.handle(IPC.ATTEMPT_SUBMIT, (_event, raw: unknown) =>
     guard(() => {
-      const { attemptId, answers } = parseOrFail(
-        submitInput,
-        raw,
-        'attemptId 与 answers 不合法'
-      )
+      const { attemptId, answers } = parseOrFail(submitInput, raw, 'attemptId 与 answers 不合法')
 
       attemptRepo.submit(attemptId, answers)
 

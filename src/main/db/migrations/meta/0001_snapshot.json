@@ -46,9 +46,7 @@
       "indexes": {
         "idx_activity_time": {
           "name": "idx_activity_time",
-          "columns": [
-            "started_at"
-          ],
+          "columns": ["started_at"],
           "isUnique": false
         }
       },
@@ -57,12 +55,8 @@
           "name": "activity_log_paper_id_papers_id_fk",
           "tableFrom": "activity_log",
           "tableTo": "papers",
-          "columnsFrom": [
-            "paper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paper_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -127,12 +121,7 @@
       "indexes": {
         "ai_analyses_target_prompt_model_unique": {
           "name": "ai_analyses_target_prompt_model_unique",
-          "columns": [
-            "target_type",
-            "target_id",
-            "prompt_version",
-            "model"
-          ],
+          "columns": ["target_type", "target_id", "prompt_version", "model"],
           "isUnique": true
         }
       },
@@ -198,24 +187,17 @@
       "indexes": {
         "idx_answers_attempt": {
           "name": "idx_answers_attempt",
-          "columns": [
-            "attempt_id"
-          ],
+          "columns": ["attempt_id"],
           "isUnique": false
         },
         "idx_answers_question": {
           "name": "idx_answers_question",
-          "columns": [
-            "question_id"
-          ],
+          "columns": ["question_id"],
           "isUnique": false
         },
         "attempt_answers_attempt_id_question_id_unique": {
           "name": "attempt_answers_attempt_id_question_id_unique",
-          "columns": [
-            "attempt_id",
-            "question_id"
-          ],
+          "columns": ["attempt_id", "question_id"],
           "isUnique": true
         }
       },
@@ -224,12 +206,8 @@
           "name": "attempt_answers_attempt_id_attempts_id_fk",
           "tableFrom": "attempt_answers",
           "tableTo": "attempts",
-          "columnsFrom": [
-            "attempt_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["attempt_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -237,12 +215,8 @@
           "name": "attempt_answers_question_id_questions_id_fk",
           "tableFrom": "attempt_answers",
           "tableTo": "questions",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -330,10 +304,7 @@
       "indexes": {
         "idx_attempts_paper": {
           "name": "idx_attempts_paper",
-          "columns": [
-            "paper_id",
-            "started_at"
-          ],
+          "columns": ["paper_id", "started_at"],
           "isUnique": false
         }
       },
@@ -342,12 +313,8 @@
           "name": "attempts_paper_id_papers_id_fk",
           "tableFrom": "attempts",
           "tableTo": "papers",
-          "columnsFrom": [
-            "paper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paper_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -443,12 +410,8 @@
           "name": "audio_assets_paper_id_papers_id_fk",
           "tableFrom": "audio_assets",
           "tableTo": "papers",
-          "columnsFrom": [
-            "paper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paper_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -492,17 +455,12 @@
       "indexes": {
         "idx_options_question": {
           "name": "idx_options_question",
-          "columns": [
-            "question_id"
-          ],
+          "columns": ["question_id"],
           "isUnique": false
         },
         "options_question_id_label_unique": {
           "name": "options_question_id_label_unique",
-          "columns": [
-            "question_id",
-            "label"
-          ],
+          "columns": ["question_id", "label"],
           "isUnique": true
         }
       },
@@ -511,12 +469,8 @@
           "name": "options_question_id_questions_id_fk",
           "tableFrom": "options",
           "tableTo": "questions",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -605,12 +559,7 @@
       "indexes": {
         "papers_year_month_set_no_level_unique": {
           "name": "papers_year_month_set_no_level_unique",
-          "columns": [
-            "year",
-            "month",
-            "set_no",
-            "level"
-          ],
+          "columns": ["year", "month", "set_no", "level"],
           "isUnique": true
         }
       },
@@ -710,18 +659,12 @@
       "indexes": {
         "idx_questions_paper": {
           "name": "idx_questions_paper",
-          "columns": [
-            "paper_id",
-            "q_no"
-          ],
+          "columns": ["paper_id", "q_no"],
           "isUnique": false
         },
         "questions_paper_id_q_no_unique": {
           "name": "questions_paper_id_q_no_unique",
-          "columns": [
-            "paper_id",
-            "q_no"
-          ],
+          "columns": ["paper_id", "q_no"],
           "isUnique": true
         }
       },
@@ -730,12 +673,8 @@
           "name": "questions_paper_id_papers_id_fk",
           "tableFrom": "questions",
           "tableTo": "papers",
-          "columnsFrom": [
-            "paper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paper_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -860,18 +799,12 @@
       "indexes": {
         "idx_transcripts_seq": {
           "name": "idx_transcripts_seq",
-          "columns": [
-            "paper_id",
-            "seq"
-          ],
+          "columns": ["paper_id", "seq"],
           "isUnique": true
         },
         "idx_transcripts_time": {
           "name": "idx_transcripts_time",
-          "columns": [
-            "paper_id",
-            "start_ms"
-          ],
+          "columns": ["paper_id", "start_ms"],
           "isUnique": false
         }
       },
@@ -880,12 +813,8 @@
           "name": "transcripts_paper_id_papers_id_fk",
           "tableFrom": "transcripts",
           "tableTo": "papers",
-          "columnsFrom": [
-            "paper_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["paper_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -893,12 +822,8 @@
           "name": "transcripts_question_id_questions_id_fk",
           "tableFrom": "transcripts",
           "tableTo": "questions",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -987,16 +912,12 @@
       "indexes": {
         "vocab_word_unique": {
           "name": "vocab_word_unique",
-          "columns": [
-            "word"
-          ],
+          "columns": ["word"],
           "isUnique": true
         },
         "idx_vocab_due": {
           "name": "idx_vocab_due",
-          "columns": [
-            "srs_due_at"
-          ],
+          "columns": ["srs_due_at"],
           "isUnique": false
         }
       },
@@ -1005,12 +926,8 @@
           "name": "vocab_source_question_id_questions_id_fk",
           "tableFrom": "vocab",
           "tableTo": "questions",
-          "columnsFrom": [
-            "source_question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source_question_id"],
+          "columnsTo": ["id"],
           "onDelete": "set null",
           "onUpdate": "no action"
         }
@@ -1084,17 +1001,12 @@
       "indexes": {
         "wrong_book_question_id_unique": {
           "name": "wrong_book_question_id_unique",
-          "columns": [
-            "question_id"
-          ],
+          "columns": ["question_id"],
           "isUnique": true
         },
         "idx_wrongbook_view": {
           "name": "idx_wrongbook_view",
-          "columns": [
-            "mastered",
-            "last_wrong_at"
-          ],
+          "columns": ["mastered", "last_wrong_at"],
           "isUnique": false
         }
       },
@@ -1103,12 +1015,8 @@
           "name": "wrong_book_question_id_questions_id_fk",
           "tableFrom": "wrong_book",
           "tableTo": "questions",
-          "columnsFrom": [
-            "question_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["question_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }

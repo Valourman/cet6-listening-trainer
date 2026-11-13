@@ -1,4 +1,12 @@
-import { index, integer, real, sqliteTable, text, unique, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import {
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  unique,
+  uniqueIndex
+} from 'drizzle-orm/sqlite-core'
 
 /**
  * Drizzle 表定义 —— 唯一 schema 源。

@@ -20,6 +20,8 @@ import ResultPage from './ResultPage'
 interface PlayerPageProps {
   paperId: number
   onBack: () => void
+  onGoWrongBook?: () => void
+  onOpenSettings?: () => void
 }
 
 type LoadState =
@@ -27,7 +29,12 @@ type LoadState =
   | { status: 'error'; message: string }
   | { status: 'ready'; detail: PaperDetail }
 
-export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.JSX.Element {
+export default function PlayerPage({
+  paperId,
+  onBack,
+  onGoWrongBook,
+  onOpenSettings
+}: PlayerPageProps): React.JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [audioError, setAudioError] = useState<string | null>(null)
 
@@ -140,9 +147,7 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
     setStarting(true)
     setStartError(null)
     try {
-      const { attemptId } = await call(() =>
-        window.api.attempt.start({ paperId, mode: 'mock' })
-      )
+      const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode: 'mock' }))
       attemptIdRef.current = attemptId
       submittedRef.current = false
       useAttemptStore.getState().begin(
@@ -169,7 +174,9 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
     setSubmitError(null)
     try {
       const payload = useAttemptStore.getState().buildAnswers()
-      const submitted = await call(() => window.api.attempt.submit({ attemptId: id, answers: payload }))
+      const submitted = await call(() =>
+        window.api.attempt.submit({ attemptId: id, answers: payload })
+      )
       submittedRef.current = true
       setResult(submitted)
       setAnswering(false)
@@ -269,38 +276,41 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
             : `试卷 ${result.paperId}`
         }
         onBack={onBack}
+        onGoWrongBook={onGoWrongBook}
+        onOpenSettings={onOpenSettings}
       />
     )
   }
 
-  const playerCard = detail && audioUrl ? (
-    <section className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card transition-shadow hover:shadow-md">
-      <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400" />
-      <div className="px-5 pt-5">
-        <Waveform
-          url={audioUrl}
-          peaks={detail.audio?.peaks ?? null}
-          knownDurationMs={detail.audio?.durationMs ?? 0}
-          onError={(message) => setAudioError(message)}
-        />
-      </div>
-
-      {audioError && (
-        <div className="mx-4 mt-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] leading-relaxed text-bad">
-          音频加载失败：{audioError}
-          <span className="ml-1 break-all text-bad/70">（{detail.audio?.absolutePath}）</span>
+  const playerCard =
+    detail && audioUrl ? (
+      <section className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card transition-shadow hover:shadow-md">
+        <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400" />
+        <div className="px-5 pt-5">
+          <Waveform
+            url={audioUrl}
+            peaks={detail.audio?.peaks ?? null}
+            knownDurationMs={detail.audio?.durationMs ?? 0}
+            onError={(message) => setAudioError(message)}
+          />
         </div>
-      )}
 
-      <div className="px-4 pb-3 pt-2">
-        <PlayerControls sentenceStarts={sentenceStarts} />
-      </div>
+        {audioError && (
+          <div className="mx-4 mt-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] leading-relaxed text-bad">
+            音频加载失败：{audioError}
+            <span className="ml-1 break-all text-bad/70">（{detail.audio?.absolutePath}）</span>
+          </div>
+        )}
 
-      <div className="border-t border-line px-4 py-2.5">
-        <LoopControls />
-      </div>
-    </section>
-  ) : null
+        <div className="px-4 pb-3 pt-2">
+          <PlayerControls sentenceStarts={sentenceStarts} />
+        </div>
+
+        <div className="border-t border-line px-4 py-2.5">
+          <LoopControls />
+        </div>
+      </section>
+    ) : null
 
   const missingAudio = (
     <Card className="border-warn/25 bg-warn-soft">
@@ -407,7 +417,12 @@ export default function PlayerPage({ paperId, onBack }: PlayerPageProps): React.
                 {!state.detail.audio || !audioUrl ? missingAudio : playerCard}
               </div>
               <div className="flex flex-1 min-h-0 flex-col">
-                <TranscriptPanel sections={state.detail.sections} onSeek={seekTo} />
+                <TranscriptPanel
+                  paperId={paperId}
+                  sections={state.detail.sections}
+                  onSeek={seekTo}
+                  onOpenSettings={onOpenSettings}
+                />
               </div>
             </div>
 

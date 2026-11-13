@@ -102,8 +102,12 @@ function main(): void {
   const tailEndGlobal = tailEndLocal + o.offsetMs
 
   console.log('=== 合并前 ===')
-  console.log(`主 ASR  词 ${baseWords.length}, 段 ${baseSegs.length}, 末词 ${(baseEnd / 1000).toFixed(1)}s`)
-  console.log(`尾补转  词 ${tailWords.length}, 段 ${tailSegs.length}, 局部末词 ${(tailEndLocal / 1000).toFixed(1)}s, 全局 ${(tailEndGlobal / 1000).toFixed(1)}s`)
+  console.log(
+    `主 ASR  词 ${baseWords.length}, 段 ${baseSegs.length}, 末词 ${(baseEnd / 1000).toFixed(1)}s`
+  )
+  console.log(
+    `尾补转  词 ${tailWords.length}, 段 ${tailSegs.length}, 局部末词 ${(tailEndLocal / 1000).toFixed(1)}s, 全局 ${(tailEndGlobal / 1000).toFixed(1)}s`
+  )
   console.log(`偏移 ${o.offsetMs}ms, 重叠区 ${(o.overlapMs / 1000).toFixed(1)}s`)
 
   if (tailWords.length === 0) {
@@ -172,7 +176,9 @@ function main(): void {
   }
 
   console.log('\n=== 合并后 ===')
-  console.log(`词 ${words.length}（主保留 ${keptWords.length} + 尾 ${shiftedWords.length}），段 ${segments.length}`)
+  console.log(
+    `词 ${words.length}（主保留 ${keptWords.length} + 尾 ${shiftedWords.length}），段 ${segments.length}`
+  )
   console.log(`末词 ${((words.at(-1)?.endMs ?? 0) / 1000).toFixed(1)}s | 时间倒挂 ${inverted}`)
   if (inverted > 0) {
     console.error('存在时间倒挂，拒绝合并')

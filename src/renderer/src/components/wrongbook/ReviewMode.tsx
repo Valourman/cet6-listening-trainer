@@ -122,7 +122,10 @@ export function ReviewMode({
                   !revealed && 'border-line bg-surface hover:border-brand-200 hover:bg-brand-50',
                   revealed && isAnswer && 'border-ok bg-ok-soft text-ok',
                   revealed && isChosen && !isAnswer && 'border-bad bg-bad-soft text-bad',
-                  revealed && !isAnswer && !isChosen && 'border-line bg-surface text-ink-3 opacity-60'
+                  revealed &&
+                    !isAnswer &&
+                    !isChosen &&
+                    'border-line bg-surface text-ink-3 opacity-60'
                 )}
               >
                 <span className="font-mono text-ink-3">{o.label}.</span>
@@ -134,12 +137,7 @@ export function ReviewMode({
 
         {revealed && (
           <div className="mt-4 border-t border-line pt-4">
-            <p
-              className={cn(
-                'text-[13px] font-medium',
-                isCorrect ? 'text-ok' : 'text-bad'
-              )}
-            >
+            <p className={cn('text-[13px] font-medium', isCorrect ? 'text-ok' : 'text-bad')}>
               {isCorrect ? '回答正确' : `回答错误 · 正确答案 ${current.answerLabel}`}
             </p>
             <div className="mt-2 rounded-ctl bg-surface-sunken px-3 py-2 text-[12px] leading-relaxed text-ink-2">

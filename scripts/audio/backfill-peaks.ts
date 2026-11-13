@@ -182,7 +182,9 @@ function main(): void {
   try {
     const targets = loadTargets(db, options.only)
     if (targets.length === 0) {
-      console.log(options.only ? `没有匹配 --only ${options.only} 的音频记录` : 'audio_assets 表里没有记录')
+      console.log(
+        options.only ? `没有匹配 --only ${options.only} 的音频记录` : 'audio_assets 表里没有记录'
+      )
       return
     }
 
@@ -249,7 +251,8 @@ function main(): void {
         )
       } catch (err) {
         failed += 1
-        const msg = err instanceof Error ? err.message.split('\n').slice(-2).join(' ').trim() : String(err)
+        const msg =
+          err instanceof Error ? err.message.split('\n').slice(-2).join(' ').trim() : String(err)
         results.push({ key: target.key, status: 'failed', detail: msg })
         console.log(`失败：${msg}`)
       }

@@ -6,7 +6,15 @@
  *   npx tsx scripts/audio/probe.ts <file> [file2] # 探测指定文件并打印
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, openSync, readSync, closeSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  openSync,
+  readSync,
+  closeSync,
+  readdirSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -64,7 +72,10 @@ function readHead(filePath: string, bytes = 512): string {
 }
 
 function looksLikeHtml(head: string): boolean {
-  const s = head.replace(/^\uFEFF/, '').trimStart().toLowerCase()
+  const s = head
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase()
   return s.startsWith('<!doctype') || s.startsWith('<html') || s.startsWith('<?xml')
 }
 
@@ -157,13 +168,16 @@ export function probeAudio(filePath: string): AudioProbe {
       fatal = true
     }
   } else if (durationSec < SECTION_MIN_SEC || durationSec > SECTION_MAX_SEC) {
-    issues.push(`分 Section 切片时长 ${durationSec.toFixed(1)}s 超出 ${SECTION_MIN_SEC}–${SECTION_MAX_SEC}s`)
+    issues.push(
+      `分 Section 切片时长 ${durationSec.toFixed(1)}s 超出 ${SECTION_MIN_SEC}–${SECTION_MAX_SEC}s`
+    )
     fatal = true
   }
 
   if (channels !== 1) issues.push(`声道数 ${channels} ≠ 1，需转码为单声道`)
   if (sampleRate !== 44100) issues.push(`采样率 ${sampleRate} ≠ 44100，需转码`)
-  if (bitrate > 0 && bitrate < 32000) issues.push(`码率 ${Math.round(bitrate / 1000)}kbps 偏低，可能是低质量转码`)
+  if (bitrate > 0 && bitrate < 32000)
+    issues.push(`码率 ${Math.round(bitrate / 1000)}kbps 偏低，可能是低质量转码`)
 
   const durationMs = Math.round(durationSec * 1000)
 
@@ -200,7 +214,9 @@ export function collectAudioFiles(root: string): string[] {
 }
 
 /** 从路径推断 年月/set，如 .../2023-06/set1.m4a → { year: 2023, month: 6, set: 1 } */
-export function parsePaperKey(filePath: string): { year: number; month: number; set: number } | null {
+export function parsePaperKey(
+  filePath: string
+): { year: number; month: number; set: number } | null {
   const m = /(\d{4})-(\d{2})[/\\](?:set)?(\d+)/i.exec(filePath.replace(/\\/g, '/'))
   if (!m) return null
   return { year: Number(m[1]), month: Number(m[2]), set: Number(m[3]) }

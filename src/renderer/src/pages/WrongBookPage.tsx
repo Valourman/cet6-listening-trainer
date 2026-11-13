@@ -92,11 +92,7 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
 
     const patch = typeof input === 'function' ? input(current) : input
     // 空 patch 会被后端的「至少改一个字段」校验拒绝，别发
-    if (
-      patch.mastered === undefined &&
-      patch.note === undefined &&
-      patch.tags === undefined
-    ) {
+    if (patch.mastered === undefined && patch.note === undefined && patch.tags === undefined) {
       return
     }
     const next: WrongBookItem = {
@@ -105,9 +101,7 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
       ...(patch.note !== undefined ? { note: patch.note } : {}),
       ...(patch.tags !== undefined ? { tags: patch.tags } : {})
     }
-    itemsRef.current = itemsRef.current.map((it) =>
-      it.questionId === questionId ? next : it
-    )
+    itemsRef.current = itemsRef.current.map((it) => (it.questionId === questionId ? next : it))
     setItems(itemsRef.current)
 
     const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
@@ -134,13 +128,7 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   }
 
   if (mode === 'review') {
-    return (
-      <ReviewMode
-        questions={reviewQs}
-        onExit={() => setMode('list')}
-        onUpdate={updateItem}
-      />
-    )
+    return <ReviewMode questions={reviewQs} onExit={() => setMode('list')} onUpdate={updateItem} />
   }
 
   if (loading) {

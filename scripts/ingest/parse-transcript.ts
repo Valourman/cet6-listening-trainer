@@ -118,7 +118,8 @@ function splitLong(sentence: string): string[] {
 
 function mergeShort(sentences: string[]): string[] {
   const out: string[] = []
-  const fits = (base: string, extra: string): boolean => base.length + 1 + extra.length <= MAX_SENTENCE_CHARS
+  const fits = (base: string, extra: string): boolean =>
+    base.length + 1 + extra.length <= MAX_SENTENCE_CHARS
   for (const sentence of sentences) {
     if (out.length > 0 && isShort(sentence) && fits(out[out.length - 1], sentence)) {
       out[out.length - 1] = `${out[out.length - 1]} ${sentence}`
@@ -140,7 +141,9 @@ function normalizeSentences(text: string): string[] {
 
 /** 把一行拆成若干「说话人 + 正文」片段 */
 function splitSpeakers(line: string, useLetterSpeakers: boolean): Segment[] {
-  const pattern = useLetterSpeakers ? new RegExp(`${SPEAKER_WORD.source}|${SPEAKER_LETTER.source}`, 'g') : SPEAKER_WORD
+  const pattern = useLetterSpeakers
+    ? new RegExp(`${SPEAKER_WORD.source}|${SPEAKER_LETTER.source}`, 'g')
+    : SPEAKER_WORD
   const matches = [...line.matchAll(pattern)]
   if (matches.length === 0) {
     const text = line.trim()
@@ -221,7 +224,8 @@ function lcsLength(a: string[], b: string[]): number {
   let cur = new Uint16Array(m + 1)
   for (let i = 1; i <= a.length; i++) {
     for (let j = 1; j <= m; j++) {
-      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : prev[j] >= cur[j - 1] ? prev[j] : cur[j - 1]
+      cur[j] =
+        a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : prev[j] >= cur[j - 1] ? prev[j] : cur[j - 1]
     }
     const swap = prev
     prev = cur
@@ -244,7 +248,12 @@ function similarity(a: string[], b: string[]): number {
  * 逐句累积而不是只比单句，是因为 OCR 变体常常把相邻两句的断句挪位置，
  * 单句相似度会忽高忽低，累积到整块才稳。
  */
-function duplicateLength(words: string[][], later: number, earlier: number, maxBlock: number): number {
+function duplicateLength(
+  words: string[][],
+  later: number,
+  earlier: number,
+  maxBlock: number
+): number {
   const limit = Math.min(maxBlock, words.length - later, words.length - earlier)
   if (limit < DUPLICATE_MIN_BLOCK) return 0
 
@@ -292,7 +301,7 @@ function dedupeSection(
   lines: ParsedTranscriptLine[],
   indices: number[],
   dropped: boolean[],
-  report: DedupeReport,
+  report: DedupeReport
 ): void {
   const words = indices.map((idx) => {
     const normalized = normalizeForCompare(lines[idx].textEn)
@@ -320,7 +329,7 @@ function dedupeSection(
     report.blocks.push({
       startSeq: lines[indices[i]].seq,
       length: bestLength,
-      similarToSeq: lines[indices[bestEarlier]].seq,
+      similarToSeq: lines[indices[bestEarlier]].seq
     })
     i += bestLength - 1
   }
@@ -409,7 +418,7 @@ export function parseTranscript(text: string): ParsedTranscript {
           textEn: sentence,
           startMs: null,
           endMs: null,
-          questionId: null,
+          questionId: null
         })
       }
     }

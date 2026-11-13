@@ -10,6 +10,7 @@
 export const IPC = {
   /** 环境自检：确认主进程 / 数据库 / 素材目录状态 */
   APP_HEALTH: 'app:health',
+  APP_OPEN_ASSETS_FOLDER: 'app:open-assets-folder',
 
   // ---- 试卷与题目 ----
   PAPER_LIST: 'paper:list',
@@ -27,6 +28,10 @@ export const IPC = {
 
   // ---- 生词本 ----
   VOCAB_ADD: 'vocab:add',
+  VOCAB_LIST: 'vocab:list',
+  VOCAB_LOOKUP: 'vocab:lookup',
+  VOCAB_REVIEW: 'vocab:review',
+  VOCAB_DELETE: 'vocab:delete',
 
   // ---- 统计 ----
   STATS_OVERVIEW: 'stats:overview',
@@ -35,10 +40,13 @@ export const IPC = {
   AI_EXPLAIN_QUESTION: 'ai:explain-question',
   AI_ANALYZE_TRANSCRIPT: 'ai:analyze-transcript',
   AI_ABORT: 'ai:abort',
+  AI_TEST_CONNECTION: 'ai:test-connection',
 
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
-  SETTINGS_SET: 'settings:set'
+  SETTINGS_SET: 'settings:set',
+  SETTINGS_GET_PUBLIC_AI_CONFIG: 'settings:get-public-ai-config',
+  SETTINGS_SET_AI_CONFIG: 'settings:set-ai-config'
 } as const
 
 /**

@@ -29,7 +29,12 @@ const PROCESSED_DIR = join(ROOT, 'assets', 'processed')
 const MIGRATIONS_DIR = join(ROOT, 'src', 'main', 'db', 'migrations')
 const ASR_SCRIPT = join(ROOT, 'scripts', 'ingest', 'asr_transcribe.py')
 
-const PYTHON = join(ROOT, 'scripts', '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+const PYTHON = join(
+  ROOT,
+  'scripts',
+  '.venv',
+  process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+)
 
 /** ASR 时长与库内音频时长允许的偏差：超过说明 ASR 跑的是另一个音频文件 */
 const AUDIO_DURATION_TOLERANCE_MS = 2_000
@@ -92,7 +97,7 @@ function parseArgs(argv: string[]): Options {
     only: null,
     force: false,
     dryRun: false,
-    overwriteDb: false,
+    overwriteDb: false
   }
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -127,7 +132,7 @@ function parseArgs(argv: string[]): Options {
           '       [--overwrite-db] [--dry-run] [--db <path>]\n\n' +
           '--overwrite-db  复用现有 asr.json 缓存重做原文并覆盖库，不重新转写\n' +
           '                用于修补「原文残缺但 ASR 缓存完整」的卷，必须配 --only\n' +
-          '--force         强制重新转写（会覆盖 ASR 缓存），耗时数分钟',
+          '--force         强制重新转写（会覆盖 ASR 缓存），耗时数分钟'
       )
       process.exit(0)
     } else {
@@ -150,9 +155,17 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
               (SELECT COUNT(*) FROM transcripts t WHERE t.paper_id = p.id) AS tc
          FROM papers p
          JOIN audio_assets a ON a.paper_id = p.id
-        ORDER BY p.year, p.month, p.set_no`,
+        ORDER BY p.year, p.month, p.set_no`
     )
-    .all() as { id: number; year: number; month: number; setNo: number; filePath: string; durationMs: number; tc: number }[]
+    .all() as {
+    id: number
+    year: number
+    month: number
+    setNo: number
+    filePath: string
+    durationMs: number
+    tc: number
+  }[]
 
   const all = rows.map((row) => ({ ...row, key: keyOf(row) }))
 
@@ -169,7 +182,7 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
     ) {
       throw new Error(
         `--only ${options.only} 已有 ${hit.tc} 行 transcripts（来源不是 asr-transcribe），` +
-          `方案 B 会用 ASR 文本覆盖它；确认要覆盖请加 --overwrite-db（复用缓存）或 --force（重跑 ASR）`,
+          `方案 B 会用 ASR 文本覆盖它；确认要覆盖请加 --overwrite-db（复用缓存）或 --force（重跑 ASR）`
       )
     }
     return [{ paperId: hit.id, key: hit.key, filePath: hit.filePath, durationMs: hit.durationMs }]
@@ -177,7 +190,12 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
 
   return all
     .filter((row) => row.tc === 0)
-    .map((row) => ({ paperId: row.id, key: row.key, filePath: row.filePath, durationMs: row.durationMs }))
+    .map((row) => ({
+      paperId: row.id,
+      key: row.key,
+      filePath: row.filePath,
+      durationMs: row.durationMs
+    }))
 }
 
 /** 读 aligned.json 的 source，判断这套产物是谁产出的 */
@@ -228,24 +246,27 @@ function inspectCache(asrPath: string, dbDurationMs: number): CacheState {
     return {
       valid: false,
       asr,
-      detail: `缓存时长 ${(durationMs / 1000).toFixed(1)}s 与库内音频 ${(dbDurationMs / 1000).toFixed(1)}s 不符`,
+      detail: `缓存时长 ${(durationMs / 1000).toFixed(1)}s 与库内音频 ${(dbDurationMs / 1000).toFixed(1)}s 不符`
     }
   }
 
   const coverage = checkCoverage({
     mode: 'transcribe',
     lastWordEndMs: toAsrWords(asr.words)[asr.words.length - 1].endMs,
-    audioDurationMs: durationMs,
+    audioDurationMs: durationMs
   })
   return { valid: coverage.ok, asr, detail: coverage.detail }
 }
 
-function runAsr(audioPath: string, asrPath: string): { ok: boolean; elapsedMs: number; message: string } {
+function runAsr(
+  audioPath: string,
+  asrPath: string
+): { ok: boolean; elapsedMs: number; message: string } {
   mkdirSync(dirname(asrPath), { recursive: true })
   const startedAt = Date.now()
   const child = spawnSync(PYTHON, [ASR_SCRIPT, audioPath, '-o', asrPath], {
     encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
+    maxBuffer: 32 * 1024 * 1024
   })
   const elapsedMs = Date.now() - startedAt
 
@@ -262,12 +283,16 @@ function runAsr(audioPath: string, asrPath: string): { ok: boolean; elapsedMs: n
   return { ok: true, elapsedMs, message: '转写完成' }
 }
 
-function writeTranscripts(db: SqliteDb, paperId: number, payload: ReturnType<typeof buildTranscribedPayload>): void {
+function writeTranscripts(
+  db: SqliteDb,
+  paperId: number,
+  payload: ReturnType<typeof buildTranscribedPayload>
+): void {
   const remove = db.prepare('DELETE FROM transcripts WHERE paper_id = ?')
   const insert = db.prepare(
     `INSERT INTO transcripts
        (paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned, question_id)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, NULL)`,
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, NULL)`
   )
 
   const apply = db.transaction((rows: typeof payload.sentences) => {
@@ -280,7 +305,9 @@ function writeTranscripts(db: SqliteDb, paperId: number, payload: ReturnType<typ
 }
 
 function countRows(db: SqliteDb, paperId: number): number {
-  const row = db.prepare('SELECT COUNT(*) AS c FROM transcripts WHERE paper_id = ?').get(paperId) as { c: number }
+  const row = db
+    .prepare('SELECT COUNT(*) AS c FROM transcripts WHERE paper_id = ?')
+    .get(paperId) as { c: number }
   return row.c
 }
 
@@ -296,7 +323,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     words: 0,
     lastWordEndMs: 0,
     sentenceCount: 0,
-    detail: '',
+    detail: ''
   }
 
   const audioPath = resolveAudioPath(candidate.key, candidate.filePath)
@@ -321,8 +348,9 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
       asrReused: true,
       words: asr.words.length,
       lastWordEndMs: toAsrWords(asr.words)[asr.words.length - 1].endMs,
-      sentenceCount: (JSON.parse(readFileSync(alignedPath, 'utf8')) as { sentences: unknown[] }).sentences.length,
-      detail: '缓存与库内数据均已就绪',
+      sentenceCount: (JSON.parse(readFileSync(alignedPath, 'utf8')) as { sentences: unknown[] })
+        .sentences.length,
+      detail: '缓存与库内数据均已就绪'
     }
   }
 
@@ -331,7 +359,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
       ...base,
       outcome: 'skipped',
       asrReused: cache.valid,
-      detail: cache.valid ? `将复用缓存（${cache.detail}）` : `将转写（${cache.detail}）`,
+      detail: cache.valid ? `将复用缓存（${cache.detail}）` : `将转写（${cache.detail}）`
     }
   }
 
@@ -352,7 +380,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
   const coverage = checkCoverage({
     mode: 'transcribe',
     lastWordEndMs,
-    audioDurationMs: asr.durationMs ?? candidate.durationMs,
+    audioDurationMs: asr.durationMs ?? candidate.durationMs
   })
   if (!coverage.ok) {
     return {
@@ -361,7 +389,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
       asrReused,
       words: asr.words.length,
       lastWordEndMs,
-      detail: `覆盖校验失败：${coverage.detail}`,
+      detail: `覆盖校验失败：${coverage.detail}`
     }
   }
 
@@ -381,7 +409,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
       words: asr.words.length,
       lastWordEndMs,
       sentenceCount: payload.sentences.length,
-      detail: `写库行数 ${written} ≠ 句数 ${payload.sentences.length}`,
+      detail: `写库行数 ${written} ≠ 句数 ${payload.sentences.length}`
     }
   }
 
@@ -393,7 +421,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     words: asr.words.length,
     lastWordEndMs,
     sentenceCount: payload.sentences.length,
-    detail: asrReused ? `复用缓存（${coverage.detail}）` : `转写完成（${coverage.detail}）`,
+    detail: asrReused ? `复用缓存（${coverage.detail}）` : `转写完成（${coverage.detail}）`
   }
 }
 
@@ -431,7 +459,7 @@ function main(): void {
   console.log(`数据库：${options.dbPath}`)
   console.log(
     `候选 ${candidates.length} 套${options.only === null ? '（papers 中还没有 transcripts 的卷）' : ''}` +
-      `${options.force ? '｜--force 重转' : ''}${options.dryRun ? '｜dry-run 不落盘' : ''}`,
+      `${options.force ? '｜--force 重转' : ''}${options.dryRun ? '｜dry-run 不落盘' : ''}`
   )
   console.log('')
 
@@ -452,7 +480,7 @@ function main(): void {
         words: 0,
         lastWordEndMs: 0,
         sentenceCount: 0,
-        detail: error instanceof Error ? error.message : String(error),
+        detail: error instanceof Error ? error.message : String(error)
       }
     }
     results.push(result)
@@ -480,18 +508,21 @@ function main(): void {
   console.log('')
   console.log('-'.repeat(60))
   if (options.dryRun) {
-    console.log(`预演 ${results.length} 套（未转写、未落盘、未写库）；总耗时 ${(elapsed / 1000).toFixed(1)}s`)
+    console.log(
+      `预演 ${results.length} 套（未转写、未落盘、未写库）；总耗时 ${(elapsed / 1000).toFixed(1)}s`
+    )
   } else {
     console.log(
       `成功 ${ok.length} 套 / 跳过 ${skipped.length} 套 / 失败 ${failed.length} 套；` +
-        `总耗时 ${(elapsed / 1000).toFixed(1)}s`,
+        `总耗时 ${(elapsed / 1000).toFixed(1)}s`
     )
   }
   if (transcribed.length > 0) {
     const avg = transcribed.reduce((sum, r) => sum + r.asrMs, 0) / transcribed.length
     console.log(`本次实际转写 ${transcribed.length} 套，单套均 ${(avg / 1000).toFixed(1)}s`)
   }
-  if (failed.length > 0) console.log(`失败明细：${failed.map((r) => `${r.key}（${r.detail}）`).join('；')}`)
+  if (failed.length > 0)
+    console.log(`失败明细：${failed.map((r) => `${r.key}（${r.detail}）`).join('；')}`)
 
   const total = db.prepare('SELECT COUNT(*) AS c FROM transcripts').get() as { c: number }
   console.log(`库内 transcripts 合计 ${total.c} 行`)

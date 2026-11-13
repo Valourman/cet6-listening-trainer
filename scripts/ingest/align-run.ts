@@ -24,7 +24,7 @@ import {
   toAsrWords,
   type AlignedPayload,
   type AsrPayload,
-  type ParsedPaper,
+  type ParsedPaper
 } from './align-timestamps'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -70,7 +70,7 @@ export function checkCoverage(params: {
     const gap = audioDurationMs - lastWordEndMs
     return {
       ok: Math.abs(gap) < TRANSCRIBE_TAIL_TOLERANCE_MS,
-      detail: `ASR 末词 ${sec(lastWordEndMs)} / 音频 ${sec(audioDurationMs)}（差 ${sec(gap)}，容差 ${sec(TRANSCRIBE_TAIL_TOLERANCE_MS)}）`,
+      detail: `ASR 末词 ${sec(lastWordEndMs)} / 音频 ${sec(audioDurationMs)}（差 ${sec(gap)}，容差 ${sec(TRANSCRIBE_TAIL_TOLERANCE_MS)}）`
     }
   }
 
@@ -81,13 +81,14 @@ export function checkCoverage(params: {
   // 要求 ASR 越过原文末句 30s，证明它没有在原文结尾处提前收工。
   // 但原文末句有时就贴着音频结尾（2021-12 的末句之后只剩 16s 收场白），
   // 所以要求值再用「音频时长 − 5s」封顶，否则好数据也会被判失败。
-  const audioCap = audioDurationMs > 0 ? audioDurationMs - TRANSCRIBE_TAIL_TOLERANCE_MS : Number.POSITIVE_INFINITY
+  const audioCap =
+    audioDurationMs > 0 ? audioDurationMs - TRANSCRIBE_TAIL_TOLERANCE_MS : Number.POSITIVE_INFINITY
   const required = Math.min(lastSentenceEndMs + ALIGN_TAIL_MARGIN_MS, audioCap)
   return {
     ok: lastWordEndMs >= required,
     detail:
       `ASR 末词 ${sec(lastWordEndMs)} / 原文末句 ${sec(lastSentenceEndMs)}` +
-      `（需 ≥ ${sec(required)}，含 30s 余量、按音频结尾封顶）`,
+      `（需 ≥ ${sec(required)}，含 30s 余量、按音频结尾封顶）`
   }
 }
 
@@ -114,7 +115,7 @@ function paperMetaOf(key: string, durationMs: number): AlignedPayload['paper'] {
     setNo,
     title: setNo > 1 ? `${base}（第${setNo}套）` : base,
     level: 'CET6',
-    durationMs,
+    durationMs
   }
 }
 
@@ -139,7 +140,8 @@ export interface AsrFile extends AsrPayload {
  * `Questions 19 to 21 are based on the recording…`，靠它们把段落归到 A/B/C。
  * 认不出来就沿用上一句的 Section（首句兜底 A）。
  */
-const SECTION_MARKER = /^\s*(?:section\s+([abc])\b|(conversation|passage|recording|lecture)\b|questions?\s+(\d+)\s*(?:to|through|[-–])\s*\d+)/i
+const SECTION_MARKER =
+  /^\s*(?:section\s+([abc])\b|(conversation|passage|recording|lecture)\b|questions?\s+(\d+)\s*(?:to|through|[-–])\s*\d+)/i
 
 export function inferSection(text: string, current: SectionCode): SectionCode {
   const match = SECTION_MARKER.exec(text)
@@ -188,12 +190,18 @@ export function buildTranscribedPayload(asr: AsrFile, key: string): AlignedPaylo
       textEn: segment.text.trim(),
       startMs,
       endMs,
-      matched: true,
+      matched: true
     }
   })
 
   const stats = checkAlignment(
-    sentences.map((s) => ({ seq: s.seq, textEn: s.textEn, startMs: s.startMs, endMs: s.endMs, matched: true })),
+    sentences.map((s) => ({
+      seq: s.seq,
+      textEn: s.textEn,
+      startMs: s.startMs,
+      endMs: s.endMs,
+      matched: true
+    }))
   )
 
   return {
@@ -210,9 +218,9 @@ export function buildTranscribedPayload(asr: AsrFile, key: string): AlignedPaylo
       minDurMs: stats.minDurMs,
       maxDurMs: stats.maxDurMs,
       overlaps: stats.overlaps,
-      overWarnMs: stats.overWarnMs,
+      overWarnMs: stats.overWarnMs
     },
-    sentences,
+    sentences
   }
 }
 
@@ -243,7 +251,7 @@ function main(): void {
 
   if (paperKey === undefined) {
     console.error(
-      '用法：npx tsx scripts/ingest/align-run.ts --paper 2021-12-set1 [--mode align|transcribe] [--asr <path>] [--out <path>]',
+      '用法：npx tsx scripts/ingest/align-run.ts --paper 2021-12-set1 [--mode align|transcribe] [--asr <path>] [--out <path>]'
     )
     process.exitCode = 1
     return
@@ -261,7 +269,8 @@ function main(): void {
   }
 
   const asrPath = readArg(argv, '--asr') ?? join(PROCESSED_DIR, paths.dir, `${paths.file}.asr.json`)
-  const outPath = readArg(argv, '--out') ?? join(PROCESSED_DIR, paths.dir, `${paths.file}.aligned.json`)
+  const outPath =
+    readArg(argv, '--out') ?? join(PROCESSED_DIR, paths.dir, `${paths.file}.aligned.json`)
   const parsedPath = join(PARSED_DIR, `${paperKey}.json`)
 
   if (!existsSync(asrPath)) {
@@ -289,7 +298,9 @@ function main(): void {
   let summaryLines: string[]
   if (mode === 'transcribe') {
     payload = buildTranscribedPayload(asr, paperKey)
-    summaryLines = [`${paperKey}  ${payload.sentences.length} 句 / ASR ${asr.words.length} 词（方案 B：ASR 直接当原文）`]
+    summaryLines = [
+      `${paperKey}  ${payload.sentences.length} 句 / ASR ${asr.words.length} 词（方案 B：ASR 直接当原文）`
+    ]
   } else {
     const parsed = JSON.parse(readFileSync(parsedPath, 'utf8')) as ParsedPaper
     if (parsed.transcripts.length === 0) {
@@ -311,7 +322,7 @@ function main(): void {
     console.error(
       mode === 'transcribe'
         ? '  ASR 未覆盖完整音频，产物后段不可信，已中止（不写文件）'
-        : '  ASR 未覆盖原文结尾，尾块时间戳全是插值，已中止（不写文件）',
+        : '  ASR 未覆盖原文结尾，尾块时间戳全是插值，已中止（不写文件）'
     )
     process.exitCode = 1
     return

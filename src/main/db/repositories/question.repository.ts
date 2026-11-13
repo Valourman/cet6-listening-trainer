@@ -1,6 +1,11 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import type { QuestionDetail, QuestionType, OptionItem, StemSource } from '../../../shared/types/domain'
+import type {
+  QuestionDetail,
+  QuestionType,
+  OptionItem,
+  StemSource
+} from '../../../shared/types/domain'
 
 /**
  * 题目仓储。

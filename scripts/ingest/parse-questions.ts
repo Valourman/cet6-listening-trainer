@@ -47,7 +47,7 @@ const ANSWER_KEY_HEADER = /^\s*#*\s*Answer\s+Key\b/i
  */
 const STEM_OR_DIRECTION_TAIL = new RegExp(
   '\\s*(?:' +
-    "(?:(?:Passage|Recording|Conversation)\\s+(?:One|Two|Three|Four|\\d+)\\s+)?['\"`‘“]?\\s*Questions?\\s+\\d+(?:\\s*(?:to|and|-)\\s*\\d+)?\\s+(?:are|is)\\s+based\\s+on\\b.*" +
+    '(?:(?:Passage|Recording|Conversation)\\s+(?:One|Two|Three|Four|\\d+)\\s+)?[\'"`‘“]?\\s*Questions?\\s+\\d+(?:\\s*(?:to|and|-)\\s*\\d+)?\\s+(?:are|is)\\s+based\\s+on\\b.*' +
     '|' +
     '(?:Section\\s+[ABC]|Part\\s+[IVXLCDM\\d]+)\\s+(?:Directions|Reading\\s+Comprehension)\\b.*' +
     '|' +
@@ -69,7 +69,7 @@ export function cleanOptionContent(content: string): string {
 const TYPE_BY_SECTION: Record<SectionCode, QuestionType> = {
   A: 'long_conversation',
   B: 'passage',
-  C: 'lecture',
+  C: 'lecture'
 }
 
 export const TOTAL_QUESTIONS = 25
@@ -123,7 +123,7 @@ export function parseQuestions(text: string, sourcePath: string): ParsedQuestion
         fail(
           sourcePath,
           lineNo,
-          `Section 归属冲突：第 ${qNo} 题按题号属 Section ${section}，但当前显式 Section 为 ${explicitSection}`,
+          `Section 归属冲突：第 ${qNo} 题按题号属 Section ${section}，但当前显式 Section 为 ${explicitSection}`
         )
       }
 
@@ -140,7 +140,7 @@ export function parseQuestions(text: string, sourcePath: string): ParsedQuestion
         stem: null,
         stemSource: null,
         options: [],
-        lineNo,
+        lineNo
       }
       byNo.set(qNo, current)
       continue

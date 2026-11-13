@@ -142,7 +142,8 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
 
     // 幂等保护：重复交卷会把 wrong_book.wrong_count 再累加一遍，必须拦住
     if (attempt.status === STATUS_SUBMITTED) conflict(`该作答已提交（attemptId=${attemptId}）`)
-    if (attempt.status === STATUS_ABANDONED) conflict(`该作答已放弃，不能提交（attemptId=${attemptId}）`)
+    if (attempt.status === STATUS_ABANDONED)
+      conflict(`该作答已放弃，不能提交（attemptId=${attemptId}）`)
 
     const questions = scoringQuestionsStmt.all(attempt.paper_id) as ScoringQuestionRow[]
     if (questions.length === 0) ipcFail('NOT_FOUND', `试卷 ${attempt.paper_id} 没有题目`)

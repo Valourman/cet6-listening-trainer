@@ -9,8 +9,7 @@
  * 3. 一个区块只有一层 surface，禁止卡中卡
  */
 @theme {
-  --font-sans:
-    'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
 
   /* 画布与表面：淡石灰蓝画布（摆脱惨白），白底卡片形成鲜明立体空间感 */

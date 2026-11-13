@@ -69,8 +69,7 @@ function fail(status: number, message: string): Response {
 
 /** Windows 文件系统大小写不敏感，前缀比较也要跟着不敏感 */
 function isInside(root: string, target: string): boolean {
-  const normalize = (p: string): string =>
-    process.platform === 'win32' ? p.toLowerCase() : p
+  const normalize = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p)
   const r = normalize(root.endsWith(sep) ? root.slice(0, -1) : root)
   const t = normalize(target)
   return t === r || t.startsWith(r + sep)

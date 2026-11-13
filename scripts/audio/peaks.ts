@@ -110,13 +110,29 @@ export function buildPeaksPayload(pcm: Buffer, points = PEAK_POINTS): PeaksFile 
 export function decodePcm(filePath: string, sampleRate = PEAK_SAMPLE_RATE): Buffer {
   return execFileSync(
     'ffmpeg',
-    ['-hide_banner', '-loglevel', 'error', '-i', filePath, '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', '-'],
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-i',
+      filePath,
+      '-ac',
+      '1',
+      '-ar',
+      String(sampleRate),
+      '-f',
+      's16le',
+      '-'
+    ],
     { maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }
   )
 }
 
 /** 为单个音频文件生成峰值文件 */
-export function writePeaks(srcPath: string, force = false): { out: string; skipped: boolean; file: PeaksFile } {
+export function writePeaks(
+  srcPath: string,
+  force = false
+): { out: string; skipped: boolean; file: PeaksFile } {
   const src = resolve(srcPath)
   if (!existsSync(src)) throw new Error(`源文件不存在：${src}`)
 
@@ -183,7 +199,8 @@ function main(): void {
       }
     } catch (err) {
       failed++
-      const msg = err instanceof Error ? err.message.split('\n').slice(-2).join(' ').trim() : String(err)
+      const msg =
+        err instanceof Error ? err.message.split('\n').slice(-2).join(' ').trim() : String(err)
       console.log(`失败：${msg}`)
     }
   }

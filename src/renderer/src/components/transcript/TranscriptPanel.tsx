@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { SectionGroup, TranscriptLine } from '@shared/types/domain'
+import type { SectionCode, SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { usePlayerStore } from '../../stores/player.store'
 import { useSettingsStore } from '../../stores/settings.store'
 import { pickActiveSentenceId } from './pickActiveSentence'
 import { Badge, Button, Card } from '../ui'
 import { cn } from '../../lib/cn'
+import WordLookupPopover from '../vocab/WordLookupPopover'
+import AiTranscriptAnalysis from '../ai/AiTranscriptAnalysis'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
 const USER_SCROLL_PAUSE_MS = 3000
@@ -35,9 +37,11 @@ function countLeadingInstructions(lines: TranscriptLine[]): number {
 }
 
 interface TranscriptPanelProps {
+  paperId?: number
   sections: SectionGroup[]
   /** 点句子时的跳转回调，参数是句子起点（毫秒） */
   onSeek: (ms: number) => void
+  onOpenSettings?: () => void
 }
 
 /**
@@ -48,8 +52,10 @@ interface TranscriptPanelProps {
  * 实际重渲染频率 ≈ 句子切换频率（约每 5 秒一次），而不是每秒 10 次。
  */
 export default function TranscriptPanel({
+  paperId,
   sections,
-  onSeek
+  onSeek,
+  onOpenSettings
 }: TranscriptPanelProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pauseAutoScrollUntil = useRef(0)
@@ -76,6 +82,14 @@ export default function TranscriptPanel({
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
   /** 因播放进入说明段而自动展开的 Section：只加不减，否则播放到正文时突然收起，内容会跳 */
   const [autoRevealed, setAutoRevealed] = useState<Set<string>>(() => new Set())
+  /** 当前展开 AI 精讲的 Section（组件内自持，无全局状态） */
+  const [activeAiSection, setActiveAiSection] = useState<SectionCode | null>(null)
+  /** 划词取词悬浮窗 */
+  const [lookupTarget, setLookupTarget] = useState<{
+    word: string
+    x: number
+    y: number
+  } | null>(null)
 
   // 换卷：滚动位置、暂停自动滚动、展开状态都归零
   useEffect(() => {
@@ -83,6 +97,7 @@ export default function TranscriptPanel({
     setRevealed(new Set())
     setAutoRevealed(new Set())
     setTemporaryShow(false)
+    setActiveAiSection(null)
     containerRef.current?.scrollTo({ top: 0 })
   }, [sorted])
 
@@ -170,6 +185,25 @@ export default function TranscriptPanel({
     })
   }, [activeId])
 
+  const handleMouseUp = (): void => {
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed) return
+    const text = sel.toString().trim()
+    if (/^[a-zA-Z'-]{2,35}$/.test(text)) {
+      try {
+        const range = sel.getRangeAt(0)
+        const rect = range.getBoundingClientRect()
+        setLookupTarget({
+          word: text,
+          x: rect.left + rect.width / 2,
+          y: rect.bottom
+        })
+      } catch {
+        // 忽略选区越界
+      }
+    }
+  }
+
   return (
     <Card flush className="flex flex-1 min-h-0 flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
@@ -199,12 +233,23 @@ export default function TranscriptPanel({
 
       <div
         ref={containerRef}
+        onMouseUp={handleMouseUp}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
       >
         {isHidden ? (
           <div className="flex h-full flex-col items-center justify-center py-16 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 mb-3">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
                 <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
               </svg>
@@ -234,8 +279,7 @@ export default function TranscriptPanel({
             if (section.transcripts.length === 0) return null
 
             const instructionCount = instructionCounts.get(section.code) ?? 0
-            const expanded =
-              revealed.has(section.code) || autoRevealed.has(section.code)
+            const expanded = revealed.has(section.code) || autoRevealed.has(section.code)
             // 只有 1 句说明时不折：省 1 行却多一次点击，净收益为零
             const collapsed = instructionCount >= 2 && !expanded
             const visible = collapsed
@@ -243,37 +287,65 @@ export default function TranscriptPanel({
               : section.transcripts
 
             const sectionTone =
-              section.code === 'A'
-                ? 'sectionA'
-                : section.code === 'B'
-                  ? 'sectionB'
-                  : 'sectionC'
+              section.code === 'A' ? 'sectionA' : section.code === 'B' ? 'sectionB' : 'sectionC'
 
             return (
               <div key={section.code} className="mb-2 last:mb-0">
                 <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 border-b border-line/60 bg-surface/95 backdrop-blur-sm px-5 py-2">
                   <Badge tone={sectionTone}>{section.code}</Badge>
                   <h3 className="text-[13px] font-medium text-ink-2">{section.title}</h3>
-                  <span className="ml-auto tnum text-[11px] text-ink-3">
-                    {section.transcripts.length} 句
-                  </span>
+                  <div className="ml-auto flex items-center gap-2.5">
+                    <span className="tnum text-[11px] text-ink-3">
+                      {section.transcripts.length} 句
+                    </span>
+                    {paperId && (
+                      <Button
+                        variant={activeAiSection === section.code ? 'primary' : 'subtle'}
+                        size="sm"
+                        className="h-6 px-2 text-[11px] gap-1"
+                        onClick={() =>
+                          setActiveAiSection((curr) =>
+                            curr === section.code ? null : section.code
+                          )
+                        }
+                      >
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
+                        </svg>
+                        {activeAiSection === section.code ? '收起精讲' : 'AI 精讲'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
+
+                {activeAiSection === section.code && paperId && (
+                  <div className="my-2.5">
+                    <AiTranscriptAnalysis
+                      paperId={paperId}
+                      section={section.code}
+                      onClose={() => setActiveAiSection(null)}
+                      onOpenSettings={onOpenSettings}
+                    />
+                  </div>
+                )}
 
                 {collapsed && (
                   <button
                     type="button"
-                    onClick={() =>
-                      setRevealed((prev) => new Set(prev).add(section.code))
-                    }
+                    onClick={() => setRevealed((prev) => new Set(prev).add(section.code))}
                     className="mt-1 flex w-full items-center gap-1.5 rounded-ctl px-2.5 py-1.5 text-left text-[12px] text-ink-4 transition-colors hover:bg-surface-sunken hover:text-ink-3"
                   >
-                    <svg
-                      width="10"
-                      height="10"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      aria-hidden="true"
-                    >
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path
                         d="M4 6l4 4 4-4"
                         stroke="currentColor"
@@ -342,6 +414,15 @@ export default function TranscriptPanel({
         <div className="shrink-0 border-t border-line px-5 py-2 text-[11px] text-ink-4">
           · {interpolatedCount} 句时间戳为插值，仅供参考
         </div>
+      )}
+
+      {lookupTarget && (
+        <WordLookupPopover
+          word={lookupTarget.word}
+          x={lookupTarget.x}
+          y={lookupTarget.y}
+          onClose={() => setLookupTarget(null)}
+        />
       )}
     </Card>
   )

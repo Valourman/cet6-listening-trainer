@@ -1,4 +1,5 @@
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, shell } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { existsSync } from 'node:fs'
 import { IPC } from '../../shared/ipc-channels'
 import type { AppHealth } from '../../shared/types/domain'
@@ -42,6 +43,17 @@ export function registerAppIpc(): void {
         assetsRootExists: existsSync(assetsRoot),
         timestamp: new Date().toISOString()
       }
+    })
+  )
+
+  ipcMain.handle(IPC.APP_OPEN_ASSETS_FOLDER, () =>
+    guard(async () => {
+      const assetsRoot = getAssetsRoot()
+      if (!existsSync(assetsRoot)) {
+        mkdirSync(assetsRoot, { recursive: true })
+      }
+      await shell.openPath(assetsRoot)
+      return { path: assetsRoot }
     })
   )
 }

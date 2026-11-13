@@ -110,7 +110,9 @@ interface SetResult {
 function padDisplay(text: string, target: number): string {
   const width = [...text].reduce((sum, ch) => {
     const code = ch.codePointAt(0) ?? 0
-    const wide = code >= 0x1100 && (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xff00 && code <= 0xff60))
+    const wide =
+      code >= 0x1100 &&
+      (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xff00 && code <= 0xff60))
     return sum + (wide ? 2 : 1)
   }, 0)
   return text + ' '.repeat(Math.max(0, target - width))
@@ -135,14 +137,14 @@ function pickAudio(item: ManifestItem): AudioJson | null {
     sampleRate: null,
     channels: null,
     byteSize: size,
-    checksum: null,
+    checksum: null
   }
 }
 
 function validateSet(
   questions: QuestionJson[],
   answers: Map<number, AnswerLabel>,
-  transcriptCount: number,
+  transcriptCount: number
 ): { errors: string[]; warnings: string[] } {
   const errors: string[] = []
   const warnings: string[] = []
@@ -154,7 +156,9 @@ function validateSet(
   // 2. 每题选项数
   const badOptions = questions.filter((q) => q.options.length !== 4)
   if (badOptions.length > 0) {
-    errors.push(`选项数异常：${badOptions.map((q) => `第${q.qNo}题有${q.options.length}项`).join('、')}`)
+    errors.push(
+      `选项数异常：${badOptions.map((q) => `第${q.qNo}题有${q.options.length}项`).join('、')}`
+    )
   }
   // 3. 答案标签合法 + 每题都有答案
   const badLabels = [...answers.entries()].filter(([, label]) => !ANSWER_LABELS.includes(label))
@@ -175,7 +179,9 @@ function validateSet(
   }
   const skew = [...distribution.entries()].filter(([, count]) => count > ANSWER_SKEW_LIMIT)
   if (skew.length > 0) {
-    warnings.push(`答案分布可疑：${skew.map(([label, count]) => `${label}=${count}次`).join('、')}（>${ANSWER_SKEW_LIMIT}）`)
+    warnings.push(
+      `答案分布可疑：${skew.map(([label, count]) => `${label}=${count}次`).join('、')}（>${ANSWER_SKEW_LIMIT}）`
+    )
   }
   if (transcriptCount > 0 && transcriptCount < 120) {
     warnings.push(`原文仅 ${transcriptCount} 句（自检建议 ≥120）`)
@@ -194,11 +200,14 @@ function processItem(item: ManifestItem): SetResult {
     transcriptCount: 0,
     dedupeRemoved: 0,
     status: 'SKIP',
-    detail: '',
+    detail: ''
   }
 
   if (item.questions_path === null || item.answers_path === null) {
-    const missing = [item.questions_path === null ? '题库' : '', item.answers_path === null ? '答案' : '']
+    const missing = [
+      item.questions_path === null ? '题库' : '',
+      item.answers_path === null ? '答案' : ''
+    ]
       .filter((part) => part !== '')
       .join('+')
     return { ...empty, detail: `缺${missing}，无法判分不入库` }
@@ -206,14 +215,18 @@ function processItem(item: ManifestItem): SetResult {
 
   const questionsFile = join(RAW_DIR, item.questions_path)
   const answersFile = join(RAW_DIR, item.answers_path)
-  if (!existsSync(questionsFile)) return { ...empty, status: 'FAIL', detail: `题库文件不存在：${item.questions_path}` }
-  if (!existsSync(answersFile)) return { ...empty, status: 'FAIL', detail: `答案文件不存在：${item.answers_path}` }
+  if (!existsSync(questionsFile))
+    return { ...empty, status: 'FAIL', detail: `题库文件不存在：${item.questions_path}` }
+  if (!existsSync(answersFile))
+    return { ...empty, status: 'FAIL', detail: `答案文件不存在：${item.answers_path}` }
 
   const questions = parseQuestions(readFileSync(questionsFile, 'utf8'), item.questions_path)
   const answers = parseAnswers(readFileSync(answersFile, 'utf8'))
 
   const notes: string[] = []
-  const outOfOrder = questions.some((question, index) => index > 0 && question.lineNo < questions[index - 1].lineNo)
+  const outOfOrder = questions.some(
+    (question, index) => index > 0 && question.lineNo < questions[index - 1].lineNo
+  )
   if (outOfOrder) notes.push('题库题块在文件中乱序，已按题号重排')
 
   let transcripts: ParsedTranscriptLine[] = []
@@ -227,7 +240,10 @@ function processItem(item: ManifestItem): SetResult {
       if (transcripts.length === 0) notes.push('原文无可解析正文')
       if (dedupeRemoved > 0) {
         const detail = parsed.dedupe.blocks
-          .map((block) => `原 seq ${block.startSeq}–${block.startSeq + block.length - 1} 重复 seq ${block.similarToSeq}`)
+          .map(
+            (block) =>
+              `原 seq ${block.startSeq}–${block.startSeq + block.length - 1} 重复 seq ${block.similarToSeq}`
+          )
           .join('、')
         notes.push(`去掉重复块 ${dedupeRemoved} 句（${detail}）`)
       }
@@ -243,7 +259,7 @@ function processItem(item: ManifestItem): SetResult {
       setNo: item.set,
       title: buildTitle(item),
       level: 'CET6',
-      durationMs: null,
+      durationMs: null
     },
     audio: pickAudio(item),
     questions: questions.map((question) => ({
@@ -255,9 +271,9 @@ function processItem(item: ManifestItem): SetResult {
       audioStartMs: null,
       audioEndMs: null,
       answerLabel: answers.get(question.qNo) ?? 'A',
-      options: question.options.map((option) => ({ label: option.label, content: option.content })),
+      options: question.options.map((option) => ({ label: option.label, content: option.content }))
     })),
-    transcripts,
+    transcripts
   }
 
   const { errors, warnings } = validateSet(payload.questions, answers, transcripts.length)
@@ -269,7 +285,7 @@ function processItem(item: ManifestItem): SetResult {
     transcriptCount: transcripts.length,
     dedupeRemoved,
     status: errors.length > 0 ? 'FAIL' : 'OK',
-    detail: [...errors, ...warnings, ...notes].filter((part) => part !== '').join('；'),
+    detail: [...errors, ...warnings, ...notes].filter((part) => part !== '').join('；')
   }
 
   if (errors.length > 0) return base
@@ -303,15 +319,15 @@ function main(): void {
         transcriptCount: 0,
         dedupeRemoved: 0,
         status: 'FAIL',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: error instanceof Error ? error.message : String(error)
       })
       crashCount += 1
     }
   }
 
   const columns = [15, 6, 8, 8, 10, 10, 6]
-  const header = ['卷', '题数', '选项数', '答案数', '原文句数', '去重句数', '状态'].map((title, index) =>
-    padDisplay(title, columns[index]),
+  const header = ['卷', '题数', '选项数', '答案数', '原文句数', '去重句数', '状态'].map(
+    (title, index) => padDisplay(title, columns[index])
   )
   console.log(header.join(''))
   console.log('-'.repeat(68))
@@ -323,7 +339,7 @@ function main(): void {
       padDisplay(String(result.answerCount), columns[3]),
       padDisplay(String(result.transcriptCount), columns[4]),
       padDisplay(result.dedupeRemoved === 0 ? '-' : `-${result.dedupeRemoved}`, columns[5]),
-      padDisplay(result.status, columns[6]),
+      padDisplay(result.status, columns[6])
     ]
     console.log(row.join('') + (result.detail === '' ? '' : `  ${result.detail}`))
   }
@@ -331,13 +347,14 @@ function main(): void {
   const ok = results.filter((result) => result.status === 'OK')
   const failed = results.filter((result) => result.status === 'FAIL')
   const skipped = results.filter((result) => result.status === 'SKIP')
-  const sum = (pick: (result: SetResult) => number): number => ok.reduce((total, result) => total + pick(result), 0)
+  const sum = (pick: (result: SetResult) => number): number =>
+    ok.reduce((total, result) => total + pick(result), 0)
 
   console.log('-'.repeat(56))
   console.log(
     `合计：成功 ${ok.length} 套 / 失败 ${failed.length} 套 / 跳过 ${skipped.length} 套；` +
       `题目 ${sum((r) => r.qCount)}、选项 ${sum((r) => r.optionCount)}、答案 ${sum((r) => r.answerCount)}、` +
-      `原文 ${sum((r) => r.transcriptCount)} 句（已去掉重复块 ${sum((r) => r.dedupeRemoved)} 句）`,
+      `原文 ${sum((r) => r.transcriptCount)} 句（已去掉重复块 ${sum((r) => r.dedupeRemoved)} 句）`
   )
   console.log(`输出目录：${OUT_DIR}`)
   if (crashCount > 0) console.log(`其中抛异常的套数：${crashCount}`)

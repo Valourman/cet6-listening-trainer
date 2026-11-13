@@ -38,14 +38,8 @@ export default function LoopControls(): React.JSX.Element {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
       <span className="mr-1 text-[11px] text-ink-3">A-B 复读</span>
 
-      <Button
-        size="sm"
-        variant="subtle"
-        onClick={markA}
-        title="设 A 点（快捷键 [）"
-      >
-        设 A
-        <span className="font-mono text-[11px] text-ink-4">[</span>
+      <Button size="sm" variant="subtle" onClick={markA} title="设 A 点（快捷键 [）">
+        设 A<span className="font-mono text-[11px] text-ink-4">[</span>
       </Button>
 
       <Button
@@ -55,8 +49,7 @@ export default function LoopControls(): React.JSX.Element {
         disabled={anchorMs === null}
         title={anchorMs === null ? '请先设 A 点' : '设 B 点（快捷键 ]）'}
       >
-        设 B
-        <span className="font-mono text-[11px] text-ink-4">]</span>
+        设 B<span className="font-mono text-[11px] text-ink-4">]</span>
       </Button>
 
       <Button
@@ -81,8 +74,8 @@ export default function LoopControls(): React.JSX.Element {
         )}
       >
         A {anchorMs === null ? '—' : formatClock(anchorMs)}
-        <span className="mx-1.5 text-ink-4">→</span>
-        B {loopRegion ? formatClock(loopRegion.endMs) : '—'}
+        <span className="mx-1.5 text-ink-4">→</span>B{' '}
+        {loopRegion ? formatClock(loopRegion.endMs) : '—'}
       </span>
     </div>
   )

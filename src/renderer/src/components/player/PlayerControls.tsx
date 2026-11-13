@@ -44,11 +44,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
   return (
     <div className="flex items-center gap-3">
       <div className="flex shrink-0 items-center gap-0.5">
-        <IconButton
-          label="上一句（←）"
-          disabled={!hasSentences}
-          onClick={() => jumpSentence(-1)}
-        >
+        <IconButton label="上一句（←）" disabled={!hasSentences} onClick={() => jumpSentence(-1)}>
           <PrevSentenceIcon />
         </IconButton>
 
@@ -80,11 +76,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
           </span>
         </IconButton>
 
-        <IconButton
-          label="下一句（→）"
-          disabled={!hasSentences}
-          onClick={() => jumpSentence(1)}
-        >
+        <IconButton label="下一句（→）" disabled={!hasSentences} onClick={() => jumpSentence(1)}>
           <NextSentenceIcon />
         </IconButton>
       </div>
@@ -92,7 +84,9 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
       <TimeCode />
 
       {!hasSentences && (
-        <span className="min-w-0 truncate text-[11px] text-warn">逐句时间轴尚未生成，跳句不可用</span>
+        <span className="min-w-0 truncate text-[11px] text-warn">
+          逐句时间轴尚未生成，跳句不可用
+        </span>
       )}
 
       {/* 倍速：分段控件。选中项浮在浅凹面上，不再用实心蓝块抢播放键的注意力 */}
@@ -107,9 +101,7 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
               aria-pressed={active}
               className={cn(
                 'h-6 rounded-[8px] px-2 text-[11px] tnum transition-colors',
-                active
-                  ? 'bg-surface text-ink shadow-card'
-                  : 'text-ink-3 hover:text-ink-2'
+                active ? 'bg-surface text-ink shadow-card' : 'text-ink-3 hover:text-ink-2'
               )}
             >
               {value.toFixed(1)}×
@@ -123,7 +115,12 @@ export default function PlayerControls({ sentenceStarts }: PlayerControlsProps):
 
 function PlayIcon(): React.JSX.Element {
   return (
-    <svg viewBox="0 0 24 24" className="ml-0.5 h-[18px] w-[18px]" fill="currentColor" aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      className="ml-0.5 h-[18px] w-[18px]"
+      fill="currentColor"
+      aria-hidden="true"
+    >
       <path d="M8 5.14v13.72a1 1 0 0 0 1.54.84l10.1-6.86a1 1 0 0 0 0-1.68L9.54 4.3A1 1 0 0 0 8 5.14Z" />
     </svg>
   )
