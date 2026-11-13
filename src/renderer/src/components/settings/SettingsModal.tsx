@@ -131,9 +131,13 @@ export default function SettingsModal({
 
   if (!isOpen) return null
 
-  // 格式启发式检测
+  // 格式与服务商启发式检测
   const isZhipuKey = apiKey.includes('.') && !apiKey.startsWith('sk-')
   const isDeepSeekUrl = baseUrl.includes('deepseek.com')
+  const isMismatchModel =
+    isDeepSeekUrl &&
+    model.trim().length > 0 &&
+    !model.toLowerCase().includes('deepseek')
   const showProviderMismatchWarning = isChangingKey && apiKey.length > 5 && isZhipuKey && isDeepSeekUrl
 
   const handleKeyChange = (val: string): void => {
@@ -333,6 +337,13 @@ export default function SettingsModal({
               placeholder="deepseek-chat"
               className="w-full rounded-ctl border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-4 focus:border-brand-500 focus:outline-none"
             />
+
+            {isMismatchModel && (
+              <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-700 leading-relaxed">
+                ⚠️ 注意：当前填写的模型为 <b>{model}</b>，但上方 API 接口地址仍为 DeepSeek 官方（api.deepseek.com）。
+                DeepSeek 官方不支持该模型，且不会认可该模型的 Key。请将上方接口地址修改为您所使用的中转服务商提供的地址（例如 <code>https://您的中转域名/v1</code>）！
+              </div>
+            )}
 
             {/* Quick Presets */}
             <div className="mt-2.5">
