@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { encryptSecret, decryptSecret, maskApiKey } from '../../utils/secure-storage'
+import { cleanApiKey } from '../../../shared/key-sanitizer'
 import type { AiConfigInput, AiPublicConfig } from '../../../shared/types/domain'
 
 export interface SettingsRepository {
@@ -68,9 +69,9 @@ export function createSettingsRepository(db: Database.Database): SettingsReposit
         this.set('ai.temperature', String(input.temperature))
       }
       if (input.apiKey !== undefined) {
-        const trimmed = input.apiKey.trim()
-        if (trimmed.length > 0) {
-          this.set('ai.apiKey', encryptSecret(trimmed))
+        const sanitized = cleanApiKey(input.apiKey)
+        if (sanitized.length > 0) {
+          this.set('ai.apiKey', encryptSecret(sanitized))
         } else {
           db.prepare('DELETE FROM settings WHERE key = ?').run('ai.apiKey')
         }

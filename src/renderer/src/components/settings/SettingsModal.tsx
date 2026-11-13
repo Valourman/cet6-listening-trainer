@@ -4,6 +4,7 @@ import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
 import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Button, Card, Spinner } from '../ui'
+import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -50,24 +51,40 @@ function ToggleRow({
 
 const PRESET_MODELS = [
   {
-    label: 'DeepSeek Chat',
+    label: 'DeepSeek 官方',
     model: 'deepseek-chat',
-    url: 'https://api.deepseek.com/v1'
+    url: 'https://api.deepseek.com/v1',
+    hint: '需填 DeepSeek 官方控制台申请的 sk- 密钥'
   },
   {
-    label: 'GPT-4o Mini',
-    model: 'gpt-4o-mini',
-    url: 'https://api.openai.com/v1'
+    label: '硅基流动 (SiliconFlow)',
+    model: 'deepseek-ai/DeepSeek-V3',
+    url: 'https://api.siliconflow.cn/v1',
+    hint: '国内赠送额度的主流平台，支持 DeepSeek-V3'
   },
   {
-    label: 'Qwen Plus',
+    label: '通义千问 (Qwen)',
     model: 'qwen-plus',
-    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    hint: '阿里云百炼 DashScope 兼容接口'
   },
   {
-    label: 'GLM-4 Flash',
+    label: '智谱 GLM-4',
     model: 'glm-4-flash',
-    url: 'https://open.bigmodel.cn/api/paas/v4'
+    url: 'https://open.bigmodel.cn/api/paas/v4',
+    hint: '智谱开放平台，密钥格式形如 id.secret'
+  },
+  {
+    label: '月之暗面 (Kimi)',
+    model: 'moonshot-v1-8k',
+    url: 'https://api.moonshot.cn/v1',
+    hint: 'Moonshot 开放平台兼容接口'
+  },
+  {
+    label: 'OpenAI (GPT-4o)',
+    model: 'gpt-4o-mini',
+    url: 'https://api.openai.com/v1',
+    hint: 'OpenAI 官方接口（需海外网络或代理）'
   }
 ]
 
@@ -79,6 +96,8 @@ export default function SettingsModal({
   const { hideTranscript, setHideTranscript, hideStem, setHideStem } = useSettingsStore()
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
+  const [showKey, setShowKey] = useState(false)
+  const [cleanTip, setCleanTip] = useState<string | null>(null)
   const [model, setModel] = useState('')
   const [temperature, setTemperature] = useState(0.3)
   const [isChangingKey, setIsChangingKey] = useState(false)
@@ -95,6 +114,8 @@ export default function SettingsModal({
     if (!isOpen) return
     setTestResult(null)
     setSaveSuccess(false)
+    setCleanTip(null)
+    setShowKey(false)
     call(() => window.api.settings.getPublicAiConfig())
       .then((cfg) => {
         setConfig(cfg)
@@ -110,15 +131,32 @@ export default function SettingsModal({
 
   if (!isOpen) return null
 
+  // 格式启发式检测
+  const isZhipuKey = apiKey.includes('.') && !apiKey.startsWith('sk-')
+  const isDeepSeekUrl = baseUrl.includes('deepseek.com')
+  const showProviderMismatchWarning = isChangingKey && apiKey.length > 5 && isZhipuKey && isDeepSeekUrl
+
+  const handleKeyChange = (val: string): void => {
+    const inspected = inspectApiKey(val)
+    if (inspected.hadModifications) {
+      setApiKey(inspected.cleaned)
+      setCleanTip(inspected.warning || '已自动帮您去除多余前缀/引号与空白字符')
+      setTimeout(() => setCleanTip(null), 3500)
+    } else {
+      setApiKey(val)
+    }
+  }
+
   const handleTest = async (): Promise<void> => {
     setTesting(true)
     setTestResult(null)
     try {
+      const cleanedKey = isChangingKey ? cleanApiKey(apiKey) : undefined
       const res = await call(() =>
         window.api.settings.testConnection({
-          baseUrl,
-          apiKey: isChangingKey ? apiKey : undefined,
-          model
+          baseUrl: baseUrl.trim(),
+          apiKey: cleanedKey,
+          model: model.trim()
         })
       )
       setTestResult(res)
@@ -136,11 +174,12 @@ export default function SettingsModal({
     setSaving(true)
     setSaveSuccess(false)
     try {
+      const cleanedKey = isChangingKey ? cleanApiKey(apiKey) : undefined
       const next = await call(() =>
         window.api.settings.setAiConfig({
-          baseUrl,
-          apiKey: isChangingKey ? apiKey : undefined,
-          model,
+          baseUrl: baseUrl.trim(),
+          apiKey: cleanedKey,
+          model: model.trim(),
           temperature
         })
       )
@@ -165,7 +204,7 @@ export default function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-card border border-line bg-surface p-6 shadow-float"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-card border border-line bg-surface p-6 shadow-float"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-line pb-4">
@@ -174,7 +213,7 @@ export default function SettingsModal({
               模型与设置
             </h2>
             <p className="mt-0.5 text-[12px] text-ink-3">
-              配置 OpenAI 兼容协议的大模型（支持 DeepSeek / OpenAI / 阿里云百炼等）
+              配置 OpenAI 兼容协议的大模型（支持 DeepSeek / 硅基流动 / 阿里通义 / 智谱等）
             </p>
           </div>
           <button
@@ -247,15 +286,38 @@ export default function SettingsModal({
               </div>
             ) : (
               <div className="space-y-1.5">
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="sk-..."
-                  className="w-full rounded-ctl border border-line bg-canvas px-3 py-2 text-ink placeholder:text-ink-4 focus:border-brand-500 focus:outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={apiKey}
+                    onChange={(e) => handleKeyChange(e.target.value)}
+                    placeholder="sk-... 或 粘贴密钥"
+                    className="w-full rounded-ctl border border-line bg-canvas pl-3 pr-10 py-2 text-ink placeholder:text-ink-4 focus:border-brand-500 focus:outline-none font-mono text-[12px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey(!showKey)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-4 hover:text-ink-2 text-[11px] p-1"
+                    title={showKey ? '隐藏密钥' : '显示完整密钥以供核对'}
+                  >
+                    {showKey ? '隐藏' : '显示'}
+                  </button>
+                </div>
+
+                {cleanTip && (
+                  <p className="text-[11px] text-brand-600 animate-fade-in flex items-center gap-1">
+                    <span>✓</span> {cleanTip}
+                  </p>
+                )}
+
+                {showProviderMismatchWarning && (
+                  <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-700">
+                    提示：当前填入的密钥格式疑似为智谱 GLM（含点号），但上方地址为 DeepSeek，请确认服务商是否匹配。
+                  </div>
+                )}
+
                 <p className="text-[11px] text-ink-4">
-                  密钥在本地系统安全区加密存储，绝不泄露给渲染进程或远程服务器。
+                  支持直接粘贴；将自动过滤多余的 Bearer、引号、换行与空白字符。密钥在系统本地加密存储。
                 </p>
               </div>
             )}
@@ -273,21 +335,25 @@ export default function SettingsModal({
             />
 
             {/* Quick Presets */}
-            <div className="mt-2 flex flex-wrap gap-1.5 items-center">
-              <span className="text-[11px] text-ink-4">快捷填入：</span>
-              {PRESET_MODELS.map((p) => (
-                <button
-                  key={p.model}
-                  type="button"
-                  onClick={() => {
-                    setModel(p.model)
-                    setBaseUrl(p.url)
-                  }}
-                  className="rounded-full bg-surface-sunken px-2.5 py-0.5 text-[11px] text-ink-3 hover:bg-line hover:text-ink transition-colors"
-                >
-                  {p.label}
-                </button>
-              ))}
+            <div className="mt-2.5">
+              <span className="text-[11px] text-ink-4 block mb-1.5">常见服务商快捷填入：</span>
+              <div className="flex flex-wrap gap-1.5 items-center">
+                {PRESET_MODELS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    title={p.hint}
+                    onClick={() => {
+                      setModel(p.model)
+                      setBaseUrl(p.url)
+                      setTestResult(null)
+                    }}
+                    className="rounded-full bg-surface-sunken px-2.5 py-1 text-[11px] text-ink-3 hover:bg-line hover:text-ink transition-colors border border-line/50"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -315,11 +381,19 @@ export default function SettingsModal({
           {/* Test Status Banner */}
           {testResult && (
             <Card
-              className={
-                testResult.ok ? 'border-ok/30 bg-ok-soft p-3' : 'border-bad/30 bg-bad-soft p-3'
-              }
+              className={cn(
+                'p-3',
+                testResult.ok
+                  ? 'border-ok/30 bg-ok-soft'
+                  : 'border-bad/30 bg-bad-soft'
+              )}
             >
-              <p className={testResult.ok ? 'text-[12px] text-ok' : 'text-[12px] text-bad'}>
+              <p
+                className={cn(
+                  'text-[12px] leading-relaxed whitespace-pre-line',
+                  testResult.ok ? 'text-ok' : 'text-bad'
+                )}
+              >
                 {testResult.message}
               </p>
             </Card>
