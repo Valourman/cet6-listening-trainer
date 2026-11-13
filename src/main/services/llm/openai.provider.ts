@@ -1,3 +1,5 @@
+import { cleanApiKey, formatApiErrorMessage } from '../../../shared/key-sanitizer'
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
@@ -24,7 +26,8 @@ export function normalizeBaseUrl(url: string): string {
 export async function streamChat(params: StreamChatParams): Promise<string> {
   const { baseUrl, apiKey, model, messages, temperature = 0.3, signal, onChunk } = params
 
-  if (!apiKey) {
+  const sanitizedKey = cleanApiKey(apiKey)
+  if (!sanitizedKey) {
     throw new Error('[CONFIG] 未配置 API Key，请先在设置中填写')
   }
 
@@ -33,7 +36,7 @@ export async function streamChat(params: StreamChatParams): Promise<string> {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey.trim()}`
+      Authorization: `Bearer ${sanitizedKey}`
     },
     body: JSON.stringify({
       model,
@@ -52,7 +55,8 @@ export async function streamChat(params: StreamChatParams): Promise<string> {
     } catch {
       errText = await res.text()
     }
-    throw new Error(`[API_ERROR] ${res.status} ${res.statusText}: ${errText}`)
+    const formatted = formatApiErrorMessage(res.status, errText, baseUrl)
+    throw new Error(`[API_ERROR] ${formatted}`)
   }
 
   if (!res.body) {
@@ -116,6 +120,11 @@ export async function testConnection(config: {
   model: string
 }): Promise<{ ok: boolean; message: string }> {
   try {
+    const sanitizedKey = cleanApiKey(config.apiKey)
+    if (!sanitizedKey) {
+      return { ok: false, message: '未输入有效的 API Key' }
+    }
+
     const endpoint = normalizeBaseUrl(config.baseUrl)
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 12000)
@@ -124,7 +133,7 @@ export async function testConnection(config: {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey.trim()}`
+        Authorization: `Bearer ${sanitizedKey}`
       },
       body: JSON.stringify({
         model: config.model,
@@ -148,7 +157,9 @@ export async function testConnection(config: {
     } catch {
       detail = await res.text()
     }
-    return { ok: false, message: `HTTP ${res.status}: ${detail}` }
+
+    const formatted = formatApiErrorMessage(res.status, detail, config.baseUrl)
+    return { ok: false, message: formatted }
   } catch (err: any) {
     if (err.name === 'AbortError') {
       return { ok: false, message: '连接超时（12秒），请检查网络或代理地址' }

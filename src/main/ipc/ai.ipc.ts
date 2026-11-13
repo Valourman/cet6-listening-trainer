@@ -4,6 +4,7 @@ import { aiService } from '../services/llm/ai.service'
 import { analyzeService } from '../services/agent/analyze.service'
 import { testConnection } from '../services/llm/openai.provider'
 import { settingsRepo } from '../db/repositories/settings.repository'
+import { cleanApiKey } from '../../shared/key-sanitizer'
 import type {
   AiExplainResult,
   AiStreamChunk,
@@ -20,7 +21,8 @@ export function registerAiIpc(): void {
     ): Promise<{ ok: boolean; message: string }> => {
       const current = settingsRepo.getAiCredentials()
       const baseUrl = input?.baseUrl || current.baseUrl
-      const apiKey = input?.apiKey || current.apiKey
+      const rawKey = input?.apiKey !== undefined ? input.apiKey : current.apiKey
+      const apiKey = cleanApiKey(rawKey)
       const model = input?.model || current.model
       if (!apiKey) return { ok: false, message: '未配置 API Key' }
       return testConnection({ baseUrl, apiKey, model })

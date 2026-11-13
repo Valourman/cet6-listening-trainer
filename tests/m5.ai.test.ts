@@ -9,7 +9,8 @@ import { runMigrations } from '../src/main/db/migrator'
 import { createSettingsRepository } from '../src/main/db/repositories/settings.repository'
 import { createAiAnalysisRepository } from '../src/main/db/repositories/ai-analysis.repository'
 import { encryptSecret, decryptSecret, maskApiKey } from '../src/main/utils/secure-storage'
-import { normalizeBaseUrl, streamChat } from '../src/main/services/llm/openai.provider'
+import { normalizeBaseUrl, streamChat, testConnection } from '../src/main/services/llm/openai.provider'
+import { cleanApiKey, inspectApiKey, formatApiErrorMessage } from '../src/shared/key-sanitizer'
 
 describe('M5 AI 助手单元测试', () => {
   let tmpDir: string
@@ -182,6 +183,66 @@ describe('M5 AI 助手单元测试', () => {
       expect(deltas).toEqual(['这是', '测试', '解析'])
 
       vi.unstubAllGlobals()
+    })
+  })
+
+  describe('5. API Key 净化与 401 诊断防护', () => {
+    it('cleanApiKey 清除前缀、引号、零宽字符与多余空白', () => {
+      // 1. Bearer 前缀
+      expect(cleanApiKey('Bearer sk-test1234f3d1')).toBe('sk-test1234f3d1')
+      expect(cleanApiKey('bearer   sk-test1234f3d1')).toBe('sk-test1234f3d1')
+      expect(cleanApiKey('Authorization: Bearer sk-test1234f3d1')).toBe('sk-test1234f3d1')
+
+      // 2. 引号
+      expect(cleanApiKey('"sk-test1234f3d1"')).toBe('sk-test1234f3d1')
+      expect(cleanApiKey("'sk-test1234f3d1'")).toBe('sk-test1234f3d1')
+      expect(cleanApiKey('“sk-test1234f3d1”')).toBe('sk-test1234f3d1')
+
+      // 3. 环境变量声明
+      expect(cleanApiKey('export DEEPSEEK_API_KEY="sk-test1234f3d1"')).toBe('sk-test1234f3d1')
+      expect(cleanApiKey('API_KEY=sk-test1234f3d1')).toBe('sk-test1234f3d1')
+
+      // 4. 零宽与特殊不可见字符
+      expect(cleanApiKey('​sk-test1234f3d1﻿')).toBe('sk-test1234f3d1')
+
+      // 5. 全角空格与换行
+      expect(cleanApiKey('　sk-test1234f3d1\r\n\t')).toBe('sk-test1234f3d1')
+    })
+
+    it('inspectApiKey 正确检测修改原因', () => {
+      const r1 = inspectApiKey('Bearer sk-test1234f3d1')
+      expect(r1.cleaned).toBe('sk-test1234f3d1')
+      expect(r1.removedBearer).toBe(true)
+      expect(r1.warning).toContain('Bearer')
+
+      const r2 = inspectApiKey('"sk-test1234f3d1"')
+      expect(r2.cleaned).toBe('sk-test1234f3d1')
+      expect(r2.removedQuotes).toBe(true)
+
+      const r3 = inspectApiKey('sk-test1234f3d1')
+      expect(r3.hadModifications).toBe(false)
+      expect(r3.warning).toBeUndefined()
+    })
+
+    it('formatApiErrorMessage 对 401 和不同服务商提供清晰指引', () => {
+      const err = formatApiErrorMessage(
+        401,
+        'Authentication Fails, Your api key: ****f3d1 is invalid',
+        'https://api.deepseek.com/v1'
+      )
+      expect(err).toContain('401')
+      expect(err).toContain('DeepSeek 官方')
+      expect(err).toContain('硅基流动')
+      expect(err).toContain('****f3d1 is invalid')
+    })
+
+    it('SettingsRepo setAiConfig 写入时自动净化 dirty key', () => {
+      const repo = createSettingsRepository(db)
+      repo.setAiConfig({
+        apiKey: 'Bearer "sk-dirty-key-12345678"\n'
+      })
+      const creds = repo.getAiCredentials()
+      expect(creds.apiKey).toBe('sk-dirty-key-12345678')
     })
   })
 })
