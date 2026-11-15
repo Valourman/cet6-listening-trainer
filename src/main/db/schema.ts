@@ -245,6 +245,29 @@ export const settings = sqliteTable('settings', {
   updatedAt: text('updated_at').notNull()
 })
 
+/** 2.13 dictation_results — 逐句听写结果记录 */
+export const dictationResults = sqliteTable(
+  'dictation_results',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    transcriptId: integer('transcript_id')
+      .notNull()
+      .references(() => transcripts.id, { onDelete: 'cascade' }),
+    paperId: integer('paper_id')
+      .notNull()
+      .references(() => papers.id, { onDelete: 'cascade' }),
+    section: text('section').notNull(),
+    inputText: text('input_text').notNull(),
+    score: real('score').notNull(),
+    passed: integer('passed').notNull(),
+    createdAt: text('created_at').notNull()
+  },
+  (t) => [
+    index('idx_dictation_paper_section').on(t.paperId, t.section),
+    index('idx_dictation_transcript').on(t.transcriptId)
+  ]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -269,3 +292,5 @@ export type ActivityLog = typeof activityLog.$inferSelect
 export type NewActivityLog = typeof activityLog.$inferInsert
 export type Setting = typeof settings.$inferSelect
 export type NewSetting = typeof settings.$inferInsert
+export type DictationResultRecord = typeof dictationResults.$inferSelect
+export type NewDictationResultRecord = typeof dictationResults.$inferInsert

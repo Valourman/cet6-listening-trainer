@@ -353,3 +353,40 @@ export interface AiAnalyzeTranscriptInput {
   section: SectionCode
   requestId?: string
 }
+
+// ---- 逐句听写模式 ----
+
+export interface DictationSubmitInput {
+  transcriptId: number
+  paperId: number
+  section: string
+  inputText: string
+  score: number
+  passed: boolean
+}
+
+export interface DictationResultItem {
+  id: number
+  transcriptId: number
+  paperId: number
+  section: string
+  inputText: string
+  score: number
+  passed: boolean
+  createdAt: string
+}
+
+export interface DictationSectionStat {
+  section: string
+  totalCount: number
+  passedCount: number
+  passRate: number
+}
+
+export interface DictationStats {
+  paperId: number
+  totalCount: number
+  passedCount: number
+  passRate: number
+  sectionStats: DictationSectionStat[]
+}
