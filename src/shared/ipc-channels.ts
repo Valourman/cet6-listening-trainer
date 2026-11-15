@@ -42,6 +42,10 @@ export const IPC = {
   AI_ABORT: 'ai:abort',
   AI_TEST_CONNECTION: 'ai:test-connection',
 
+  // ---- 逐句听写 ----
+  DICTATION_SUBMIT: 'dictation:submit',
+  DICTATION_STATS: 'dictation:stats',
+
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
