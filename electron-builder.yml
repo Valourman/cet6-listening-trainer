@@ -7,6 +7,10 @@ directories:
   buildResources: resources
   output: release/${version}
 
+# better-sqlite3 13.x 为 N-API 预编译包（node_modules/better-sqlite3/prebuilds/win32-x64.node），
+# 无需 node-gyp 针对 Electron ABI 重编译；关闭可避免要求本机安装 Visual Studio。
+npmRebuild: false
+
 files:
   - out/**/*
   - package.json
