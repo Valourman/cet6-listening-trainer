@@ -14,6 +14,8 @@ interface QuestionCardProps {
   onToggleFlag: () => void
   onPrev: () => void
   onNext: () => void
+  /** 是否强制隐藏题干（模考模式） */
+  forceHideStem?: boolean
 }
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
@@ -42,12 +44,14 @@ export default function QuestionCard({
   onSelect,
   onToggleFlag,
   onPrev,
-  onNext
+  onNext,
+  forceHideStem = false
 }: QuestionCardProps): React.JSX.Element {
   const selected = record?.selectedLabel ?? null
   const flagged = record?.flagged ?? false
 
-  const hideStem = useSettingsStore((state) => state.hideStem)
+  const hideStemSetting = useSettingsStore((state) => state.hideStem)
+  const isStemHidden = forceHideStem || hideStemSetting
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -118,9 +122,11 @@ export default function QuestionCard({
       </div>
 
       <div className="px-5 py-4">
-        {hideStem ? (
+        {isStemHidden ? (
           <p className="rounded-ctl border border-line bg-surface-sunken/60 px-3 py-2 text-[12px] text-ink-3">
-            考场真题模拟：题干在音频中朗读（已开启隐藏）
+            {forceHideStem
+              ? '全真模考模式：题干在音频中朗读（已锁定隐藏）'
+              : '考场真题模拟：题干在音频中朗读（已开启隐藏）'}
           </p>
         ) : question.stem ? (
           <p className="selectable text-[13px] leading-[1.7] text-ink">{question.stem}</p>

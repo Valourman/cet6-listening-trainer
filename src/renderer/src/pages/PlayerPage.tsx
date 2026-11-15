@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AttemptResult, OptionLabel, PaperDetail } from '@shared/types/domain'
+import type { AttemptMode, AttemptResult, OptionLabel, PaperDetail } from '@shared/types/domain'
 import { buildAudioUrl } from '@shared/audio-url'
 import { call } from '../lib/ipc'
 import { playerEngine } from '../lib/player-engine'
 import { findNextStart, findPrevStart, toSentenceStarts } from '../lib/sentences'
+import { useMockRules } from '../lib/mock-rules'
 import { usePlayerStore } from '../stores/player.store'
 import { useAttemptStore } from '../stores/attempt.store'
 import Waveform from '../components/player/Waveform'
@@ -14,11 +15,13 @@ import TranscriptPanel from '../components/transcript/TranscriptPanel'
 import AnswerSheet, { type AnswerSheetItem } from '../components/question/AnswerSheet'
 import QuestionCard from '../components/question/QuestionCard'
 import ElapsedTimer from '../components/question/ElapsedTimer'
+import CountdownTimer from '../components/question/CountdownTimer'
 import { Badge, Button, Card, Kbd, Spinner } from '../components/ui'
 import ResultPage from './ResultPage'
 
 interface PlayerPageProps {
   paperId: number
+  mode?: AttemptMode
   onBack: () => void
   onGoWrongBook?: () => void
   onOpenSettings?: () => void
@@ -31,12 +34,17 @@ type LoadState =
 
 export default function PlayerPage({
   paperId,
+  mode = 'practice',
   onBack,
   onGoWrongBook,
   onOpenSettings
 }: PlayerPageProps): React.JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [audioError, setAudioError] = useState<string | null>(null)
+  const [isAudioEnded, setIsAudioEnded] = useState(false)
+  const [autoConfirmSubmit, setAutoConfirmSubmit] = useState(false)
+
+  const rules = useMockRules(mode, isAudioEnded)
 
   /** 浏览模式（只读看题） / 答题模式 */
   const [answering, setAnswering] = useState(false)
@@ -82,6 +90,8 @@ export default function PlayerPage({
     let cancelled = false
     setState({ status: 'loading' })
     setAudioError(null)
+    setIsAudioEnded(false)
+    setAutoConfirmSubmit(false)
     setResult(null)
     setAnswering(false)
     setSubmitError(null)
@@ -147,7 +157,7 @@ export default function PlayerPage({
     setStarting(true)
     setStartError(null)
     try {
-      const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode: 'mock' }))
+      const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode }))
       attemptIdRef.current = attemptId
       submittedRef.current = false
       useAttemptStore.getState().begin(
@@ -156,12 +166,49 @@ export default function PlayerPage({
         questions.map((question) => question.id)
       )
       setAnswering(true)
+      if (mode === 'mock') {
+        playerEngine.setRate(1)
+        playerEngine.seekMs(0)
+        playerEngine.play()
+      }
     } catch (error) {
       setStartError(error instanceof Error ? error.message : String(error))
     } finally {
       setStarting(false)
     }
-  }, [paperId, questions])
+  }, [paperId, mode, questions])
+
+  // 模考模式下就绪后自动启动作答与连播
+  useEffect(() => {
+    if (
+      mode === 'mock' &&
+      state.status === 'ready' &&
+      !answering &&
+      !starting &&
+      !attemptIdRef.current &&
+      questions.length > 0
+    ) {
+      void startAttempt()
+    }
+  }, [mode, state.status, answering, starting, questions.length, startAttempt])
+
+  const handleAudioFinish = useCallback(() => {
+    if (mode === 'mock') {
+      setIsAudioEnded(true)
+      playerEngine.pause()
+      setAutoConfirmSubmit(true)
+    }
+  }, [mode])
+
+  const handleAudioReady = useCallback(() => {
+    if (mode === 'mock') {
+      playerEngine.setRate(1)
+      playerEngine.seekMs(0)
+      if (answering) {
+        playerEngine.play()
+      }
+    }
+  }, [mode, answering])
 
   const submitAttempt = useCallback(async () => {
     const id = attemptIdRef.current ?? useAttemptStore.getState().attemptId
@@ -202,7 +249,7 @@ export default function PlayerPage({
     if (!detail || !audioUrl) return
 
     const jumpSentence = (direction: -1 | 1): void => {
-      if (sentenceStarts.length === 0) return
+      if (sentenceStarts.length === 0 || !rules.canSeek) return
       const currentMs = usePlayerStore.getState().currentTimeMs
       const target =
         direction === 1
@@ -224,38 +271,46 @@ export default function PlayerPage({
 
       switch (event.key) {
         case ' ':
-          // 必须拦默认行为：否则页面会滚动，焦点在按钮上还会额外触发一次 click
+          // 模考中禁止空格暂停
           event.preventDefault()
-          playerEngine.togglePlay()
+          if (rules.canTogglePlay) {
+            playerEngine.togglePlay()
+          }
           break
         case 'ArrowLeft':
           // 答题模式下 ←/→ 归 QuestionCard 管（切上一题/下一题），这里让位
           if (answering) break
           event.preventDefault()
-          jumpSentence(-1)
+          if (rules.canSeek) {
+            jumpSentence(-1)
+          }
           break
         case 'ArrowRight':
           if (answering) break
           event.preventDefault()
-          jumpSentence(1)
+          if (rules.canSeek) {
+            jumpSentence(1)
+          }
           break
         case '[':
           event.preventDefault()
-          {
+          if (rules.showLoopControls) {
             const store = usePlayerStore.getState()
             store.markA(Math.round(store.currentTimeMs))
           }
           break
         case ']':
           event.preventDefault()
-          {
+          if (rules.showLoopControls) {
             const store = usePlayerStore.getState()
             store.markB(Math.round(store.currentTimeMs))
           }
           break
         case 'Escape':
           event.preventDefault()
-          usePlayerStore.getState().clearLoop()
+          if (rules.showLoopControls) {
+            usePlayerStore.getState().clearLoop()
+          }
           break
         default:
           break
@@ -264,7 +319,7 @@ export default function PlayerPage({
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [detail, audioUrl, sentenceStarts, answering])
+  }, [detail, audioUrl, sentenceStarts, answering, rules])
 
   if (result) {
     return (
@@ -291,6 +346,10 @@ export default function PlayerPage({
             url={audioUrl}
             peaks={detail.audio?.peaks ?? null}
             knownDurationMs={detail.audio?.durationMs ?? 0}
+            interact={rules.interactWaveform}
+            disabled={rules.isPlayerDisabled}
+            onReady={handleAudioReady}
+            onFinish={handleAudioFinish}
             onError={(message) => setAudioError(message)}
           />
         </div>
@@ -303,12 +362,20 @@ export default function PlayerPage({
         )}
 
         <div className="px-4 pb-3 pt-2">
-          <PlayerControls sentenceStarts={sentenceStarts} />
+          <PlayerControls
+            sentenceStarts={sentenceStarts}
+            canTogglePlay={rules.canTogglePlay}
+            canSeek={rules.canSeek}
+            canChangeRate={rules.canChangeRate}
+            disabled={rules.isPlayerDisabled}
+          />
         </div>
 
-        <div className="border-t border-line px-4 py-2.5">
-          <LoopControls />
-        </div>
+        {rules.showLoopControls && (
+          <div className="border-t border-line px-4 py-2.5">
+            <LoopControls />
+          </div>
+        )}
       </section>
     ) : null
 
@@ -343,7 +410,7 @@ export default function PlayerPage({
             >
               <path d="M10 3.5L5.5 8L10 12.5" />
             </svg>
-            {answering ? '退出答题' : '返回'}
+            {answering ? (rules.isMock ? '退出模考' : '退出答题') : '返回'}
           </Button>
 
           <div className="h-4 w-px bg-line-strong" />
@@ -359,10 +426,18 @@ export default function PlayerPage({
             </span>
           )}
 
+          {rules.isMock && !answering && <Badge tone="brand">全真模考</Badge>}
+
           {answering && (
             <div className="flex shrink-0 items-center gap-2">
-              <Badge tone="brand">答题中</Badge>
-              <ElapsedTimer startedAt={startedAt} />
+              <Badge tone={rules.isMock ? 'brand' : 'neutral'}>
+                {rules.isMock ? '全真模考中' : '答题中'}
+              </Badge>
+              {rules.useCountdown ? (
+                <CountdownTimer totalDurationMs={detail?.audio?.durationMs ?? 0} />
+              ) : (
+                <ElapsedTimer startedAt={startedAt} />
+              )}
             </div>
           )}
 
@@ -374,7 +449,7 @@ export default function PlayerPage({
                 disabled={starting}
                 onClick={() => void startAttempt()}
               >
-                {starting ? '准备中…' : '开始作答'}
+                {starting ? '准备中…' : rules.isMock ? '开始模考' : '开始作答'}
               </Button>
             )}
           </div>
@@ -420,8 +495,9 @@ export default function PlayerPage({
                 <TranscriptPanel
                   paperId={paperId}
                   sections={state.detail.sections}
-                  onSeek={seekTo}
+                  onSeek={rules.canSeek ? seekTo : () => {}}
                   onOpenSettings={onOpenSettings}
+                  forceHideTranscript={rules.forceHideTranscript}
                 />
               </div>
             </div>
@@ -441,6 +517,7 @@ export default function PlayerPage({
                     onToggleFlag={() => useAttemptStore.getState().toggleFlag(currentQuestion.id)}
                     onPrev={() => useAttemptStore.getState().goTo(currentIndex - 1)}
                     onNext={() => useAttemptStore.getState().goTo(currentIndex + 1)}
+                    forceHideStem={rules.forceHideStem}
                   />
 
                   <AnswerSheet
@@ -449,6 +526,10 @@ export default function PlayerPage({
                     currentIndex={currentIndex}
                     submitting={submitting}
                     submitError={submitError}
+                    isMock={rules.isMock}
+                    isAudioEnded={isAudioEnded}
+                    forceOpenConfirm={autoConfirmSubmit}
+                    onCloseConfirm={() => setAutoConfirmSubmit(false)}
                     onJump={(index) => useAttemptStore.getState().goTo(index)}
                     onSubmit={() => void submitAttempt()}
                   />
@@ -463,25 +544,35 @@ export default function PlayerPage({
 
       <footer className="shrink-0 border-t border-line bg-surface px-8 py-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-4">
-          <span className="flex items-center gap-1">
-            <Kbd>空格</Kbd> 播放/暂停
-          </span>
+          {rules.canTogglePlay ? (
+            <span className="flex items-center gap-1">
+              <Kbd>空格</Kbd> 播放/暂停
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-ink-3">
+              全真模考：全卷连播，不可暂停或快进
+            </span>
+          )}
           <span className="flex items-center gap-1">
             <Kbd>←</Kbd>
-            <Kbd>→</Kbd> {answering ? '切题' : '跳句'}
+            <Kbd>→</Kbd> {answering ? '切题' : rules.canSeek ? '跳句' : '切题'}
           </span>
           {answering && (
             <span className="flex items-center gap-1">
               <Kbd>A</Kbd>–<Kbd>D</Kbd> 选项
             </span>
           )}
-          <span className="flex items-center gap-1">
-            <Kbd>[</Kbd>
-            <Kbd>]</Kbd> A/B 点
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>Esc</Kbd> 清除
-          </span>
+          {rules.showLoopControls && (
+            <>
+              <span className="flex items-center gap-1">
+                <Kbd>[</Kbd>
+                <Kbd>]</Kbd> A/B 点
+              </span>
+              <span className="flex items-center gap-1">
+                <Kbd>Esc</Kbd> 清除
+              </span>
+            </>
+          )}
         </div>
       </footer>
     </div>

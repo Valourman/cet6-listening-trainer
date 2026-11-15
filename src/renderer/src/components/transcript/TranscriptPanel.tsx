@@ -42,6 +42,8 @@ interface TranscriptPanelProps {
   /** 点句子时的跳转回调，参数是句子起点（毫秒） */
   onSeek: (ms: number) => void
   onOpenSettings?: () => void
+  /** 是否强制隐藏听力原文（模考期间锁定隐藏） */
+  forceHideTranscript?: boolean
 }
 
 /**
@@ -55,7 +57,8 @@ export default function TranscriptPanel({
   paperId,
   sections,
   onSeek,
-  onOpenSettings
+  onOpenSettings,
+  forceHideTranscript = false
 }: TranscriptPanelProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pauseAutoScrollUntil = useRef(0)
@@ -76,7 +79,7 @@ export default function TranscriptPanel({
 
   const globalHideTranscript = useSettingsStore((state) => state.hideTranscript)
   const [temporaryShow, setTemporaryShow] = useState(false)
-  const isHidden = globalHideTranscript && !temporaryShow
+  const isHidden = forceHideTranscript || (globalHideTranscript && !temporaryShow)
 
   /** 用户手动展开过的 Section */
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
@@ -209,17 +212,21 @@ export default function TranscriptPanel({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
           <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
-          {globalHideTranscript && (
+          {forceHideTranscript ? (
+            <Badge tone="brand" className="text-[10px]">
+              模考锁定
+            </Badge>
+          ) : globalHideTranscript ? (
             <Badge tone="warn" className="text-[10px]">
               盲听模式
             </Badge>
-          )}
+          ) : null}
         </div>
         <div className="flex items-center gap-3">
           <span className="tnum text-[11px] text-ink-3">
             {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
           </span>
-          {globalHideTranscript && (
+          {!forceHideTranscript && globalHideTranscript && (
             <button
               type="button"
               onClick={() => setTemporaryShow((v) => !v)}
@@ -254,18 +261,24 @@ export default function TranscriptPanel({
                 <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
               </svg>
             </div>
-            <h3 className="text-[14px] font-medium text-ink">盲听精听模式已开启</h3>
+            <h3 className="text-[14px] font-medium text-ink">
+              {forceHideTranscript ? '全真模考模式进行中' : '盲听精听模式已开启'}
+            </h3>
             <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-ink-3">
-              专注于耳朵听辨与纯音频理解，听力原文已自动隐藏。
+              {forceHideTranscript
+                ? '还原真实考场听力环境，模考期间听力原文已锁定隐藏。'
+                : '专注于耳朵听辨与纯音频理解，听力原文已自动隐藏。'}
             </p>
-            <Button
-              variant="subtle"
-              size="sm"
-              className="mt-4 border border-line bg-surface hover:bg-surface-sunken"
-              onClick={() => setTemporaryShow(true)}
-            >
-              临时显示本卷原文
-            </Button>
+            {!forceHideTranscript && (
+              <Button
+                variant="subtle"
+                size="sm"
+                className="mt-4 border border-line bg-surface hover:bg-surface-sunken"
+                onClick={() => setTemporaryShow(true)}
+              >
+                临时显示本卷原文
+              </Button>
+            )}
           </div>
         ) : sorted.length === 0 ? (
           <div className="py-12 text-center">

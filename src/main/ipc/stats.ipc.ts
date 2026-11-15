@@ -10,7 +10,8 @@ import { guard, ipcFail } from '../utils/errors'
 
 const overviewInput = z
   .object({
-    range: z.enum(['7d', '30d', '90d', 'all'])
+    range: z.enum(['7d', '30d', '90d', 'all']),
+    mode: z.enum(['mock', 'practice', 'review']).optional()
   })
   .strict()
 
@@ -28,8 +29,8 @@ function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
 export function registerStatsIpc(): void {
   ipcMain.handle(IPC.STATS_OVERVIEW, (_event, raw: unknown) =>
     guard(() => {
-      const { range } = parseOrFail(overviewInput, raw, 'range 不合法')
-      return statsRepo.overview(range)
+      const { range, mode } = parseOrFail(overviewInput, raw, '入参不合法')
+      return statsRepo.overview(range, mode)
     })
   )
 }

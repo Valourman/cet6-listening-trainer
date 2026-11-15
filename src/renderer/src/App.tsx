@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { PaperSummary } from '@shared/types/domain'
+import type { AttemptMode, PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { cn } from './lib/cn'
 import { Button, Card, EmptyState, SectionLabel, Spinner } from './components/ui'
@@ -10,6 +10,11 @@ import StatsPage from './pages/StatsPage'
 import SettingsModal from './components/settings/SettingsModal'
 
 type Tab = 'library' | 'wrongbook' | 'vocab' | 'stats'
+
+interface ActivePaperSession {
+  paperId: number
+  mode: AttemptMode
+}
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'library', label: '真题库' },
@@ -25,69 +30,75 @@ function minutes(durationMs: number | null): string | null {
 
 function PaperCard({
   paper,
-  onOpen
+  onPractice,
+  onMock
 }: {
   paper: PaperSummary
-  onOpen: () => void
+  onPractice: () => void
+  onMock: () => void
 }): React.JSX.Element {
   const duration = minutes(paper.durationMs)
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="group relative flex flex-col overflow-hidden rounded-card border border-line bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-float"
-    >
+    <div className="group relative flex flex-col justify-between overflow-hidden rounded-card border border-line bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-float">
       <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-500 via-indigo-500 to-sky-400 opacity-70 transition-opacity group-hover:opacity-100" />
 
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-baseline gap-2">
-          <span className="tnum text-[18px] font-semibold tracking-tight text-ink">
-            {paper.year}.{String(paper.month).padStart(2, '0')}
-          </span>
-          <span className="rounded-full border border-brand-200/60 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
-            第 {paper.setNo} 套
-          </span>
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <span className="tnum text-[18px] font-semibold tracking-tight text-ink">
+              {paper.year}.{String(paper.month).padStart(2, '0')}
+            </span>
+            <span className="rounded-full border border-brand-200/60 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
+              第 {paper.setNo} 套
+            </span>
+          </div>
         </div>
-        <span className="text-ink-4 transition-colors group-hover:text-brand-500">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d="M6 3.5L10.5 8L6 12.5"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
+
+        <div className="mt-5 flex items-end justify-between gap-3 border-t border-line/50 pt-3">
+          <div className="min-w-0 text-[12px] text-ink-3">
+            {paper.questionCount} 题{duration && ` · ${duration}`}
+          </div>
+          <div className="shrink-0 text-right">
+            {paper.lastScore === null ? (
+              <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] text-ink-4">
+                未作答
+              </span>
+            ) : (
+              <div className="flex items-baseline gap-1">
+                <span className="text-[11px] text-ink-4">得分</span>
+                <span className="tnum text-[16px] font-semibold text-brand-600">
+                  {paper.lastScore.toFixed(1)}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="mt-6 flex items-end justify-between gap-3 border-t border-line/50 pt-3">
-        <div className="min-w-0 text-[12px] text-ink-3">
-          {paper.questionCount} 题{duration && ` · ${duration}`}
-        </div>
-        <div className="shrink-0 text-right">
-          {paper.lastScore === null ? (
-            <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] text-ink-4">
-              未作答
-            </span>
-          ) : (
-            <div className="flex items-baseline gap-1">
-              <span className="text-[11px] text-ink-4">得分</span>
-              <span className="tnum text-[16px] font-semibold text-brand-600">
-                {paper.lastScore.toFixed(1)}
-              </span>
-            </div>
-          )}
-        </div>
+      <div className="mt-4 flex items-center gap-2 border-t border-line/40 pt-3">
+        <button
+          type="button"
+          onClick={onPractice}
+          className="flex-1 rounded-ctl border border-line bg-surface-sunken/60 py-1.5 text-center text-[12px] font-medium text-ink-2 transition-colors hover:border-brand-300 hover:bg-surface hover:text-ink"
+        >
+          练习
+        </button>
+        <button
+          type="button"
+          onClick={onMock}
+          className="flex-1 rounded-ctl border border-brand-500/40 bg-brand-50 py-1.5 text-center text-[12px] font-medium text-brand-700 transition-colors hover:border-brand-500 hover:bg-brand-100 hover:text-brand-800"
+        >
+          模考
+        </button>
       </div>
-    </button>
+    </div>
   )
 }
 
 export default function App(): React.JSX.Element {
   const [papers, setPapers] = useState<PaperSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [activePaperId, setActivePaperId] = useState<number | null>(null)
+  const [activeSession, setActiveSession] = useState<ActivePaperSession | null>(null)
   const [tab, setTab] = useState<Tab>('library')
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
@@ -104,21 +115,29 @@ export default function App(): React.JSX.Element {
 
   // 交卷会改变该卷的「最近得分」，回到列表必须重拉，否则还是进卷前的旧值
   const backToList = useCallback(() => {
-    setActivePaperId(null)
+    setActiveSession(null)
     loadPapers()
   }, [loadPapers])
 
-  if (activePaperId !== null) {
+  if (activeSession !== null) {
     return (
-      <PlayerPage
-        paperId={activePaperId}
-        onBack={backToList}
-        onGoWrongBook={() => {
-          setActivePaperId(null)
-          setTab('wrongbook')
-        }}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+      <>
+        <PlayerPage
+          paperId={activeSession.paperId}
+          mode={activeSession.mode}
+          onBack={backToList}
+          onGoWrongBook={() => {
+            setActiveSession(null)
+            setTab('wrongbook')
+          }}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+        />
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          lockPreferences={activeSession.mode === 'mock'}
+        />
+      </>
     )
   }
 
@@ -221,7 +240,8 @@ export default function App(): React.JSX.Element {
                     <PaperCard
                       key={paper.id}
                       paper={paper}
-                      onOpen={() => setActivePaperId(paper.id)}
+                      onPractice={() => setActiveSession({ paperId: paper.id, mode: 'practice' })}
+                      onMock={() => setActiveSession({ paperId: paper.id, mode: 'mock' })}
                     />
                   ))}
                 </div>
@@ -234,7 +254,11 @@ export default function App(): React.JSX.Element {
           {tab === 'stats' && <StatsPage onGoLibrary={() => setTab('library')} />}
         </main>
       </div>
-      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        lockPreferences={false}
+      />
     </div>
   )
 }

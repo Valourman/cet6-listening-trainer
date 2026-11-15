@@ -20,6 +20,14 @@ interface AnswerSheetProps {
   submitting: boolean
   /** 交卷失败时的提示（如重复交卷的 [CONFLICT]） */
   submitError: string | null
+  /** 是否为全真模考模式 */
+  isMock?: boolean
+  /** 音频是否已播完 */
+  isAudioEnded?: boolean
+  /** 外部触发打开交卷弹窗（如音频播完自动弹出） */
+  forceOpenConfirm?: boolean
+  /** 关闭弹窗回调 */
+  onCloseConfirm?: () => void
   onJump: (index: number) => void
   onSubmit: () => void
 }
@@ -36,10 +44,20 @@ export default function AnswerSheet({
   currentIndex,
   submitting,
   submitError,
+  isMock = false,
+  isAudioEnded = false,
+  forceOpenConfirm = false,
+  onCloseConfirm,
   onJump,
   onSubmit
 }: AnswerSheetProps): React.JSX.Element {
-  const [confirming, setConfirming] = useState(false)
+  const [internalConfirming, setInternalConfirming] = useState(false)
+  const isConfirming = forceOpenConfirm || internalConfirming
+
+  const handleCloseConfirm = (): void => {
+    setInternalConfirming(false)
+    onCloseConfirm?.()
+  }
 
   const total = items.length
   let answered = 0
@@ -127,32 +145,40 @@ export default function AnswerSheet({
           variant="primary"
           className="h-10 w-full"
           disabled={submitting}
-          onClick={() => setConfirming(true)}
+          onClick={() => setInternalConfirming(true)}
         >
           {submitting ? '提交中…' : '交卷'}
         </Button>
       </div>
 
       {/* 挂到 body 上：页面里带 transform 的动画容器会改变 fixed 的包含块，弹窗会偏出视口中心 */}
-      {confirming &&
+      {isConfirming &&
         createPortal(
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-6">
             <div className="w-full max-w-sm rounded-card bg-surface p-5 shadow-float">
               <h3 className="text-[13px] font-medium text-ink">
-                {unanswered > 0 ? `还有 ${unanswered} 题未作答，确认交卷？` : '确认交卷？'}
+                {isMock && isAudioEnded
+                  ? '音频播放完毕，请确认并提交答卷'
+                  : isMock && !isAudioEnded
+                    ? '提前交卷将无法继续播放音频，确认交卷吗？'
+                    : unanswered > 0
+                      ? `还有 ${unanswered} 题未作答，确认交卷？`
+                      : '确认交卷？'}
               </h3>
               <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2">
-                交卷后立即判分，未作答的题按答错计入正确率，但不会进错题本。
+                {isMock && !isAudioEnded
+                  ? `模考未完，提前交卷后无法回放。${unanswered > 0 ? `当前仍有 ${unanswered} 题未作答。` : ''}`
+                  : '交卷后立即判分，未作答的题按答错计入正确率，但不会进错题本。'}
               </p>
               <div className="mt-4 flex justify-end gap-2">
-                <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
-                  再检查一下
+                <Button variant="ghost" size="sm" onClick={handleCloseConfirm}>
+                  {isAudioEnded ? '查看答题卡' : '再检查一下'}
                 </Button>
                 <Button
                   variant="primary"
                   size="sm"
                   onClick={() => {
-                    setConfirming(false)
+                    handleCloseConfirm()
                     onSubmit()
                   }}
                 >

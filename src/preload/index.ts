@@ -79,8 +79,8 @@ const api = {
   },
 
   stats: {
-    overview: (range: StatsRange): Promise<StatsOverview> =>
-      ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range })
+    overview: (range: StatsRange, mode?: AttemptMode): Promise<StatsOverview> =>
+      ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range, mode })
   },
 
   settings: {

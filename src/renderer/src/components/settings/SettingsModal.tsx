@@ -9,21 +9,25 @@ import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
 interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
+  /** 是否锁定训练偏好（如在全真模考进行期间，强制开启且不可修改） */
+  lockPreferences?: boolean
 }
 
 function ToggleRow({
   title,
   description,
   checked,
+  disabled = false,
   onChange
 }: {
   title: string
   description: string
   checked: boolean
+  disabled?: boolean
   onChange: (checked: boolean) => void
 }): React.JSX.Element {
   return (
-    <div className="flex items-start justify-between gap-6">
+    <div className={cn('flex items-start justify-between gap-6', disabled && 'opacity-60')}>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] text-ink-2">{title}</p>
         <p className="mt-0.5 text-[11px] leading-relaxed text-ink-4">{description}</p>
@@ -31,10 +35,14 @@ function ToggleRow({
       <button
         type="button"
         role="switch"
+        disabled={disabled}
         aria-checked={checked}
-        onClick={() => onChange(!checked)}
+        onClick={() => {
+          if (!disabled) onChange(!checked)
+        }}
         className={cn(
-          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200',
+          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200',
+          disabled ? 'cursor-not-allowed' : 'cursor-pointer',
           checked ? 'bg-brand-600' : 'bg-surface-sunken'
         )}
       >
@@ -90,7 +98,8 @@ const PRESET_MODELS = [
 
 export default function SettingsModal({
   isOpen,
-  onClose
+  onClose,
+  lockPreferences = false
 }: SettingsModalProps): React.JSX.Element | null {
   const [config, setConfig] = useState<AiPublicConfig | null>(null)
   const { hideTranscript, setHideTranscript, hideStem, setHideStem } = useSettingsStore()
@@ -135,10 +144,9 @@ export default function SettingsModal({
   const isZhipuKey = apiKey.includes('.') && !apiKey.startsWith('sk-')
   const isDeepSeekUrl = baseUrl.includes('deepseek.com')
   const isMismatchModel =
-    isDeepSeekUrl &&
-    model.trim().length > 0 &&
-    !model.toLowerCase().includes('deepseek')
-  const showProviderMismatchWarning = isChangingKey && apiKey.length > 5 && isZhipuKey && isDeepSeekUrl
+    isDeepSeekUrl && model.trim().length > 0 && !model.toLowerCase().includes('deepseek')
+  const showProviderMismatchWarning =
+    isChangingKey && apiKey.length > 5 && isZhipuKey && isDeepSeekUrl
 
   const handleKeyChange = (val: string): void => {
     const inspected = inspectApiKey(val)
@@ -240,17 +248,31 @@ export default function SettingsModal({
 
         {/* 训练偏好 */}
         <div className="mt-5 space-y-3.5 border-b border-line pb-5">
-          <p className="text-[12px] font-medium text-ink-2">训练偏好</p>
+          <div className="flex items-center justify-between">
+            <p className="text-[12px] font-medium text-ink-2">训练偏好</p>
+            {lockPreferences && (
+              <Badge tone="brand" className="text-[10px]">
+                模考期间锁定
+              </Badge>
+            )}
+          </div>
+          {lockPreferences && (
+            <p className="text-[11px] text-brand-600 bg-brand-50 rounded-ctl px-3 py-1.5 border border-brand-200/60">
+              全真模考模式进行中，已自动强制开启盲听与隐藏题干，模考结束前不可修改。
+            </p>
+          )}
           <ToggleRow
             title="隐藏听力原文（盲听训练）"
             description="播放与做题时不默认显示逐句原文，面板中仍可随时点开对照。"
-            checked={hideTranscript}
+            checked={lockPreferences ? true : hideTranscript}
+            disabled={lockPreferences}
             onChange={setHideTranscript}
           />
           <ToggleRow
             title="隐藏题目题干（考场模式）"
             description="题干在音频中念出，界面只保留 A-D 选项，还原真实考场形式。"
-            checked={hideStem}
+            checked={lockPreferences ? true : hideStem}
+            disabled={lockPreferences}
             onChange={setHideStem}
           />
         </div>
@@ -316,12 +338,14 @@ export default function SettingsModal({
 
                 {showProviderMismatchWarning && (
                   <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-700">
-                    提示：当前填入的密钥格式疑似为智谱 GLM（含点号），但上方地址为 DeepSeek，请确认服务商是否匹配。
+                    提示：当前填入的密钥格式疑似为智谱 GLM（含点号），但上方地址为
+                    DeepSeek，请确认服务商是否匹配。
                   </div>
                 )}
 
                 <p className="text-[11px] text-ink-4">
-                  支持直接粘贴；将自动过滤多余的 Bearer、引号、换行与空白字符。密钥在系统本地加密存储。
+                  支持直接粘贴；将自动过滤多余的
+                  Bearer、引号、换行与空白字符。密钥在系统本地加密存储。
                 </p>
               </div>
             )}
@@ -340,8 +364,10 @@ export default function SettingsModal({
 
             {isMismatchModel && (
               <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-700 leading-relaxed">
-                ⚠️ 注意：当前填写的模型为 <b>{model}</b>，但上方 API 接口地址仍为 DeepSeek 官方（api.deepseek.com）。
-                DeepSeek 官方不支持该模型，且不会认可该模型的 Key。请将上方接口地址修改为您所使用的中转服务商提供的地址（例如 <code>https://您的中转域名/v1</code>）！
+                ⚠️ 注意：当前填写的模型为 <b>{model}</b>，但上方 API 接口地址仍为 DeepSeek
+                官方（api.deepseek.com）。 DeepSeek 官方不支持该模型，且不会认可该模型的
+                Key。请将上方接口地址修改为您所使用的中转服务商提供的地址（例如{' '}
+                <code>https://您的中转域名/v1</code>）！
               </div>
             )}
 
@@ -394,9 +420,7 @@ export default function SettingsModal({
             <Card
               className={cn(
                 'p-3',
-                testResult.ok
-                  ? 'border-ok/30 bg-ok-soft'
-                  : 'border-bad/30 bg-bad-soft'
+                testResult.ok ? 'border-ok/30 bg-ok-soft' : 'border-bad/30 bg-bad-soft'
               )}
             >
               <p
