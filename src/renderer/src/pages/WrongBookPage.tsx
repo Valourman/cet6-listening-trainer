@@ -40,6 +40,22 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   const [isDrillModalOpen, setIsDrillModalOpen] = useState(false)
   const [drillResult, setDrillResult] = useState<DrillComposeResult | null>(null)
   const [lastDrillFilter, setLastDrillFilter] = useState<DrillFilter | null>(null)
+  const [allTags, setAllTags] = useState<string[]>([])
+
+  // 聚合全量错题标签（不受当前列表筛选条件限制）
+  useEffect(() => {
+    call(() => window.api.wrongbook.list({}))
+      .then((data) => {
+        const set = new Set<string>()
+        for (const item of data) {
+          for (const t of item.tags) {
+            if (t) set.add(t)
+          }
+        }
+        setAllTags(Array.from(set).sort())
+      })
+      .catch(() => {})
+  }, [items])
 
   /** items 的同步镜像：编辑要在「上一次乐观更新之后」的基础上算 patch，不能只靠 props */
   const itemsRef = useRef<WrongBookItem[]>([])
@@ -211,13 +227,13 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
             显示全部
           </button>
           <Button
-            variant="subtle"
+            variant="primary"
             onClick={() => setIsDrillModalOpen(true)}
-            disabled={items.length === 0}
+            className="shadow-sm"
           >
             自适应组卷
           </Button>
-          <Button variant="primary" onClick={startReview} disabled={items.length === 0}>
+          <Button variant="subtle" onClick={startReview} disabled={items.length === 0}>
             快速复习
           </Button>
         </div>
@@ -261,11 +277,16 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
         <div className="mt-4">
           <EmptyState
             title="错题本还是空的"
-            hint="去做一套真题，答错的题目会自动收进这里，方便集中回顾。"
+            hint="去做一套真题，答错的题目会自动收进这里；您也可以直接点击自适应组卷设置重练范围。"
             action={
-              <Button variant="primary" onClick={onGoLibrary}>
-                去做一套题
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="primary" onClick={onGoLibrary}>
+                  去做一套题
+                </Button>
+                <Button variant="subtle" onClick={() => setIsDrillModalOpen(true)}>
+                  自适应组卷
+                </Button>
+              </div>
             }
           />
         </div>
@@ -287,7 +308,7 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
       <DrillConfigModal
         isOpen={isDrillModalOpen}
         onClose={() => setIsDrillModalOpen(false)}
-        availableTags={availableTags}
+        availableTags={allTags.length > 0 ? allTags : availableTags}
         onStartDrill={handleStartDrill}
       />
     </div>
