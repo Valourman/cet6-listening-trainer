@@ -7,6 +7,7 @@ import { registerSettingsIpc } from './settings.ipc'
 import { registerAiIpc } from './ai.ipc'
 import { registerVocabIpc } from './vocab.ipc'
 import { registerDictationIpc } from './dictation.ipc'
+import { registerDrillIpc } from './drill.ipc'
 
 /**
  * IPC 注册总入口。
@@ -21,4 +22,5 @@ export function registerAllIpc(): void {
   registerAiIpc()
   registerVocabIpc()
   registerDictationIpc()
+  registerDrillIpc()
 }

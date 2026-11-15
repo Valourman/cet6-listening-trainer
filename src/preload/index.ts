@@ -25,7 +25,12 @@ import type {
   WrongBookQuery,
   DictationSubmitInput,
   DictationResultItem,
-  DictationStats
+  DictationStats,
+  DrillFilter,
+  DrillComposeResult,
+  DrillSubmitPayload,
+  DrillSubmitResult,
+  DrillHistoryItem
 } from '../shared/types/domain'
 
 /**
@@ -91,6 +96,15 @@ const api = {
       ipcRenderer.invoke(IPC.DICTATION_SUBMIT, input),
     stats: (paperId: number): Promise<DictationStats> =>
       ipcRenderer.invoke(IPC.DICTATION_STATS, { paperId })
+  },
+
+  drill: {
+    compose: (filter: DrillFilter): Promise<DrillComposeResult> =>
+      ipcRenderer.invoke(IPC.DRILL_COMPOSE, filter),
+    submit: (payload: DrillSubmitPayload): Promise<DrillSubmitResult> =>
+      ipcRenderer.invoke(IPC.DRILL_SUBMIT, payload),
+    history: (limit?: number): Promise<DrillHistoryItem[]> =>
+      ipcRenderer.invoke(IPC.DRILL_HISTORY, { limit })
   },
 
   settings: {

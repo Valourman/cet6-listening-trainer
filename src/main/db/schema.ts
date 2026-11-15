@@ -268,6 +268,41 @@ export const dictationResults = sqliteTable(
   ]
 )
 
+/** 2.14 drill_sessions — 自适应组卷会话（跨卷抽题重练） */
+export const drillSessions = sqliteTable(
+  'drill_sessions',
+  {
+    id: text('id').primaryKey(),
+    filterJson: text('filter_json').notNull(),
+    totalCount: integer('total_count').notNull(),
+    correctCount: integer('correct_count').notNull().default(0),
+    startedAt: text('started_at').notNull(),
+    finishedAt: text('finished_at')
+  },
+  (t) => [index('idx_drill_sessions_started').on(t.startedAt)]
+)
+
+/** 2.15 drill_answers — 组卷作答详情 */
+export const drillAnswers = sqliteTable(
+  'drill_answers',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    sessionId: text('session_id')
+      .notNull()
+      .references(() => drillSessions.id, { onDelete: 'cascade' }),
+    questionId: integer('question_id')
+      .notNull()
+      .references(() => questions.id, { onDelete: 'cascade' }),
+    selectedLabel: text('selected_label'),
+    isCorrect: integer('is_correct'),
+    answeredAt: text('answered_at').notNull()
+  },
+  (t) => [
+    index('idx_drill_answers_session').on(t.sessionId),
+    index('idx_drill_answers_question').on(t.questionId)
+  ]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -294,3 +329,7 @@ export type Setting = typeof settings.$inferSelect
 export type NewSetting = typeof settings.$inferInsert
 export type DictationResultRecord = typeof dictationResults.$inferSelect
 export type NewDictationResultRecord = typeof dictationResults.$inferInsert
+export type DrillSession = typeof drillSessions.$inferSelect
+export type NewDrillSession = typeof drillSessions.$inferInsert
+export type DrillAnswer = typeof drillAnswers.$inferSelect
+export type NewDrillAnswer = typeof drillAnswers.$inferInsert

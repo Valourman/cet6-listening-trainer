@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { scoreAttempt, type ScoringInput, type ScoringOutput } from '../src/main/services/scoring.service'
+import {
+  scoreAttempt,
+  type ScoringInput,
+  type ScoringOutput
+} from '../src/main/services/scoring.service'
 import type { SectionCode, SubmitAnswer } from '../src/shared/types/domain'
 
 type Label = 'A' | 'B' | 'C' | 'D'
@@ -40,21 +44,24 @@ function makeAnswers(
   }))
 }
 
-function score(
-  questions: TestQuestion[],
-  answers: SubmitAnswer[]
-): ScoringOutput {
+function score(questions: TestQuestion[], answers: SubmitAnswer[]): ScoringOutput {
   const input: ScoringInput = { questions, answers }
   return scoreAttempt(input)
 }
 
 /** 正确题数 = 题号落在 [1, n] 内 */
-const firstNCorrect = (n: number) => (qNo: number): Label => (qNo <= n ? 'A' : 'B')
+const firstNCorrect =
+  (n: number) =>
+  (qNo: number): Label =>
+    qNo <= n ? 'A' : 'B'
 
 describe('scoreAttempt — 必测用例', () => {
   it('25 题全对：correctCount=25，scaledScore=248.5', () => {
     const questions = makeQuestions()
-    const result = score(questions, makeAnswers(questions, () => 'A'))
+    const result = score(
+      questions,
+      makeAnswers(questions, () => 'A')
+    )
 
     expect(result.totalCount).toBe(25)
     expect(result.correctCount).toBe(25)
@@ -64,7 +71,10 @@ describe('scoreAttempt — 必测用例', () => {
 
   it('25 题全错：correctCount=0，scaledScore=0', () => {
     const questions = makeQuestions()
-    const result = score(questions, makeAnswers(questions, () => 'B'))
+    const result = score(
+      questions,
+      makeAnswers(questions, () => 'B')
+    )
 
     expect(result.totalCount).toBe(25)
     expect(result.correctCount).toBe(0)
@@ -155,7 +165,10 @@ describe('scoreAttempt — 边界与容错', () => {
 
   it('全部未作答：correctCount=0，totalCount=25', () => {
     const questions = makeQuestions()
-    const result = score(questions, makeAnswers(questions, () => null))
+    const result = score(
+      questions,
+      makeAnswers(questions, () => null)
+    )
 
     expect(result.totalCount).toBe(25)
     expect(result.correctCount).toBe(0)
@@ -180,7 +193,10 @@ describe('scoreAttempt — 边界与容错', () => {
 
   it('sectionStats 恒返回 3 项：只有 A 组题时 B、C 为 0', () => {
     const questions = makeQuestions().filter((q) => q.section === 'A')
-    const result = score(questions, makeAnswers(questions, () => 'A'))
+    const result = score(
+      questions,
+      makeAnswers(questions, () => 'A')
+    )
 
     expect(result.totalCount).toBe(8)
     expect(result.sectionStats).toHaveLength(3)
@@ -193,7 +209,10 @@ describe('scoreAttempt — 边界与容错', () => {
 
   it('小数进位：1 题对 → 9.94 → 9.9（向下取到 1 位小数）', () => {
     const questions = makeQuestions()
-    const result = score(questions, makeAnswers(questions, (qNo) => (qNo === 1 ? 'A' : 'B')))
+    const result = score(
+      questions,
+      makeAnswers(questions, (qNo) => (qNo === 1 ? 'A' : 'B'))
+    )
 
     // 手算校验：1 / 25 * 248.5 = 9.94
     expect((1 / 25) * 248.5).toBeCloseTo(9.94, 10)
@@ -217,18 +236,22 @@ describe('scoreAttempt — 边界与容错', () => {
     const shuffled = [...questions].sort(() => 0.5 - Math.random())
     const firstQNoBefore = shuffled[0]?.qNo
 
-    const result = score(shuffled, makeAnswers(shuffled, () => 'A'))
-
-    expect(result.items.map((i) => i.qNo)).toEqual(
-      Array.from({ length: 25 }, (_, i) => i + 1)
+    const result = score(
+      shuffled,
+      makeAnswers(shuffled, () => 'A')
     )
+
+    expect(result.items.map((i) => i.qNo)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
     // 纯函数：入参顺序保持原样
     expect(shuffled[0]?.qNo).toBe(firstQNoBefore)
   })
 
   it('items 携带 questionId / answerLabel，未作答时 selectedLabel 为 null', () => {
     const questions = makeQuestions()
-    const result = score(questions, makeAnswers(questions, (qNo) => (qNo === 3 ? null : 'A')))
+    const result = score(
+      questions,
+      makeAnswers(questions, (qNo) => (qNo === 3 ? null : 'A'))
+    )
 
     const item = result.items.find((i) => i.qNo === 3)
     expect(item).toEqual({

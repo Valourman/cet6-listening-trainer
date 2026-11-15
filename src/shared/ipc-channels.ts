@@ -46,6 +46,11 @@ export const IPC = {
   DICTATION_SUBMIT: 'dictation:submit',
   DICTATION_STATS: 'dictation:stats',
 
+  // ---- 自适应组卷 ----
+  DRILL_COMPOSE: 'drill:compose',
+  DRILL_SUBMIT: 'drill:submit',
+  DRILL_HISTORY: 'drill:history',
+
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
