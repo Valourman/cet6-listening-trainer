@@ -463,10 +463,11 @@ function validate(set: LoadedSet, db: SqliteDb | null, minWordHit: number): Vali
     }
     if (sentence.matched) alignedCount += 1
     else interpolatedCount += 1
+    const speaker = sentence.speaker ?? parsed?.transcripts?.[i]?.speaker ?? null
     rows.push({
       section,
       seq: sentence.seq,
-      speaker: sentence.speaker ?? null,
+      speaker,
       textEn,
       startMs: sentence.startMs,
       endMs: sentence.endMs,

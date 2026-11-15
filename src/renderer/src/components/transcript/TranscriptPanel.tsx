@@ -10,6 +10,8 @@ import AiTranscriptAnalysis from '../ai/AiTranscriptAnalysis'
 import DictationRow from './DictationRow'
 import DictationSectionSummary from './DictationSectionSummary'
 import { diffDictation, type DictationResult } from '../../lib/dictation'
+import SpeakerBadge from './SpeakerBadge'
+import { resolveSpeaker } from './speaker'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
 const USER_SCROLL_PAUSE_MS = 3000
@@ -533,6 +535,7 @@ export default function TranscriptPanel({
                     {visible.map((line) => {
                       const active = line.id === activeId
                       const interpolated = line.aligned === 0
+                      const { speaker, cleanText } = resolveSpeaker(line.speaker, line.textEn)
                       return (
                         <li key={line.id}>
                           <button
@@ -558,12 +561,8 @@ export default function TranscriptPanel({
                                     : 'text-ink-2'
                               )}
                             >
-                              {line.speaker && (
-                                <span className="mr-1.5 font-mono text-[11px] text-ink-4">
-                                  {line.speaker}
-                                </span>
-                              )}
-                              {line.textEn}
+                              <SpeakerBadge speaker={speaker} />
+                              {cleanText}
                             </span>
                             {interpolated && (
                               <span aria-hidden="true" className="ml-1 text-[11px] text-ink-4">
