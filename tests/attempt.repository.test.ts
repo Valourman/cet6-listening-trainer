@@ -11,11 +11,7 @@ import {
   type AttemptRepository
 } from '../src/main/db/repositories/attempt.repository'
 import { createPaperRepository } from '../src/main/db/repositories/paper.repository'
-import type {
-  QuestionUpsertInput,
-  SectionCode,
-  SubmitAnswer
-} from '../src/shared/types/domain'
+import type { QuestionUpsertInput, SectionCode, SubmitAnswer } from '../src/shared/types/domain'
 
 /**
  * AttemptRepository 集成测试。
@@ -130,14 +126,16 @@ describe('AttemptRepository — 交卷主链路', () => {
   it('create：建 in_progress 会话，记录全卷题数', () => {
     firstAttemptId = attemptRepo.create(paperId, 'mock', questions.length)
 
-    const row = db.prepare(`SELECT status, total_count FROM attempts WHERE id = ?`).get(
-      firstAttemptId
-    ) as { status: string; total_count: number }
+    const row = db
+      .prepare(`SELECT status, total_count FROM attempts WHERE id = ?`)
+      .get(firstAttemptId) as { status: string; total_count: number }
 
     expect(row.status).toBe('in_progress')
     expect(row.total_count).toBe(25)
     // 开考不落作答数据
-    expect(countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, firstAttemptId)).toBe(0)
+    expect(
+      countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, firstAttemptId)
+    ).toBe(0)
   })
 
   it('未交卷时 findResult 返回 null（答案不下发）', () => {
@@ -255,7 +253,9 @@ describe('AttemptRepository — 交卷主链路', () => {
 
     expect(() => attemptRepo.submit(attemptId, foreign)).toThrow(/\[VALIDATION\]/)
 
-    expect(countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, attemptId)).toBe(0)
+    expect(
+      countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, attemptId)
+    ).toBe(0)
     const status = (
       db.prepare(`SELECT status FROM attempts WHERE id = ?`).get(attemptId) as { status: string }
     ).status
@@ -278,7 +278,9 @@ describe('AttemptRepository — 交卷主链路', () => {
     }
 
     // 前两步的写入必须一并回滚
-    expect(countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, attemptId)).toBe(0)
+    expect(
+      countRows(`SELECT COUNT(*) AS cnt FROM attempt_answers WHERE attempt_id = ?`, attemptId)
+    ).toBe(0)
     const row = db
       .prepare(`SELECT status, finished_at, correct_count FROM attempts WHERE id = ?`)
       .get(attemptId) as { status: string; finished_at: string | null; correct_count: number }

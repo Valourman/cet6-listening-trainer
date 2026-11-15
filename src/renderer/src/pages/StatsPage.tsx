@@ -17,6 +17,14 @@ interface StatsPageProps {
   onGoLibrary: () => void
 }
 
+type ModeFilter = 'all' | 'mock' | 'practice'
+
+const MODE_OPTIONS: SegmentedOption<ModeFilter>[] = [
+  { label: '全部', value: 'all' },
+  { label: '模考', value: 'mock' },
+  { label: '练习', value: 'practice' }
+]
+
 const RANGE_OPTIONS: SegmentedOption<StatsRange>[] = [
   { label: '近 7 天', value: '7d' },
   { label: '近 30 天', value: '30d' },
@@ -74,18 +82,20 @@ function ChartCard({
 
 export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.Element {
   const [range, setRange] = useState<StatsRange>('7d')
+  const [modeFilter, setModeFilter] = useState<ModeFilter>('all')
   const [data, setData] = useState<StatsOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<IpcError | null>(null)
 
-  /** 快速切换 range 时，只接受最新一次请求的响应 */
+  /** 快速切换 range 或 mode 时，只接受最新一次请求的响应 */
   const loadSeq = useRef(0)
 
-  const load = useCallback((r: StatsRange) => {
+  const load = useCallback((r: StatsRange, m: ModeFilter) => {
     const seq = ++loadSeq.current
     setRefreshing(true)
-    return call(() => window.api.stats.overview(r))
+    const modeParam = m === 'all' ? undefined : m
+    return call(() => window.api.stats.overview(r, modeParam))
       .then((d) => {
         if (seq !== loadSeq.current) return
         setData(d)
@@ -103,8 +113,8 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
   }, [])
 
   useEffect(() => {
-    void load(range)
-  }, [range, load])
+    void load(range, modeFilter)
+  }, [range, modeFilter, load])
 
   const palette = useMemo(() => chartPalette(), [])
   const options = useMemo(
@@ -151,6 +161,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {refreshing && <Spinner />}
+          <Segmented options={MODE_OPTIONS} value={modeFilter} onChange={setModeFilter} />
           <Segmented options={RANGE_OPTIONS} value={range} onChange={setRange} />
         </div>
       </div>
@@ -158,7 +169,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
       {error && (
         <div className="mb-4 flex items-center gap-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] text-bad">
           <span className="flex-1">加载失败：{error.message}</span>
-          <Button size="sm" variant="ghost" onClick={() => void load(range)}>
+          <Button size="sm" variant="ghost" onClick={() => void load(range, modeFilter)}>
             重试
           </Button>
         </div>

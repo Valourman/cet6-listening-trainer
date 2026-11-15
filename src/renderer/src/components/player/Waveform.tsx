@@ -4,6 +4,7 @@ import RegionsPlugin from 'wavesurfer.js/plugins/regions'
 import type { PeaksPayload } from '@shared/types/domain'
 import { playerEngine } from '../../lib/player-engine'
 import { usePlayerStore } from '../../stores/player.store'
+import { cn } from '../../lib/cn'
 
 const WAVE_COLOR = '#cbd5e1'
 const PROGRESS_COLOR = '#2563eb'
@@ -50,17 +51,33 @@ interface WaveformProps {
   peaks: PeaksPayload | number[] | null
   /** 已知时长（毫秒），有 peaks 缓存时可以不解码直接出图 */
   knownDurationMs: number
+  /** 是否允许波形交互拖拽点击，模考中为 false */
+  interact?: boolean
+  /** 是否禁用置灰整个波形区域（如模考音频播完后） */
+  disabled?: boolean
   onError: (message: string) => void
+  onFinish?: () => void
+  onReady?: () => void
 }
 
 export default function Waveform({
   url,
   peaks,
   knownDurationMs,
-  onError
+  interact = true,
+  disabled = false,
+  onError,
+  onFinish,
+  onReady
 }: WaveformProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const wsRef = useRef<WaveSurfer | null>(null)
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null)
+  const onFinishRef = useRef(onFinish)
+  const onReadyRef = useRef(onReady)
+  onFinishRef.current = onFinish
+  onReadyRef.current = onReady
+
   const [phase, setPhase] = useState<Phase>('loading')
   const [percent, setPercent] = useState(0)
 
@@ -91,12 +108,14 @@ export default function Waveform({
       barRadius: 1.5,
       // 关掉自动归一化，安静段就该看起来安静
       normalize: false,
+      interact,
       // 有缓存就先把图渲出来，省掉整段解码的等待
       ...(peakSeries ? { peaks: [peakSeries] } : {}),
       ...(peakSeries && knownDurationMs > 0 ? { duration: knownDurationMs / 1000 } : {}),
       plugins: [regions]
     })
 
+    wsRef.current = ws
     playerEngine.attach(ws)
 
     const offLoading = ws.on('loading', (value) => setPercent(Math.round(value)))
@@ -107,6 +126,7 @@ export default function Waveform({
       usePlayerStore.getState().setDurationMs(duration * 1000)
       // 倍速可能在 ready 之前就设过，这里补一次，保证换卷后初次播放就是目标速率
       playerEngine.setRate(usePlayerStore.getState().rate)
+      onReadyRef.current?.()
     })
 
     const offPlay = ws.on('play', () => usePlayerStore.getState().setPlaying(true))
@@ -116,9 +136,12 @@ export default function Waveform({
       usePlayerStore.getState().setPlaying(false)
       // A-B 区间的 B 点正好落在音频结尾时不会触发 region-out，这里兜一次底
       const loop = usePlayerStore.getState().loopRegion
-      if (!loop) return
-      ws.setTime(loop.startMs / 1000)
-      void ws.play()
+      if (loop) {
+        ws.setTime(loop.startMs / 1000)
+        void ws.play()
+        return
+      }
+      onFinishRef.current?.()
     })
 
     let lastTick = 0
@@ -165,12 +188,18 @@ export default function Waveform({
       offSeek()
       offError()
       playerEngine.detach(ws)
+      wsRef.current = null
       regionsRef.current = null
       ws.destroy()
       usePlayerStore.getState().setPlaying(false)
     }
     // 波形实例的生命周期只跟音频地址绑定，peaks / 时长在换卷时一起变
   }, [url])
+
+  // 动态同步 interact 状态，避免在模考与非模考切换或播完后仍可拖动
+  useEffect(() => {
+    wsRef.current?.setOptions({ interact })
+  }, [interact])
 
   // A-B 区间与波形上的 region 双向同步
   useEffect(() => {
@@ -198,12 +227,20 @@ export default function Waveform({
   }, [loopRegion, phase])
 
   return (
-    <div className="relative">
+    <div
+      className={cn(
+        'relative transition-opacity duration-200',
+        disabled && 'pointer-events-none opacity-40 grayscale',
+        !interact && 'select-none'
+      )}
+    >
       <div
         ref={containerRef}
-        className={`min-h-20 w-full overflow-hidden rounded-ctl bg-surface-sunken ${
-          phase === 'error' ? 'opacity-30' : ''
-        }`}
+        className={cn(
+          'min-h-20 w-full overflow-hidden rounded-ctl bg-surface-sunken',
+          phase === 'error' && 'opacity-30',
+          !interact && 'cursor-default'
+        )}
       />
 
       {phase === 'loading' && (

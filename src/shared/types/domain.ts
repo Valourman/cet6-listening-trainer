@@ -353,3 +353,103 @@ export interface AiAnalyzeTranscriptInput {
   section: SectionCode
   requestId?: string
 }
+
+// ---- 逐句听写模式 ----
+
+export interface DictationSubmitInput {
+  transcriptId: number
+  paperId: number
+  section: string
+  inputText: string
+  score: number
+  passed: boolean
+}
+
+export interface DictationResultItem {
+  id: number
+  transcriptId: number
+  paperId: number
+  section: string
+  inputText: string
+  score: number
+  passed: boolean
+  createdAt: string
+}
+
+export interface DictationSectionStat {
+  section: string
+  totalCount: number
+  passedCount: number
+  passRate: number
+}
+
+export interface DictationStats {
+  paperId: number
+  totalCount: number
+  passedCount: number
+  passRate: number
+  sectionStats: DictationSectionStat[]
+}
+
+// ---- 自适应组卷（Drill） ----
+
+export interface DrillFilter {
+  tags?: string[]
+  sections?: SectionCode[]
+  types?: QuestionType[]
+  mastered?: MasteredLevel[]
+  count: number
+}
+
+export interface DrillItem {
+  questionId: number
+  paperId: number
+  section: SectionCode
+  qNo: number
+  type: QuestionType
+  stem: string | null
+  options: OptionItem[]
+  audioUrl: string | null
+  audioStartMs: number | null
+  audioEndMs: number | null
+  paperTitle: string
+  tags: string[]
+  mastered: MasteredLevel
+}
+
+export interface DrillComposeResult {
+  sessionId: string
+  items: DrillItem[]
+}
+
+export interface DrillAnswerInput {
+  questionId: number
+  selectedLabel: string | null
+}
+
+export interface DrillSubmitPayload {
+  sessionId: string
+  answers: DrillAnswerInput[]
+}
+
+export interface DrillPerQuestionResult {
+  questionId: number
+  isCorrect: boolean
+  answerLabel: string
+  selectedLabel: string | null
+}
+
+export interface DrillSubmitResult {
+  total: number
+  correct: number
+  perQuestion: DrillPerQuestionResult[]
+}
+
+export interface DrillHistoryItem {
+  id: string
+  filterJson: string
+  totalCount: number
+  correctCount: number
+  startedAt: string
+  finishedAt: string | null
+}

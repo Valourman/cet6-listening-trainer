@@ -81,13 +81,21 @@ export function inspectApiKey(raw: string): ApiKeyInspectResult {
 /**
  * 友好化 401 认证失败等典型 API 错误信息，给出明确的排查指引
  */
-export function formatApiErrorMessage(status: number, rawMessage: string, baseUrl?: string): string {
+export function formatApiErrorMessage(
+  status: number,
+  rawMessage: string,
+  baseUrl?: string
+): string {
   if (status === 401) {
     let guide = 'API 密钥认证失败（HTTP 401：密钥无效或未授权）。'
     const lower = rawMessage.toLowerCase()
     const urlLower = (baseUrl || '').toLowerCase()
 
-    if (lower.includes('api key') || lower.includes('authentication') || lower.includes('invalid')) {
+    if (
+      lower.includes('api key') ||
+      lower.includes('authentication') ||
+      lower.includes('invalid')
+    ) {
       if (urlLower.includes('deepseek.com')) {
         guide +=
           '\n【排查建议】当前接口为 DeepSeek 官方，请确认：' +

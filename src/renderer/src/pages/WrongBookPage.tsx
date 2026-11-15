@@ -9,11 +9,14 @@ import { call, IpcError, toIpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { Button, EmptyState, Spinner } from '../components/ui'
 import {
+  DrillConfigModal,
   FilterBar,
   ReviewMode,
   WrongItemCard,
   type WrongBookPatchInput
 } from '../components/wrongbook'
+import DrillPage from './DrillPage'
+import type { DrillComposeResult, DrillFilter } from '@shared/types/domain'
 
 interface WrongBookPageProps {
   onGoLibrary: () => void
@@ -32,8 +35,11 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
 
   const [showAll, setShowAll] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
-  const [mode, setMode] = useState<'list' | 'review'>('list')
+  const [mode, setMode] = useState<'list' | 'review' | 'drill'>('list')
   const [reviewQs, setReviewQs] = useState<WrongBookItem[]>([])
+  const [isDrillModalOpen, setIsDrillModalOpen] = useState(false)
+  const [drillResult, setDrillResult] = useState<DrillComposeResult | null>(null)
+  const [lastDrillFilter, setLastDrillFilter] = useState<DrillFilter | null>(null)
 
   /** items 的同步镜像：编辑要在「上一次乐观更新之后」的基础上算 patch，不能只靠 props */
   const itemsRef = useRef<WrongBookItem[]>([])
@@ -122,9 +128,52 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
     })
   }, [])
 
+  const availableTags = useMemo(() => {
+    const set = new Set<string>()
+    for (const item of items) {
+      for (const t of item.tags) {
+        if (t) set.add(t)
+      }
+    }
+    return Array.from(set).sort()
+  }, [items])
+
+  const handleStartDrill = useCallback(async (filter: DrillFilter): Promise<boolean> => {
+    const res = await call(() => window.api.drill.compose(filter))
+    if (!res.items || res.items.length === 0) {
+      return false
+    }
+    setLastDrillFilter(filter)
+    setDrillResult(res)
+    setIsDrillModalOpen(false)
+    setMode('drill')
+    return true
+  }, [])
+
   const startReview = (): void => {
     setReviewQs(items.slice())
     setMode('review')
+  }
+
+  if (mode === 'drill' && drillResult) {
+    return (
+      <DrillPage
+        key={drillResult.sessionId}
+        initialDrill={drillResult}
+        onExit={() => {
+          setMode('list')
+          setDrillResult(null)
+          void load(query)
+        }}
+        onRestart={() => {
+          if (lastDrillFilter) {
+            void handleStartDrill(lastDrillFilter)
+          } else {
+            setIsDrillModalOpen(true)
+          }
+        }}
+      />
+    )
   }
 
   if (mode === 'review') {
@@ -161,6 +210,13 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
           >
             显示全部
           </button>
+          <Button
+            variant="subtle"
+            onClick={() => setIsDrillModalOpen(true)}
+            disabled={items.length === 0}
+          >
+            自适应组卷
+          </Button>
           <Button variant="primary" onClick={startReview} disabled={items.length === 0}>
             快速复习
           </Button>
@@ -227,6 +283,13 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
           />
         ))}
       </div>
+
+      <DrillConfigModal
+        isOpen={isDrillModalOpen}
+        onClose={() => setIsDrillModalOpen(false)}
+        availableTags={availableTags}
+        onStartDrill={handleStartDrill}
+      />
     </div>
   )
 }

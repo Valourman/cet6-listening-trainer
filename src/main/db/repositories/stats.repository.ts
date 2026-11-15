@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import type {
+  AttemptMode,
   QuestionType,
   SectionCode,
   StatsOverview,
@@ -11,11 +12,12 @@ import type {
  * 统计仓储。全部为派生查询，不落冗余表。
  *
  * 口径：除 wrongByTag 外，所有指标都基于「range 窗口内、status='submitted' 的会话」。
+ * 可选按 mode（'mock' / 'practice' 等）筛选，未指定时统计全部模式。
  * wrong_book 没有会话时间维度，标签分布按整本错题聚合（用户累计资产，不随 range 变化）。
- * 所有语句在工厂内预编译，range 仅作为参数传入，避免 range='all' 下逐行遍历。
+ * 所有语句在工厂内预编译，range 与 mode 仅作为参数传入，避免逐行遍历。
  */
 export interface StatsRepository {
-  overview(range: StatsRange): StatsOverview
+  overview(range: StatsRange, mode?: AttemptMode): StatsOverview
 }
 
 const DAY_MS = 86_400_000
@@ -75,12 +77,12 @@ export function createStatsRepository(
   const totalsStmt = db.prepare(
     `SELECT COUNT(*) AS total_attempts, COALESCE(SUM(a.duration_ms), 0) AS total_study_ms
        FROM attempts a
-      WHERE a.status = 'submitted' AND a.started_at >= ?`
+      WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)`
   )
   const distinctDatesStmt = db.prepare(
     `SELECT DISTINCT date(a.started_at) AS d
        FROM attempts a
-      WHERE a.status = 'submitted' AND a.started_at >= ?
+      WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)
       ORDER BY d DESC`
   )
   const trendStmt = db.prepare(
@@ -89,7 +91,7 @@ export function createStatsRepository(
             COALESCE(SUM(CASE WHEN aa.is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct
        FROM attempts a
        LEFT JOIN attempt_answers aa ON aa.attempt_id = a.id
-      WHERE a.status = 'submitted' AND a.started_at >= ?
+      WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)
       GROUP BY d
       ORDER BY d ASC`
   )
@@ -100,7 +102,7 @@ export function createStatsRepository(
        FROM attempts a
        JOIN attempt_answers aa ON aa.attempt_id = a.id
        JOIN questions q ON q.id = aa.question_id
-      WHERE a.status = 'submitted' AND a.started_at >= ?
+      WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)
       GROUP BY q.section
       ORDER BY q.section ASC`
   )
@@ -111,7 +113,7 @@ export function createStatsRepository(
        FROM attempts a
        JOIN attempt_answers aa ON aa.attempt_id = a.id
        JOIN questions q ON q.id = aa.question_id
-      WHERE a.status = 'submitted' AND a.started_at >= ?
+      WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)
       GROUP BY q.type
       ORDER BY q.type ASC`
   )
@@ -128,8 +130,8 @@ export function createStatsRepository(
    * 连续学习天数：按 date(started_at) 去重，从今天往前数。
    * 今天没记录不算断（当天还没结束），改从昨天起算；遇到缺口立即停止。
    */
-  function streakDays(start: string): number {
-    const rows = distinctDatesStmt.all(start) as DateRow[]
+  function streakDays(start: string, modeParam: string | null): number {
+    const rows = distinctDatesStmt.all(start, modeParam, modeParam) as DateRow[]
     if (rows.length === 0) return 0
     const dates = new Set(rows.map((r) => r.d))
 
@@ -146,21 +148,24 @@ export function createStatsRepository(
   }
 
   return {
-    overview(range: StatsRange): StatsOverview {
+    overview(range: StatsRange, mode?: AttemptMode): StatsOverview {
       const start = rangeStart(range, now())
+      const modeParam = mode ?? null
 
-      const totals = totalsStmt.get(start) as TotalsRow
-      const accuracyTrend = (trendStmt.all(start) as TrendRow[]).map((r) => ({
+      const totals = totalsStmt.get(start, modeParam, modeParam) as TotalsRow
+      const accuracyTrend = (trendStmt.all(start, modeParam, modeParam) as TrendRow[]).map((r) => ({
         date: r.d,
         accuracy: accuracy(r.correct, r.cnt),
         count: r.cnt
       }))
-      const sectionAccuracy = (sectionStmt.all(start) as GroupRow[]).map((r) => ({
-        code: toSection(r.key),
-        accuracy: accuracy(r.correct, r.total),
-        total: r.total
-      }))
-      const typeAccuracy = (typeStmt.all(start) as GroupRow[]).map((r) => ({
+      const sectionAccuracy = (sectionStmt.all(start, modeParam, modeParam) as GroupRow[]).map(
+        (r) => ({
+          code: toSection(r.key),
+          accuracy: accuracy(r.correct, r.total),
+          total: r.total
+        })
+      )
+      const typeAccuracy = (typeStmt.all(start, modeParam, modeParam) as GroupRow[]).map((r) => ({
         type: toType(r.key),
         accuracy: accuracy(r.correct, r.total),
         total: r.total
@@ -173,7 +178,7 @@ export function createStatsRepository(
       return {
         totalAttempts: totals.total_attempts,
         totalStudyMs: totals.total_study_ms,
-        streakDays: streakDays(start),
+        streakDays: streakDays(start, modeParam),
         accuracyTrend,
         sectionAccuracy,
         typeAccuracy,

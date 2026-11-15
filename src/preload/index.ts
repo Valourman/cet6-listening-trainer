@@ -22,7 +22,15 @@ import type {
   VocabQuery,
   VocabReviewInput,
   WrongBookItem,
-  WrongBookQuery
+  WrongBookQuery,
+  DictationSubmitInput,
+  DictationResultItem,
+  DictationStats,
+  DrillFilter,
+  DrillComposeResult,
+  DrillSubmitPayload,
+  DrillSubmitResult,
+  DrillHistoryItem
 } from '../shared/types/domain'
 
 /**
@@ -79,8 +87,24 @@ const api = {
   },
 
   stats: {
-    overview: (range: StatsRange): Promise<StatsOverview> =>
-      ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range })
+    overview: (range: StatsRange, mode?: AttemptMode): Promise<StatsOverview> =>
+      ipcRenderer.invoke(IPC.STATS_OVERVIEW, { range, mode })
+  },
+
+  dictation: {
+    submit: (input: DictationSubmitInput): Promise<DictationResultItem> =>
+      ipcRenderer.invoke(IPC.DICTATION_SUBMIT, input),
+    stats: (paperId: number): Promise<DictationStats> =>
+      ipcRenderer.invoke(IPC.DICTATION_STATS, { paperId })
+  },
+
+  drill: {
+    compose: (filter: DrillFilter): Promise<DrillComposeResult> =>
+      ipcRenderer.invoke(IPC.DRILL_COMPOSE, filter),
+    submit: (payload: DrillSubmitPayload): Promise<DrillSubmitResult> =>
+      ipcRenderer.invoke(IPC.DRILL_SUBMIT, payload),
+    history: (limit?: number): Promise<DrillHistoryItem[]> =>
+      ipcRenderer.invoke(IPC.DRILL_HISTORY, { limit })
   },
 
   settings: {

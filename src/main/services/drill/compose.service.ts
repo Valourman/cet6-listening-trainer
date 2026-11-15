@@ -1,0 +1,150 @@
+import type { MasteredLevel, QuestionType, SectionCode } from '../../../shared/types/domain'
+
+/** 组卷入参过滤条件 */
+export interface DrillFilter {
+  tags?: string[]
+  sections?: SectionCode[]
+  types?: QuestionType[]
+  mastered?: MasteredLevel[]
+  count: number
+}
+
+/** 候选题目数据结构（纯函数依赖字段） */
+export interface CandidateItem {
+  questionId: number
+  section: SectionCode
+  type: QuestionType
+  tags: string[]
+  mastered: MasteredLevel
+  wrongCount: number
+  lastWrongAt: string
+}
+
+/**
+ * 带有确定性种子的伪随机数发生器（基于 Mulberry32 算法）。
+ * 保证输入同一个 sessionId 时，生成的伪随机序列严格一致且分布均匀。
+ */
+function createPrng(seedStr: string): () => number {
+  let h = 1779033703 ^ seedStr.length
+  for (let i = 0; i < seedStr.length; i++) {
+    h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353)
+    h = (h << 13) | (h >>> 19)
+  }
+  return function mulberry32(): number {
+    h = Math.imul(h ^ (h >>> 16), 2246822507)
+    h = Math.imul(h ^ (h >>> 13), 3266489909)
+    return ((h ^= h >>> 16) >>> 0) / 4294967296
+  }
+}
+
+/**
+ * 确定性 Fisher-Yates 洗牌
+ */
+function shuffleInPlace<T>(array: T[], random: () => number): void {
+  for (let i = array.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    const temp = array[i]
+    array[i] = array[j]
+    array[j] = temp
+  }
+}
+
+/**
+ * 排序比较器：
+ * 1. 先按 mastered 升序（0 < 1 < 2，未掌握优先）
+ * 2. 再按 wrongCount 降序（错次多的优先）
+ * 3. 同分按 lastWrongAt 降序（最近错的优先）
+ * 4. questionId 升序（保底稳定确定性）
+ */
+function compareCandidates(a: CandidateItem, b: CandidateItem): number {
+  if (a.mastered !== b.mastered) {
+    return a.mastered - b.mastered
+  }
+  if (b.wrongCount !== a.wrongCount) {
+    return b.wrongCount - a.wrongCount
+  }
+  const timeDiff = b.lastWrongAt.localeCompare(a.lastWrongAt)
+  if (timeDiff !== 0) {
+    return timeDiff
+  }
+  return a.questionId - b.questionId
+}
+
+/**
+ * 判断候选是否符合非掌握度类的硬性过滤（tags, sections, types）
+ */
+function matchesBaseFilters(item: CandidateItem, filter: DrillFilter): boolean {
+  if (filter.sections && filter.sections.length > 0) {
+    if (!filter.sections.includes(item.section)) {
+      return false
+    }
+  }
+
+  if (filter.types && filter.types.length > 0) {
+    if (!filter.types.includes(item.type)) {
+      return false
+    }
+  }
+
+  if (filter.tags && filter.tags.length > 0) {
+    // 任意命中一个标签即可
+    const hasAnyTag = filter.tags.some((t) => item.tags.includes(t))
+    if (!hasAnyTag) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/**
+ * 纯函数组卷核心算法
+ *
+ * @param allCandidates 数据库中提取的所有错题候选
+ * @param filter 用户选择的过滤条件
+ * @param sessionId 当前组卷会话 ID（作为洗牌种子）
+ * @returns 最终排序与截取后的候选题列表
+ */
+export function composeDrill(
+  allCandidates: CandidateItem[],
+  filter: DrillFilter,
+  sessionId: string
+): CandidateItem[] {
+  // 1. 基础过滤：匹配 tags、sections、types
+  const basePool = allCandidates.filter((item) => matchesBaseFilters(item, filter))
+
+  // 2. 检查掌握度限制：若指定了 mastered 条件
+  let pool: CandidateItem[]
+  if (filter.mastered && filter.mastered.length > 0) {
+    const strictPool = basePool.filter((item) => filter.mastered!.includes(item.mastered))
+    if (strictPool.length >= filter.count) {
+      pool = strictPool
+    } else {
+      // 候选不足 count 时自动放宽 mastered 条件
+      pool = basePool
+    }
+  } else {
+    pool = basePool
+  }
+
+  if (pool.length === 0) {
+    return []
+  }
+
+  // 3. 基础排序：mastered 升序 -> wrongCount DESC -> lastWrongAt DESC
+  const sorted = [...pool].sort(compareCandidates)
+
+  // 4. 加权重排：前 3 名固定，其余在候选池里做一次确定性洗牌
+  const head = sorted.slice(0, 3)
+  const tail = sorted.slice(3)
+
+  if (tail.length > 1) {
+    const random = createPrng(sessionId)
+    shuffleInPlace(tail, random)
+  }
+
+  const composed = [...head, ...tail]
+
+  // 5. 截取期望数量
+  return composed.slice(0, filter.count)
+}

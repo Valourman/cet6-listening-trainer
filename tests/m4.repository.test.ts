@@ -380,6 +380,14 @@ describe('StatsRepository.overview（主库夹具）', () => {
     }
     expect(list.every((x) => x.tag.length > 0)).toBe(true)
   })
+
+  it('按 mode 筛选：mock 命中 5 条，practice 命中 0 条，未传 mode 统计全部', () => {
+    expect(stats.overview('all', 'mock').totalAttempts).toBe(5)
+    expect(stats.overview('all', 'practice').totalAttempts).toBe(0)
+    expect(stats.overview('all').totalAttempts).toBe(5)
+    expect(stats.overview('7d', 'mock').totalAttempts).toBe(2)
+    expect(stats.overview('7d', 'practice').totalAttempts).toBe(0)
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -411,10 +419,29 @@ describe('WrongBookRepository.update', () => {
     const qid = wid(2, 5)
     const long = 'x'.repeat(30)
     wrongBook.update(qid, {
-      tags: [' 词汇 ', '词汇', '', '   ', '长难句', long, ...Array.from({ length: 15 }, (_, i) => `t${i}`)]
+      tags: [
+        ' 词汇 ',
+        '词汇',
+        '',
+        '   ',
+        '长难句',
+        long,
+        ...Array.from({ length: 15 }, (_, i) => `t${i}`)
+      ]
     })
     const stored = JSON.parse(readWrong(mainDb, qid).tags as string) as string[]
-    expect(stored).toEqual(['词汇', '长难句', 'x'.repeat(20), 't0', 't1', 't2', 't3', 't4', 't5', 't6'])
+    expect(stored).toEqual([
+      '词汇',
+      '长难句',
+      'x'.repeat(20),
+      't0',
+      't1',
+      't2',
+      't3',
+      't4',
+      't5',
+      't6'
+    ])
     expect(stored).toHaveLength(10)
     // 经 list 解析后也是同一组标签
     expect(wrongBook.list({ tag: '词汇' }).some((i) => i.questionId === qid)).toBe(true)
@@ -651,12 +678,8 @@ describe('M4 IPC 三通道', () => {
     expect(out.totalAttempts).toBe(1)
     expect(Array.isArray(out.accuracyTrend)).toBe(true)
 
-    expect(() => handlers.get(IPC.STATS_OVERVIEW)!(null, { range: '1d' })).toThrow(
-      /\[VALIDATION\]/
-    )
-    expect(() => handlers.get(IPC.WRONGBOOK_LIST)!(null, { mastered: 9 })).toThrow(
-      /\[VALIDATION\]/
-    )
+    expect(() => handlers.get(IPC.STATS_OVERVIEW)!(null, { range: '1d' })).toThrow(/\[VALIDATION\]/)
+    expect(() => handlers.get(IPC.WRONGBOOK_LIST)!(null, { mastered: 9 })).toThrow(/\[VALIDATION\]/)
   })
 
   it('仓储抛出的 [NOT_FOUND] 经 guard 原样透传，不被再包 [DB]', () => {

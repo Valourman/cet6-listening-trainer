@@ -39,7 +39,12 @@ export default function ResultPage({
   return (
     <div className="min-h-full bg-canvas px-6 py-8 text-ink">
       <div className="mx-auto max-w-3xl">
-        <p className="mb-3 text-center text-[11px] text-ink-4">{paperLabel} · 作答结果</p>
+        <div className="mb-3 flex items-center justify-center gap-2">
+          <span className="text-[12px] text-ink-3">{paperLabel} · 作答结果</span>
+          <Badge tone={result.mode === 'mock' ? 'brand' : 'neutral'}>
+            {result.mode === 'mock' ? '全真模考' : '自主练习'}
+          </Badge>
+        </div>
 
         <Card className="relative overflow-hidden flex flex-col items-center py-8 text-center shadow-md">
           <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-brand-500 via-indigo-500 to-emerald-400" />
