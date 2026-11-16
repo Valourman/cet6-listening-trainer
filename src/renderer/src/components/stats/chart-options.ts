@@ -10,6 +10,7 @@ const SECTION_LABEL: Record<SectionCode, string> = {
 }
 
 const TYPE_LABEL: Record<QuestionType, string> = {
+  news: '新闻报道',
   long_conversation: '长对话',
   passage: '听力篇章',
   lecture: '讲座讲话'

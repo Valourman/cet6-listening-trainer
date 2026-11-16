@@ -244,10 +244,19 @@ function main(): void {
   const args = process.argv.slice(2)
   const here = fileURLToPath(new URL('.', import.meta.url))
   const projectRoot = resolve(here, '../..')
-  const rawRoot = join(projectRoot, 'assets/raw/cet6')
+  const worktreeParent = resolve(projectRoot, '../../..')
+  const level =
+    args.find((a) => a.startsWith('--level='))?.split('=')[1] ??
+    (args.includes('cet4') ? 'cet4' : 'cet6')
+  const fileArgs = args.filter((a) => !a.startsWith('--level') && a !== 'cet4' && a !== 'cet6')
 
-  if (args.length > 0) {
-    for (const f of args) {
+  let rawRoot = join(projectRoot, 'assets/raw', level)
+  if (!existsSync(rawRoot) && existsSync(join(worktreeParent, 'assets/raw', level))) {
+    rawRoot = join(worktreeParent, 'assets/raw', level)
+  }
+
+  if (fileArgs.length > 0) {
+    for (const f of fileArgs) {
       const p = probeAudio(f)
       console.log(`\n${p.path}`)
       console.log(

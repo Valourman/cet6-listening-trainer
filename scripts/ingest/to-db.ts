@@ -34,10 +34,16 @@ import type {
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
+const cliArgs = process.argv.slice(2)
+const levelArg =
+  cliArgs.find((a) => a.startsWith('--level='))?.split('=')[1] ??
+  (cliArgs.includes('cet4') ? 'cet4' : 'cet6')
+const LEVEL: 'cet4' | 'cet6' = levelArg.toLowerCase() === 'cet4' ? 'cet4' : 'cet6'
+
 function resolveRawDir(): string {
-  const local = join(ROOT, 'assets', 'raw', 'cet6')
+  const local = join(ROOT, 'assets', 'raw', LEVEL)
   if (existsSync(local)) return local
-  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', 'cet6')
+  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', LEVEL)
   if (existsSync(worktreeParent)) return worktreeParent
   return local
 }
@@ -53,7 +59,7 @@ const OPTIONS_PER_QUESTION = 4
 const ANSWER_SKEW_LIMIT = 12
 const ANSWER_LABELS = ['A', 'B', 'C', 'D'] as const
 const SECTIONS: SectionCode[] = ['A', 'B', 'C']
-const QUESTION_TYPES: QuestionType[] = ['long_conversation', 'passage', 'lecture']
+const QUESTION_TYPES: QuestionType[] = ['news', 'long_conversation', 'passage', 'lecture']
 
 const EXIT_OK = 0
 const EXIT_FAIL = 1
@@ -173,6 +179,12 @@ function parseArgs(argv: string[]): Options {
       if (value === undefined || value.startsWith('--')) throw new Error('--only 缺少卷标识')
       options.only = value
       i += 1
+    } else if (arg === '--level') {
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith('--')) throw new Error('--level 缺少参数')
+      i += 1
+    } else if (arg.startsWith('--level=')) {
+      // already parsed at top
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         '用法：npx tsx scripts/ingest/to-db.ts [--db <path>] [--reset [--yes]] [--dry-run] [--only <year>-<month>-set<N>]'
@@ -253,7 +265,7 @@ function toSection(raw: string): SectionCode {
 }
 
 function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
   throw new Error(`非法 type：${raw}`)
 }
 

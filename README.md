@@ -56,4 +56,6 @@ docs/           设计文档
 
 ## 素材说明
 
-本仓库不包含任何真题素材。用户需自备音频与文本，按 `docs/06-数据导入与清洗规范.md` 的目录约定放入 `assets/raw/cet6/` 后执行 `npm run ingest` 导入。
+本仓库支持 CET-4 与 CET-6 双级别真题：
+- **CET-6**：按 `docs/06-数据导入与清洗规范.md` 的目录约定放入 `assets/raw/cet6/` 后执行 `npm run ingest` 解析，再执行 `npx tsx scripts/ingest/to-db.ts` 入库。
+- **CET-4**：可直接执行 `npm run fetch:cet4` 自动抓取近年四级听力真题（音频、题干、选项、答案与原文），执行 `npm run ingest:cet4` 解析后，通过 `npx tsx scripts/ingest/to-db.ts --level cet4` 入库。

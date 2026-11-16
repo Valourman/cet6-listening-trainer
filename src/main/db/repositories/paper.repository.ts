@@ -3,7 +3,8 @@ import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { getAssetsRoot } from '../../utils/paths'
 import {
-  SECTION_TITLES,
+  CET4_SECTION_TITLES,
+  CET6_SECTION_TITLES,
   type AudioAssetInfo,
   type PaperDetail,
   type PaperSummary,
@@ -40,6 +41,7 @@ interface PaperListRow {
   month: number
   set_no: number
   title: string
+  level?: string
   duration_ms: number | null
   question_count: number
   last_score: number | null
@@ -85,7 +87,7 @@ interface TranscriptRow {
 
 /** 列表与详情共用的聚合 SELECT：题数、最近一次已提交得分、已提交次数 */
 const PAPER_SELECT = `
-  SELECT p.id, p.year, p.month, p.set_no, p.title,
+  SELECT p.id, p.year, p.month, p.set_no, p.title, p.level,
          COALESCE(p.duration_ms,
                   (SELECT a.duration_ms FROM audio_assets a
                     WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1)) AS duration_ms,
@@ -105,7 +107,7 @@ function toSection(raw: string): SectionCode {
 }
 
 function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
   throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 
@@ -151,6 +153,7 @@ function toSummary(row: PaperListRow): PaperSummary {
     month: row.month,
     setNo: row.set_no,
     title: row.title,
+    level: row.level,
     questionCount: row.question_count,
     durationMs: row.duration_ms,
     lastScore: row.last_score,
@@ -252,9 +255,15 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
         else transcriptsBySection.set(section, [line])
       }
 
+      const isCet4 =
+        (paperRow.level ?? '').toUpperCase() === 'CET4' ||
+        paperRow.title.toUpperCase().includes('CET-4') ||
+        paperRow.title.toUpperCase().includes('CET4')
+      const titles = isCet4 ? CET4_SECTION_TITLES : CET6_SECTION_TITLES
+
       const sections: SectionGroup[] = SECTIONS.map((code) => ({
         code,
-        title: SECTION_TITLES[code],
+        title: titles[code],
         questions: questionsBySection.get(code) ?? [],
         transcripts: transcriptsBySection.get(code) ?? []
       }))

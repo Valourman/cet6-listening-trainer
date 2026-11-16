@@ -74,14 +74,27 @@ const TYPE_BY_SECTION: Record<SectionCode, QuestionType> = {
 
 export const TOTAL_QUESTIONS = 25
 
-/** 按题号推断 Section 归属：1–8 = A，9–15 = B，16–25 = C */
-export function sectionOf(qNo: number): SectionCode {
+/** 按题号推断 Section 归属：
+ * CET6: 1–8 = A，9–15 = B，16–25 = C
+ * CET4: 1–7 = A，8–15 = B，16–25 = C
+ */
+export function sectionOf(qNo: number, level: 'CET4' | 'CET6' = 'CET6'): SectionCode {
+  if (level === 'CET4') {
+    if (qNo <= 7) return 'A'
+    if (qNo <= 15) return 'B'
+    return 'C'
+  }
   if (qNo <= 8) return 'A'
   if (qNo <= 15) return 'B'
   return 'C'
 }
 
-export function typeOf(section: SectionCode): QuestionType {
+export function typeOf(section: SectionCode, level: 'CET4' | 'CET6' = 'CET6'): QuestionType {
+  if (level === 'CET4') {
+    if (section === 'A') return 'news'
+    if (section === 'B') return 'long_conversation'
+    return 'passage'
+  }
   return TYPE_BY_SECTION[section]
 }
 
@@ -89,7 +102,11 @@ function fail(sourcePath: string, lineNo: number, message: string): never {
   throw new Error(`${sourcePath}:${lineNo} ${message}`)
 }
 
-export function parseQuestions(text: string, sourcePath: string): ParsedQuestion[] {
+export function parseQuestions(
+  text: string,
+  sourcePath: string,
+  level: 'CET4' | 'CET6' = 'CET6'
+): ParsedQuestion[] {
   const lines = text.split(/\r?\n/)
   const byNo = new Map<number, ParsedQuestion>()
   /** 文件里显式声明的 Section，以其为准，但要与题号推断结果交叉校验 */
@@ -118,7 +135,7 @@ export function parseQuestions(text: string, sourcePath: string): ParsedQuestion
         fail(sourcePath, lineNo, `题号 ${qNo} 超出 1–${TOTAL_QUESTIONS} 范围`)
       }
 
-      const section = sectionOf(qNo)
+      const section = sectionOf(qNo, level)
       if (explicitSection !== null && explicitSection !== section) {
         fail(
           sourcePath,
@@ -132,13 +149,16 @@ export function parseQuestions(text: string, sourcePath: string): ParsedQuestion
         fail(sourcePath, lineNo, `题号 ${qNo} 重复出现（首次出现在第 ${previous.lineNo} 行）`)
       }
 
+      const rawStem = qMatch[2].trim()
+      const stem = rawStem && !rawStem.includes('听力原题') ? rawStem : null
+      const stemSource = stem ? ('printed' as const) : null
+
       current = {
         qNo,
         section,
-        type: typeOf(section),
-        // 题干只存在于音频中，此处一律置空
-        stem: null,
-        stemSource: null,
+        type: typeOf(section, level),
+        stem,
+        stemSource,
         options: [],
         lineNo
       }

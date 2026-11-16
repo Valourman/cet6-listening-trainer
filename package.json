@@ -23,6 +23,8 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "ingest": "tsx scripts/ingest/index.ts",
+    "ingest:cet4": "tsx scripts/ingest/index.ts --level cet4",
+    "fetch:cet4": "node scripts/ingest/fetch-cet4.mjs",
     "audio:slice": "tsx scripts/audio/slice.ts",
     "dist:win": "npm run build && electron-builder --win",
     "dist:mac": "npm run build && electron-builder --mac"

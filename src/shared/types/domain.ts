@@ -2,8 +2,8 @@
 
 export type SectionCode = 'A' | 'B' | 'C'
 
-/** Section A 长对话 / Section B 听力篇章 / Section C 讲座讲话 */
-export type QuestionType = 'long_conversation' | 'passage' | 'lecture'
+/** 题型码：news 新闻报道(CET4) / long_conversation 长对话 / passage 听力篇章 / lecture 讲座讲话(CET6) */
+export type QuestionType = 'news' | 'long_conversation' | 'passage' | 'lecture'
 
 export type AttemptMode = 'mock' | 'practice' | 'review'
 
@@ -20,15 +20,26 @@ export interface OptionItem {
   content: string
 }
 
-/** 各 Section 的展示标题，主进程分组与渲染进程标题共用一份 */
-export const SECTION_TITLES: Record<SectionCode, string> = {
+/** CET4 各 Section 的展示标题 */
+export const CET4_SECTION_TITLES: Record<SectionCode, string> = {
+  A: 'Section A 新闻报道',
+  B: 'Section B 长对话',
+  C: 'Section C 听力篇章'
+}
+
+/** CET6 各 Section 的展示标题 */
+export const CET6_SECTION_TITLES: Record<SectionCode, string> = {
   A: 'Section A 长对话',
   B: 'Section B 听力篇章',
   C: 'Section C 讲座讲话'
 }
 
+/** 各 Section 的展示标题，默认兼容 CET6 */
+export const SECTION_TITLES: Record<SectionCode, string> = CET6_SECTION_TITLES
+
 /** 题型码的中文标题，统计图表与筛选器共用 */
 export const QUESTION_TYPE_TITLES: Record<QuestionType, string> = {
+  news: '新闻报道',
   long_conversation: '长对话',
   passage: '听力篇章',
   lecture: '讲座讲话'
@@ -47,6 +58,7 @@ export interface PaperSummary {
   month: number
   setNo: number
   title: string
+  level?: string
   questionCount: number
   durationMs: number | null
   /** 该卷最近一次已提交作答的估算分（0-248.5），未做过为 null */

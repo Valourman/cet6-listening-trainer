@@ -17,10 +17,17 @@ import { parseTranscript, type ParsedTranscriptLine } from './parse-transcript'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 
+const args = process.argv.slice(2)
+const levelArg =
+  args.find((a) => a.startsWith('--level='))?.split('=')[1] ??
+  (args.includes('cet4') ? 'cet4' : 'cet6')
+const LEVEL: 'cet4' | 'cet6' = levelArg.toLowerCase() === 'cet4' ? 'cet4' : 'cet6'
+const LEVEL_CODE: 'CET4' | 'CET6' = LEVEL === 'cet4' ? 'CET4' : 'CET6'
+
 function resolveRawDir(): string {
-  const local = join(ROOT, 'assets', 'raw', 'cet6')
+  const local = join(ROOT, 'assets', 'raw', LEVEL)
   if (existsSync(local)) return local
-  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', 'cet6')
+  const worktreeParent = resolve(ROOT, '../../..', 'assets', 'raw', LEVEL)
   if (existsSync(worktreeParent)) return worktreeParent
   return local
 }
@@ -62,7 +69,7 @@ interface PaperJson {
   month: number
   setNo: number
   title: string
-  level: 'CET6'
+  level: 'CET4' | 'CET6'
   durationMs: number | null
 }
 
@@ -119,7 +126,7 @@ function padDisplay(text: string, target: number): string {
 }
 
 function buildTitle(item: ManifestItem): string {
-  const base = `${item.year}年${item.month}月 CET-6 听力`
+  const base = `${item.year}年${item.month}月 ${LEVEL_CODE === 'CET4' ? 'CET-4' : 'CET-6'} 听力`
   return item.set > 1 ? `${base}（第${item.set}套）` : base
 }
 
@@ -190,6 +197,26 @@ function validateSet(
   return { errors, warnings }
 }
 
+function getQuestionPieceTimes(
+  qNo: number,
+  pieces: { label: string; start: number; end: number }[]
+): { audioStartMs: number | null; audioEndMs: number | null } {
+  for (const p of pieces) {
+    const m = /(\d+)[–\-](\d+)\s*题/.exec(p.label)
+    if (m) {
+      const startQ = Number(m[1])
+      const endQ = Number(m[2])
+      if (qNo >= startQ && qNo <= endQ) {
+        return {
+          audioStartMs: Math.round(p.start * 1000),
+          audioEndMs: Math.round(p.end * 1000)
+        }
+      }
+    }
+  }
+  return { audioStartMs: null, audioEndMs: null }
+}
+
 function processItem(item: ManifestItem): SetResult {
   const key = `${item.year}-${String(item.month).padStart(2, '0')}-set${item.set}`
   const empty: SetResult = {
@@ -220,7 +247,7 @@ function processItem(item: ManifestItem): SetResult {
   if (!existsSync(answersFile))
     return { ...empty, status: 'FAIL', detail: `答案文件不存在：${item.answers_path}` }
 
-  const questions = parseQuestions(readFileSync(questionsFile, 'utf8'), item.questions_path)
+  const questions = parseQuestions(readFileSync(questionsFile, 'utf8'), item.questions_path, LEVEL_CODE)
   const answers = parseAnswers(readFileSync(answersFile, 'utf8'))
 
   const notes: string[] = []
@@ -252,27 +279,45 @@ function processItem(item: ManifestItem): SetResult {
     }
   }
 
+  const piecesPath = join(
+    RAW_DIR,
+    `${item.year}-${String(item.month).padStart(2, '0')}`,
+    `set${item.set}_pieces.json`
+  )
+  let pieces: { label: string; start: number; end: number }[] = []
+  if (existsSync(piecesPath)) {
+    try {
+      pieces = JSON.parse(readFileSync(piecesPath, 'utf8'))
+    } catch {}
+  }
+
   const payload: IngestJson = {
     paper: {
       year: item.year,
       month: item.month,
       setNo: item.set,
       title: buildTitle(item),
-      level: 'CET6',
+      level: LEVEL_CODE,
       durationMs: null
     },
     audio: pickAudio(item),
-    questions: questions.map((question) => ({
-      qNo: question.qNo,
-      section: question.section,
-      type: question.type,
-      stem: question.stem,
-      stemSource: question.stemSource,
-      audioStartMs: null,
-      audioEndMs: null,
-      answerLabel: answers.get(question.qNo) ?? 'A',
-      options: question.options.map((option) => ({ label: option.label, content: option.content }))
-    })),
+    questions: questions.map((question) => {
+      const pieceTimes = getQuestionPieceTimes(question.qNo, pieces)
+      return {
+        qNo: question.qNo,
+        section: question.section,
+        type: question.type,
+        stem: question.stem,
+        stemSource: question.stemSource,
+        audioStartMs: pieceTimes.audioStartMs,
+        audioEndMs: pieceTimes.audioEndMs,
+        answerLabel: answers.get(question.qNo) ?? 'A',
+        options: question.options.map((option) => ({
+          label: option.label,
+          content: option.content
+        }))
+      }
+    }),
     transcripts
   }
 

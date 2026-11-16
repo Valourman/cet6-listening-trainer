@@ -24,6 +24,7 @@ const TYPE_CONFIG: Record<
   QuestionDetail['type'],
   { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
 > = {
+  news: { label: '新闻报道', tone: 'sectionA' },
   long_conversation: { label: '长对话', tone: 'sectionA' },
   passage: { label: '听力篇章', tone: 'sectionB' },
   lecture: { label: '讲座讲话', tone: 'sectionC' }

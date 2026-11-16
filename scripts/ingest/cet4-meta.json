@@ -1,0 +1,722 @@
+{
+  "2023-03-1": {
+    "aid": "55",
+    "year": 2023,
+    "month": 3,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 40.5,
+        "end": 140.933
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 158.366,
+        "end": 269
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 286.366,
+        "end": 423
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 468.5,
+        "end": 622.5
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 639.9,
+        "end": 810.6
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 856.4,
+        "end": 1008.066
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1025.166,
+        "end": 1166.366
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1183.4,
+        "end": 1371
+      }
+    ]
+  },
+  "2023-06-1": {
+    "aid": "58",
+    "year": 2023,
+    "month": 6,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 34.666,
+        "end": 128.4
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 145,
+        "end": 270.566
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 287.266,
+        "end": 420.4
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 465.2,
+        "end": 632.966
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 649.666,
+        "end": 826.866
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 871.733,
+        "end": 1043.366
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1060.066,
+        "end": 1230.466
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1246.866,
+        "end": 1414.866
+      }
+    ]
+  },
+  "2023-06-2": {
+    "aid": "57",
+    "year": 2023,
+    "month": 6,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 36.133,
+        "end": 116.466
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 133.366,
+        "end": 236.1
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 253.366,
+        "end": 381.166
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 428.933,
+        "end": 617.933
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 635.266,
+        "end": 814.866
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 862.866,
+        "end": 1022.1
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1039.266,
+        "end": 1199.533
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1216.466,
+        "end": 1408.366
+      }
+    ]
+  },
+  "2023-12-1": {
+    "aid": "61",
+    "year": 2023,
+    "month": 12,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 43.566,
+        "end": 152.733
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 170.466,
+        "end": 262.166
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 279.366,
+        "end": 392.9
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 442.666,
+        "end": 598.466
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 615.9,
+        "end": 801.566
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 849.866,
+        "end": 1011.866
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1028.7,
+        "end": 1194.733
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1212.2,
+        "end": 1394.333
+      }
+    ]
+  },
+  "2023-12-2": {
+    "aid": "60",
+    "year": 2023,
+    "month": 12,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 43.666,
+        "end": 128.666
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 146.4,
+        "end": 246.5
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 264.133,
+        "end": 393.9
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 443.933,
+        "end": 599.4
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 616.566,
+        "end": 788.066
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 836.5,
+        "end": 1000.333
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1017.266,
+        "end": 1188.133
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1205.2,
+        "end": 1398.7
+      }
+    ]
+  },
+  "2024-06-1": {
+    "aid": "197",
+    "year": 2024,
+    "month": 6,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 40.5,
+        "end": 142.933
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 160.366,
+        "end": 278.933
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 296.8,
+        "end": 414.3
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 464.766,
+        "end": 630.7
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 648.2,
+        "end": 807.933
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 857.333,
+        "end": 1003.366
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1020.366,
+        "end": 1177.566
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1194.7,
+        "end": 1391.066
+      }
+    ]
+  },
+  "2024-06-2": {
+    "aid": "199",
+    "year": 2024,
+    "month": 6,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 40.566,
+        "end": 132.966
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 150.566,
+        "end": 248.466
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 266.266,
+        "end": 395.366
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 445.966,
+        "end": 619.266
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 636.733,
+        "end": 820.7
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 869.3,
+        "end": 1017.9
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1035.133,
+        "end": 1194.666
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1211.8,
+        "end": 1379.933
+      }
+    ]
+  },
+  "2024-12-1": {
+    "aid": "201",
+    "year": 2024,
+    "month": 12,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 39.8,
+        "end": 130.5
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 147.333,
+        "end": 260.566
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 277.966,
+        "end": 409.3
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 454.766,
+        "end": 612.4
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 629.366,
+        "end": 822.3
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 867.333,
+        "end": 1043.733
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1060.8,
+        "end": 1219.466
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1236.4,
+        "end": 1408.866
+      }
+    ]
+  },
+  "2024-12-2": {
+    "aid": "202",
+    "year": 2024,
+    "month": 12,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 40.4,
+        "end": 150.966
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 168.466,
+        "end": 270.1
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 287.766,
+        "end": 399.7
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 446.533,
+        "end": 612.333
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 630.133,
+        "end": 805.8
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 853.1,
+        "end": 1021.266
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1038.8,
+        "end": 1201.333
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1218.533,
+        "end": 1404.066
+      }
+    ]
+  },
+  "2025-06-1": {
+    "aid": "216",
+    "year": 2025,
+    "month": 6,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 43.266,
+        "end": 146.333
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 163,
+        "end": 256
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 272.3,
+        "end": 416.9
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 464.866,
+        "end": 635.633
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 652.033,
+        "end": 817.8
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 865.833,
+        "end": 1023.066
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1040,
+        "end": 1200.9
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1217.733,
+        "end": 1398.066
+      }
+    ]
+  },
+  "2025-06-2": {
+    "aid": "217",
+    "year": 2025,
+    "month": 6,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 44.1,
+        "end": 153.4
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 170.533,
+        "end": 269.233
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 286.033,
+        "end": 417.233
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 465.466,
+        "end": 632.233
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 648.466,
+        "end": 825.2
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 873.033,
+        "end": 1027.466
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1043.066,
+        "end": 1207.666
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1224,
+        "end": 1408.666
+      }
+    ]
+  },
+  "2025-12-1": {
+    "aid": "222",
+    "year": 2025,
+    "month": 12,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 42.748,
+        "end": 128.044
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 145.628,
+        "end": 236.38
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 252.896,
+        "end": 380.076
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 427.308,
+        "end": 585.116
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 603.068,
+        "end": 771.34
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 817.692,
+        "end": 971.596
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 989.004,
+        "end": 1151.196
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1168.556,
+        "end": 1350.764
+      }
+    ]
+  },
+  "2025-12-2": {
+    "aid": "223",
+    "year": 2025,
+    "month": 12,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 44.14,
+        "end": 167.452
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 185.516,
+        "end": 280.556
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 298.38,
+        "end": 432.3
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 478.748,
+        "end": 651.948
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 670.108,
+        "end": 834.588
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 881.996,
+        "end": 1047.116
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1064.588,
+        "end": 1218.092
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1235.868,
+        "end": 1404.796
+      }
+    ]
+  },
+  "2026-06-1": {
+    "aid": "231",
+    "year": 2026,
+    "month": 6,
+    "set": 1,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 41.66,
+        "end": 139.5
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 157.36,
+        "end": 256.98
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 274.86,
+        "end": 415.98
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 465.2,
+        "end": 632.12
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 650.1,
+        "end": 823.34
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 869.34,
+        "end": 1031.62
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1049.14,
+        "end": 1207.5
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1225.06,
+        "end": 1407.94
+      }
+    ]
+  },
+  "2026-06-2": {
+    "aid": "232",
+    "year": 2026,
+    "month": 6,
+    "set": 2,
+    "pieces": [
+      {
+        "label": "Section A · 第 1 篇 · 1–2 题",
+        "start": 42.14,
+        "end": 138.88
+      },
+      {
+        "label": "Section A · 第 2 篇 · 3–4 题",
+        "start": 157.48,
+        "end": 249.22
+      },
+      {
+        "label": "Section A · 第 3 篇 · 5–7 题",
+        "start": 267.52,
+        "end": 399.32
+      },
+      {
+        "label": "Section B · 第 1 篇 · 8–11 题",
+        "start": 450.02,
+        "end": 605.26
+      },
+      {
+        "label": "Section B · 第 2 篇 · 12–15 题",
+        "start": 623.84,
+        "end": 786.16
+      },
+      {
+        "label": "Section C · 第 1 篇 · 16–18 题",
+        "start": 832.86,
+        "end": 1002.46
+      },
+      {
+        "label": "Section C · 第 2 篇 · 19–21 题",
+        "start": 1020.52,
+        "end": 1175.68
+      },
+      {
+        "label": "Section C · 第 3 篇 · 22–25 题",
+        "start": 1193.96,
+        "end": 1384.16
+      }
+    ]
+  }
+}

@@ -50,7 +50,7 @@ const DOT_PLACEHOLDER = '\u0000'
 const SECTION_HEADER = /^\s*#*\s*Section\s+([ABC])\b/i
 /** 小标题前缀，可能和正文同行（`Conversation One M: Hi Lily, ...`），也可能带中文前缀（`听力演讲1 ...`） */
 const SUBSECTION_HEADER =
-  /^[\u4e00-\u9fff\s]*?(长对话|短文|讲座|演讲)\s*\d*\s*|^[\u4e00-\u9fff\s]*?(Conversation|Passage|Recording|Lecture)\b\s*(?:One|Two|Three|Four|Five|\d)?\s*/i
+  /^[\u4e00-\u9fff\s]*?(长对话|短文|讲座|演讲|短新闻|新闻)\s*\d*\s*|^[\u4e00-\u9fff\s]*?(Conversation|Passage|Recording|Lecture|News\s*Report)\b\s*(?:One|Two|Three|Four|Five|\d)?\s*/i
 const META_LINE = /^\s*(?:Source:|Collected:|Note:|▌|#|>|\|)/
 /** 整段都是题干/答案（`Question 1: ...` / `Q1 What ...` / `A1 ...`），不属于原文 */
 const QUESTION_TEXT = /^(?:Questions?\s*\d+|Q\s*\d+|A\s*\d+)\b/i
