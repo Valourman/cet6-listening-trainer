@@ -12,9 +12,9 @@ interface DrillConfigModalProps {
 
 const COUNT_OPTIONS = [5, 10, 15, 20] as const
 const SECTION_OPTIONS: { code: SectionCode; label: string }[] = [
-  { code: 'A', label: 'Section A · 长对话' },
-  { code: 'B', label: 'Section B · 篇章' },
-  { code: 'C', label: 'Section C · 讲座讲话' }
+  { code: 'A', label: 'Section A (短新闻 / 长对话)' },
+  { code: 'B', label: 'Section B (长对话 / 篇章)' },
+  { code: 'C', label: 'Section C (篇章 / 讲座讲话)' }
 ]
 
 export default function DrillConfigModal({

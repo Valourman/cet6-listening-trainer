@@ -7,6 +7,8 @@ import {
 } from '../../lib/dictation'
 import { Badge } from '../ui'
 import { cn } from '../../lib/cn'
+import SpeakerBadge from './SpeakerBadge'
+import { resolveSpeaker } from './speaker'
 
 interface DictationRowProps {
   line: TranscriptLine
@@ -103,11 +105,7 @@ export default function DictationRow({
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-1.5">
           <span className="tnum font-mono text-[11px] text-ink-4">#{line.seq}</span>
-          {line.speaker && (
-            <span className="rounded-xs bg-surface-sunken px-1 text-[11px] font-mono text-ink-3">
-              {line.speaker}
-            </span>
-          )}
+          <SpeakerBadge speaker={resolveSpeaker(line.speaker, line.textEn).speaker} />
         </div>
 
         <div className="flex items-center gap-2">

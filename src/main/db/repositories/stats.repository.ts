@@ -1,12 +1,7 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import type {
-  AttemptMode,
-  QuestionType,
-  SectionCode,
-  StatsOverview,
-  StatsRange
-} from '../../../shared/types/domain'
+import { toQuestionType, toSection } from './common'
+import type { AttemptMode, StatsOverview, StatsRange } from '../../../shared/types/domain'
 
 /**
  * 统计仓储。全部为派生查询，不落冗余表。
@@ -31,16 +26,6 @@ function rangeStart(range: StatsRange, now: Date): string {
 
 function dateStr(d: Date): string {
   return d.toISOString().slice(0, 10)
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
-  throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 
 function accuracy(correct: number, total: number): number {
@@ -166,7 +151,7 @@ export function createStatsRepository(
         })
       )
       const typeAccuracy = (typeStmt.all(start, modeParam, modeParam) as GroupRow[]).map((r) => ({
-        type: toType(r.key),
+        type: toQuestionType(r.key),
         accuracy: accuracy(r.correct, r.total),
         total: r.total
       }))

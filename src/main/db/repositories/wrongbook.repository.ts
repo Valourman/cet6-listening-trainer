@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { ipcFail } from '../../utils/errors'
+import { parseTags, toMastered, toSection } from './common'
 import type {
   MasteredLevel,
   OptionItem,
-  SectionCode,
   WrongBookItem,
   WrongBookQuery
 } from '../../../shared/types/domain'
@@ -42,28 +42,6 @@ interface OptionRow {
   question_id: number
   label: string
   content: string
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toMastered(raw: number): MasteredLevel {
-  if (raw === 1 || raw === 2) return raw
-  return 0
-}
-
-/** tags 列存 JSON 文本：NULL / 空串 / 坏 JSON / 非数组一律当空数组，绝不抛 */
-function parseTags(raw: string | null): string[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((t): t is string => typeof t === 'string' && t.length > 0)
-  } catch {
-    return []
-  }
 }
 
 /** 写库前规范化标签：trim、去空、去重、单项 ≤ 20 字符、最多 10 个 */

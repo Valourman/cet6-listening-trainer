@@ -1,11 +1,7 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import type {
-  QuestionDetail,
-  QuestionType,
-  OptionItem,
-  StemSource
-} from '../../../shared/types/domain'
+import { toQuestionType } from './common'
+import type { QuestionDetail, OptionItem, StemSource } from '../../../shared/types/domain'
 
 /**
  * 题目仓储。
@@ -36,11 +32,6 @@ interface OptionRow {
 }
 
 const QUESTION_COLUMNS = `id, q_no, type, stem, stem_source, audio_start_ms, audio_end_ms`
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
 
 function toStemSource(raw: string | null): StemSource | null {
   if (raw === 'printed' || raw === 'asr') return raw

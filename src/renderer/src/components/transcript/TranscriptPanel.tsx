@@ -144,7 +144,8 @@ export default function TranscriptPanel({
 
   const handleSubmitDictation = (line: TranscriptLine): void => {
     const text = dictationInputs[line.id] ?? ''
-    const res = diffDictation(line.textEn, text)
+    const { cleanText } = resolveSpeaker(line.speaker, line.textEn)
+    const res = diffDictation(cleanText, text)
     setDictationResults((prev) => ({ ...prev, [line.id]: res }))
 
     const section = sectionByLineId.get(line.id) ?? 'A'
