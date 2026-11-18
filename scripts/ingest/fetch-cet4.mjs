@@ -15,6 +15,7 @@ import { execSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import fs from 'node:fs'
 import https from 'node:https'
+import vm from 'node:vm'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -157,9 +158,10 @@ async function fetchPaperQuestions(paperKey) {
   const rawJs = await fetchText(
     `repos/123xzw999/cet4-exam-quiz/contents/data/papers/${paperKey}.js`
   )
-  const window = {}
-  eval(rawJs)
-  const paper = window.__CET4_PAPERS?.[paperKey]
+  const sandbox = { window: {} }
+  vm.createContext(sandbox)
+  vm.runInContext(rawJs, sandbox, { timeout: 5000 })
+  const paper = sandbox.window?.__CET4_PAPERS?.[paperKey]
   if (!paper) {
     throw new Error(`无法解析题目文件内容: ${paperKey}`)
   }
@@ -275,9 +277,6 @@ print('\\n\\n'.join(lines))
     const extracted = execSync(`python "${pyPath}"`, {
       maxBuffer: 10 * 1024 * 1024
     }).toString('utf8')
-    try {
-      unlinkSync(pyPath)
-    } catch {}
     if (extracted.length > 500) {
       let tContent = `Source: https://github.com/Aron0525/English-past-papers (listen-script.pdf)\n`
       tContent += `Collected: ${new Date().toISOString().slice(0, 10)}\n\n`
@@ -290,6 +289,12 @@ print('\\n\\n'.join(lines))
   } catch (err) {
     console.log(`  [PDF 听力原文未获取或失败] 将使用解析定位句生成概要原文: ${err.message}`)
   } finally {
+    const pyPath = join(targetDir, `temp_extract_${meta.set}.py`)
+    if (existsSync(pyPath)) {
+      try {
+        unlinkSync(pyPath)
+      } catch {}
+    }
     if (existsSync(tempPdf)) {
       try {
         unlinkSync(tempPdf)

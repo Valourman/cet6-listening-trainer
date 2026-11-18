@@ -7,7 +7,7 @@ import { guard, ipcFail } from '../utils/errors'
 const composeInputSchema = z.object({
   tags: z.array(z.string()).optional(),
   sections: z.array(z.enum(['A', 'B', 'C'])).optional(),
-  types: z.array(z.enum(['long_conversation', 'passage', 'lecture'])).optional(),
+  types: z.array(z.enum(['news', 'long_conversation', 'passage', 'lecture'])).optional(),
   mastered: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
   count: z.number().int().positive()
 })

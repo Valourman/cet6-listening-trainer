@@ -11,10 +11,7 @@ import type {
   DrillHistoryItem,
   DrillItem,
   DrillSubmitResult,
-  MasteredLevel,
-  OptionItem,
-  QuestionType,
-  SectionCode
+  OptionItem
 } from '../../../shared/types/domain'
 import { composeDrill, type CandidateItem } from '../../services/drill/compose.service'
 
@@ -47,31 +44,7 @@ interface OptionRow {
   content: string
 }
 
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
-
-function toMastered(raw: number): MasteredLevel {
-  if (raw === 1 || raw === 2) return raw
-  return 0
-}
-
-function parseTags(raw: string | null): string[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((t): t is string => typeof t === 'string' && t.length > 0)
-  } catch {
-    return []
-  }
-}
+import { toMastered, toQuestionType, toSection, parseTags } from './common'
 
 function generateSessionId(): string {
   const ts = Date.now().toString(36)
@@ -225,6 +198,9 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
         { id: string; finished_at: string | null } | undefined
       if (!session) {
         ipcFail('NOT_FOUND', `组卷会话 ${sessionId} 不存在`)
+      }
+      if (session.finished_at) {
+        ipcFail('CONFLICT', `该组卷会话已交卷（sessionId=${sessionId}）`)
       }
 
       const now = new Date().toISOString()

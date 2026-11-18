@@ -247,7 +247,11 @@ function processItem(item: ManifestItem): SetResult {
   if (!existsSync(answersFile))
     return { ...empty, status: 'FAIL', detail: `答案文件不存在：${item.answers_path}` }
 
-  const questions = parseQuestions(readFileSync(questionsFile, 'utf8'), item.questions_path, LEVEL_CODE)
+  const questions = parseQuestions(
+    readFileSync(questionsFile, 'utf8'),
+    item.questions_path,
+    LEVEL_CODE
+  )
   const answers = parseAnswers(readFileSync(answersFile, 'utf8'))
 
   const notes: string[] = []

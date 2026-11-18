@@ -4,8 +4,10 @@ import type {
   DrillItem,
   DrillSubmitResult,
   OptionLabel,
+  QuestionType,
   SectionCode
 } from '@shared/types/domain'
+import { QUESTION_TYPE_TITLES } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { playerEngine } from '../lib/player-engine'
@@ -21,13 +23,21 @@ interface DrillPageProps {
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
 
-const SECTION_BADGES: Record<
-  SectionCode,
-  { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
-> = {
-  A: { label: 'Section A · 长对话', tone: 'sectionA' },
-  B: { label: 'Section B · 听力篇章', tone: 'sectionB' },
-  C: { label: 'Section C · 讲座讲话', tone: 'sectionC' }
+const SECTION_TONE: Record<SectionCode, 'sectionA' | 'sectionB' | 'sectionC'> = {
+  A: 'sectionA',
+  B: 'sectionB',
+  C: 'sectionC'
+}
+
+function getSectionBadge(
+  section: SectionCode,
+  type: QuestionType
+): { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' } {
+  const typeTitle = QUESTION_TYPE_TITLES[type] || type
+  return {
+    label: `Section ${section} · ${typeTitle}`,
+    tone: SECTION_TONE[section]
+  }
 }
 
 export default function DrillPage({
@@ -45,6 +55,18 @@ export default function DrillPage({
   const playing = usePlayerStore((s) => s.playing)
 
   const currentItem: DrillItem | undefined = items[currentIndex]
+
+  // 页面离开时暂停播放，防止音频在后台继续播放
+  useEffect(() => {
+    return () => {
+      playerEngine.pause()
+    }
+  }, [])
+
+  // 切换题目时暂停当前播放
+  useEffect(() => {
+    playerEngine.pause()
+  }, [currentIndex])
 
   // 监听播放时钟：播放到达该题 audioEndMs 时自动暂停
   useEffect(() => {
@@ -199,8 +221,8 @@ export default function DrillPage({
                       <span className="text-[12px] text-ink-3">
                         （{item.paperTitle} 第 {item.qNo} 题）
                       </span>
-                      <Badge tone={SECTION_BADGES[item.section].tone}>
-                        {SECTION_BADGES[item.section].label}
+                      <Badge tone={getSectionBadge(item.section, item.type).tone}>
+                        {getSectionBadge(item.section, item.type).label}
                       </Badge>
                     </div>
                     {item.stem && (
@@ -352,7 +374,7 @@ export default function DrillPage({
                   // 音频加载错误降级
                 }}
                 onReady={() => {
-                  if (currentItem.audioStartMs != null && currentItem.audioStartMs > 0) {
+                  if (currentItem.audioStartMs != null && currentItem.audioStartMs >= 0) {
                     playerEngine.seekMs(currentItem.audioStartMs)
                   }
                 }}
@@ -372,8 +394,8 @@ export default function DrillPage({
         <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[14px] font-bold text-ink">Q{currentItem.qNo}</span>
-            <Badge tone={SECTION_BADGES[currentItem.section].tone}>
-              {SECTION_BADGES[currentItem.section].label}
+            <Badge tone={getSectionBadge(currentItem.section, currentItem.type).tone}>
+              {getSectionBadge(currentItem.section, currentItem.type).label}
             </Badge>
             {currentItem.tags.map((t) => (
               <span

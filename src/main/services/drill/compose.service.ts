@@ -1,13 +1,11 @@
-import type { MasteredLevel, QuestionType, SectionCode } from '../../../shared/types/domain'
+import type {
+  DrillFilter,
+  MasteredLevel,
+  QuestionType,
+  SectionCode
+} from '../../../shared/types/domain'
 
-/** 组卷入参过滤条件 */
-export interface DrillFilter {
-  tags?: string[]
-  sections?: SectionCode[]
-  types?: QuestionType[]
-  mastered?: MasteredLevel[]
-  count: number
-}
+export type { DrillFilter }
 
 /** 候选题目数据结构（纯函数依赖字段） */
 export interface CandidateItem {

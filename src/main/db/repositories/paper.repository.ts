@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { getAssetsRoot } from '../../utils/paths'
+import { toQuestionType, toSection } from './common'
 import {
   CET4_SECTION_TITLES,
   CET6_SECTION_TITLES,
@@ -11,7 +12,6 @@ import {
   type PaperUpsertInput,
   type PeaksPayload,
   type QuestionDetail,
-  type QuestionType,
   type SectionCode,
   type SectionGroup,
   type StemSource,
@@ -100,16 +100,6 @@ const PAPER_SELECT = `
     FROM papers p`
 
 const PAPER_ORDER = ' ORDER BY p.year DESC, p.month DESC, p.set_no ASC'
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
 
 function toStemSource(raw: string | null): StemSource | null {
   if (raw === 'printed' || raw === 'asr') return raw

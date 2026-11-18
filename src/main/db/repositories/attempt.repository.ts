@@ -3,6 +3,7 @@ import { getDb } from '../index'
 import { scoreAttempt } from '../../services/scoring.service'
 import { ipcFail } from '../../utils/errors'
 import { createWrongBookRepository } from './wrongbook.repository'
+import { toSection } from './common'
 import type {
   AttemptMode,
   AttemptResult,
@@ -74,11 +75,6 @@ interface ResultRow {
  */
 function conflict(message: string): never {
   return ipcFail('CONFLICT', message)
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
 }
 
 function toMode(raw: string): AttemptMode {

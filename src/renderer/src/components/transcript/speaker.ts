@@ -27,7 +27,13 @@ export function normalizeSpeakerRole(raw: string | null | undefined): ResolvedSp
 
   const upper = trimmed.toUpperCase()
 
-  if (upper === 'M' || upper === 'MAN' || upper === 'MALE' || trimmed === '男' || trimmed === '男声') {
+  if (
+    upper === 'M' ||
+    upper === 'MAN' ||
+    upper === 'MALE' ||
+    trimmed === '男' ||
+    trimmed === '男声'
+  ) {
     return { role: 'male', label: '男声' }
   }
 

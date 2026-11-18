@@ -265,7 +265,8 @@ function toSection(raw: string): SectionCode {
 }
 
 function toQuestionType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture')
+    return raw
   throw new Error(`非法 type：${raw}`)
 }
 
