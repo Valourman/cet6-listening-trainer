@@ -434,6 +434,7 @@ export interface AlignedPayload {
     section: string | null
     speaker: string | null
     textEn: string
+    textZh?: string | null
     startMs: number
     endMs: number
     matched: boolean

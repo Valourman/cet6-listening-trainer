@@ -19,17 +19,37 @@ import sys
 import time
 from pathlib import Path
 
+DEFAULT_INITIAL_PROMPT = (
+    "College English Test, Band 4 and Band 6, Listening Comprehension. "
+    "Section A. Section B. Section C. "
+    "Directions: In this section, you will hear two long conversations, two passages, and three recordings. "
+    "Conversation 1. Conversation 2. Passage 1. Passage 2. Recording 1. "
+    "Questions 1 to 4 are based on the conversation you have just heard."
+)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="faster-whisper 转写，输出 JSON 分段")
     parser.add_argument("audio", help="音频文件路径")
     parser.add_argument("-o", "--out", help="输出 JSON 路径，默认与音频同目录的 <stem>.asr.json")
-    parser.add_argument("--model", default="small", help="模型大小：tiny/base/small/medium/large-v3")
+    parser.add_argument(
+        "--model",
+        default="small",
+        help="模型大小：tiny/base/small/medium/large-v3/large-v3-turbo/distil-large-v3",
+    )
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--compute-type", default="int8")
     parser.add_argument("--language", default="en")
     parser.add_argument("--beam-size", type=int, default=5)
     parser.add_argument("--no-vad", action="store_true", help="关闭 VAD 过滤")
+    parser.add_argument("--min-silence-ms", type=int, default=450, help="VAD 静音切分阈值（毫秒）")
+    parser.add_argument("--speech-pad-ms", type=int, default=200, help="VAD 语音前后保留缓冲（毫秒）")
+    parser.add_argument(
+        "--initial-prompt",
+        default=DEFAULT_INITIAL_PROMPT,
+        help="考试域引导 Prompt（默认使用 CET 听力术语引导）",
+    )
+    parser.add_argument("--no-prompt", action="store_true", help="关闭 initial_prompt")
     parser.add_argument("--cpu-threads", type=int, default=0, help="CPU 线程数，0 表示由 ctranslate2 决定")
     parser.add_argument("--no-words", action="store_true", help="不输出词级时间戳（更快）")
     parser.add_argument("--limit-sec", type=float, default=0, help="只转写前 N 秒（调试用）")
@@ -58,12 +78,17 @@ def main() -> int:
     print(f"模型就绪，耗时 {time.time() - t0:.1f}s", flush=True)
 
     t1 = time.time()
+    prompt_text = None if args.no_prompt else (args.initial_prompt.strip() or None)
     segments_iter, info = model.transcribe(
         str(audio),
         language=args.language,
         beam_size=args.beam_size,
+        initial_prompt=prompt_text,
         vad_filter=not args.no_vad,
-        vad_parameters={"min_silence_duration_ms": 300},
+        vad_parameters={
+            "min_silence_duration_ms": max(100, args.min_silence_ms),
+            "speech_pad_ms": max(0, args.speech_pad_ms),
+        },
         condition_on_previous_text=False,
         word_timestamps=not args.no_words,
     )

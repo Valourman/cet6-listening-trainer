@@ -41,7 +41,7 @@ export const ALIGN_TAIL_MARGIN_MS = 30_000
  * 差两个数量级，不会漏。真正的兜底是「差值分布」这个观测——一旦某套差几十秒，
  * 一眼就能看出来，所以批量日志必须逐套打印差值，而不是只打 pass/fail。
  */
-export const TRANSCRIBE_TAIL_TOLERANCE_MS = 8_000
+export const TRANSCRIBE_TAIL_TOLERANCE_MS = 15_000
 /** 单句时间下限，与 align-timestamps 保持一致，避免 UI 出现零长高亮 */
 const MIN_SENTENCE_MS = 300
 

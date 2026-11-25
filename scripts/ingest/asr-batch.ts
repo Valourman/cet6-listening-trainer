@@ -20,6 +20,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCoverage, buildTranscribedPayload, parsePaperKey, type AsrFile } from './align-run'
 import { toAsrWords } from './align-timestamps'
+import {
+  refineTranscriptPayload,
+  resolveLlmCredentials,
+  type LlmCredentials
+} from './llm-refine-transcript'
 import { openDatabase } from '../../src/main/db/client'
 import { runMigrations } from '../../src/main/db/migrator'
 
@@ -54,12 +59,19 @@ interface Options {
    * 补一套已有缓存的残缺原文时没必要白跑几分钟 ASR。
    */
   overwriteDb: boolean
+  /** 启用 LLM 结合题目选项做上下文纠错、M/W 角色标注与中文翻译 */
+  refine: boolean
+  /** 透传给 asr_transcribe.py --model（如 small / distil-large-v3 / large-v3-turbo） */
+  whisperModel: string | null
+  /** 可选级别过滤（cet4 / cet6），避免 --only 在同年月套号下撞车 */
+  level: 'CET4' | 'CET6' | null
 }
 
 interface Candidate {
   paperId: number
   key: string
-  /** audio_assets.file_path，相对 assets/raw/cet6 */
+  level: string
+  /** audio_assets.file_path，相对 assets/raw/<level> */
   filePath: string
   durationMs: number
 }
@@ -97,7 +109,10 @@ function parseArgs(argv: string[]): Options {
     only: null,
     force: false,
     dryRun: false,
-    overwriteDb: false
+    overwriteDb: false,
+    refine: false,
+    whisperModel: null,
+    level: null
   }
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -124,15 +139,28 @@ function parseArgs(argv: string[]): Options {
       options.force = true
     } else if (arg === '--overwrite-db') {
       options.overwriteDb = true
+    } else if (arg === '--refine') {
+      options.refine = true
+    } else if (arg === '--whisper-model') {
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith('--')) throw new Error('--whisper-model 缺少模型名')
+      options.whisperModel = value
+      i += 1
+    } else if (arg === '--level') {
+      const value = (argv[i + 1] ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+      if (value !== 'CET4' && value !== 'CET6') throw new Error('--level 只支持 cet4 / cet6')
+      options.level = value
+      i += 1
     } else if (arg === '--dry-run') {
       options.dryRun = true
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         '用法：npx tsx scripts/ingest/asr-batch.ts [--limit N] [--only <key>] [--force]\n' +
-          '       [--overwrite-db] [--dry-run] [--db <path>]\n\n' +
-          '--overwrite-db  复用现有 asr.json 缓存重做原文并覆盖库，不重新转写\n' +
-          '                用于修补「原文残缺但 ASR 缓存完整」的卷，必须配 --only\n' +
-          '--force         强制重新转写（会覆盖 ASR 缓存），耗时数分钟'
+          '       [--overwrite-db] [--refine] [--whisper-model <model>] [--dry-run] [--db <path>]\n\n' +
+          '--overwrite-db    复用现有 asr.json 缓存重做原文并覆盖库，不重新转写\n' +
+          '--refine          启用大模型结合真题选项进行错词校对、M/W 角色标注与中文翻译\n' +
+          '--whisper-model   指定 Whisper 模型（默认 small，可选 distil-large-v3 / large-v3-turbo）\n' +
+          '--force           强制重新转写（会覆盖 ASR 缓存），耗时数分钟'
       )
       process.exit(0)
     } else {
@@ -151,7 +179,7 @@ function keyOf(candidate: { year: number; month: number; setNo: number }): strin
 function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
   const rows = db
     .prepare(
-      `SELECT p.id, p.year, p.month, p.set_no AS setNo, a.file_path AS filePath, a.duration_ms AS durationMs,
+      `SELECT p.id, p.year, p.month, p.set_no AS setNo, p.level, a.file_path AS filePath, a.duration_ms AS durationMs,
               (SELECT COUNT(*) FROM transcripts t WHERE t.paper_id = p.id) AS tc
          FROM papers p
          JOIN audio_assets a ON a.paper_id = p.id
@@ -162,30 +190,41 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
     year: number
     month: number
     setNo: number
+    level: string
     filePath: string
     durationMs: number
     tc: number
   }[]
 
-  const all = rows.map((row) => ({ ...row, key: keyOf(row) }))
+  const all = rows
+    .map((row) => ({ ...row, level: (row.level ?? 'CET6').toUpperCase(), key: keyOf(row) }))
+    .filter((row) => options.level === null || row.level === options.level)
 
   if (options.only !== null) {
     const hit = all.find((row) => row.key === options.only)
     if (hit === undefined) throw new Error(`--only ${options.only} 不在 papers 表里`)
 
-    // 只保护「人工原文对齐」的产物；本脚本自己写的 asr-transcribe 产物允许重跑（幂等）
+    // 只保护「人工原文对齐」的产物；本脚本自己写的 asr-transcribe（含 +llm-refined）允许重跑（幂等）
     if (
       hit.tc > 0 &&
       !options.force &&
       !options.overwriteDb &&
-      sourceOfAlignedFile(hit.key) !== 'asr-transcribe'
+      !sourceOfAlignedFile(hit.key, hit.level ?? 'CET6')?.startsWith('asr-transcribe')
     ) {
       throw new Error(
         `--only ${options.only} 已有 ${hit.tc} 行 transcripts（来源不是 asr-transcribe），` +
           `方案 B 会用 ASR 文本覆盖它；确认要覆盖请加 --overwrite-db（复用缓存）或 --force（重跑 ASR）`
       )
     }
-    return [{ paperId: hit.id, key: hit.key, filePath: hit.filePath, durationMs: hit.durationMs }]
+    return [
+      {
+        paperId: hit.id,
+        key: hit.key,
+        level: hit.level ?? 'CET6',
+        filePath: hit.filePath,
+        durationMs: hit.durationMs
+      }
+    ]
   }
 
   return all
@@ -193,15 +232,23 @@ function loadCandidates(db: SqliteDb, options: Options): Candidate[] {
     .map((row) => ({
       paperId: row.id,
       key: row.key,
+      level: row.level ?? 'CET6',
       filePath: row.filePath,
       durationMs: row.durationMs
     }))
 }
 
+/** 缓存目录：CET-6 沿用 assets/processed/<dir>/，CET-4 独立放 assets/processed/cet4/<dir>/ 避免同月同套覆盖 */
+function processedDirOf(level: string, dir: string): string {
+  return level.toUpperCase() === 'CET4'
+    ? join(PROCESSED_DIR, 'cet4', dir)
+    : join(PROCESSED_DIR, dir)
+}
+
 /** 读 aligned.json 的 source，判断这套产物是谁产出的 */
-function sourceOfAlignedFile(key: string): string | null {
+function sourceOfAlignedFile(key: string, level = 'CET6'): string | null {
   const { dir, file } = parsePaperKey(key)
-  const alignedPath = join(PROCESSED_DIR, dir, `${file}.aligned.json`)
+  const alignedPath = join(processedDirOf(level, dir), `${file}.aligned.json`)
   if (!existsSync(alignedPath)) return null
   try {
     const parsed = JSON.parse(readFileSync(alignedPath, 'utf8')) as { source?: string }
@@ -211,13 +258,16 @@ function sourceOfAlignedFile(key: string): string | null {
   }
 }
 
-/** 转写输入：优先用已归一化的 processed mp3，否则用原始素材 */
-function resolveAudioPath(key: string, rawFilePath: string): string | null {
+/** 转写输入：优先用已归一化的 processed mp3，否则按级别取原始素材 */
+function resolveAudioPath(key: string, level: string, rawFilePath: string): string | null {
   const { dir, file } = parsePaperKey(key)
-  const processed = join(PROCESSED_DIR, dir, `${file}.mp3`)
+  const processed = join(processedDirOf(level, dir), `${file}.mp3`)
   if (existsSync(processed)) return processed
-  const raw = join(RAW_DIR, rawFilePath)
+  const levelDir = level.toUpperCase() === 'CET4' ? 'cet4' : 'cet6'
+  const raw = join(ROOT, 'assets', 'raw', levelDir, rawFilePath)
   if (existsSync(raw)) return raw
+  const fallbackRaw = join(RAW_DIR, rawFilePath)
+  if (existsSync(fallbackRaw)) return fallbackRaw
   return null
 }
 
@@ -260,11 +310,16 @@ function inspectCache(asrPath: string, dbDurationMs: number): CacheState {
 
 function runAsr(
   audioPath: string,
-  asrPath: string
+  asrPath: string,
+  whisperModel: string | null
 ): { ok: boolean; elapsedMs: number; message: string } {
   mkdirSync(dirname(asrPath), { recursive: true })
   const startedAt = Date.now()
-  const child = spawnSync(PYTHON, [ASR_SCRIPT, audioPath, '-o', asrPath], {
+  const args = [ASR_SCRIPT, audioPath, '-o', asrPath]
+  if (whisperModel) {
+    args.push('--model', whisperModel)
+  }
+  const child = spawnSync(PYTHON, args, {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024
   })
@@ -292,13 +347,22 @@ function writeTranscripts(
   const insert = db.prepare(
     `INSERT INTO transcripts
        (paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned, question_id)
-     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, NULL)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)`
   )
 
   const apply = db.transaction((rows: typeof payload.sentences) => {
     remove.run(paperId)
     for (const row of rows) {
-      insert.run(paperId, row.section, row.seq, row.speaker, row.textEn, row.startMs, row.endMs)
+      insert.run(
+        paperId,
+        row.section,
+        row.seq,
+        row.speaker,
+        row.textEn,
+        row.textZh ?? null,
+        row.startMs,
+        row.endMs
+      )
     }
   })
   apply(payload.sentences)
@@ -311,10 +375,16 @@ function countRows(db: SqliteDb, paperId: number): number {
   return row.c
 }
 
-function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetResult {
+async function processOne(
+  db: SqliteDb,
+  candidate: Candidate,
+  options: Options,
+  llmCredentials: LlmCredentials | null
+): Promise<SetResult> {
   const { dir, file } = parsePaperKey(candidate.key)
-  const asrPath = join(PROCESSED_DIR, dir, `${file}.asr.json`)
-  const alignedPath = join(PROCESSED_DIR, dir, `${file}.aligned.json`)
+  const cacheDir = processedDirOf(candidate.level, dir)
+  const asrPath = join(cacheDir, `${file}.asr.json`)
+  const alignedPath = join(cacheDir, `${file}.aligned.json`)
   const base: SetResult = {
     key: candidate.key,
     outcome: 'failed',
@@ -326,7 +396,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     detail: ''
   }
 
-  const audioPath = resolveAudioPath(candidate.key, candidate.filePath)
+  const audioPath = resolveAudioPath(candidate.key, candidate.level, candidate.filePath)
   if (audioPath === null) {
     return { ...base, detail: `找不到音频：${candidate.filePath}` }
   }
@@ -369,7 +439,7 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
   let asrReused = true
   if (options.force || !cache.valid) {
     asrReused = false
-    const run = runAsr(audioPath, asrPath)
+    const run = runAsr(audioPath, asrPath, options.whisperModel)
     asrMs = run.elapsedMs
     if (!run.ok) return { ...base, asrMs, detail: run.message }
     asr = JSON.parse(readFileSync(asrPath, 'utf8')) as AsrFile
@@ -393,8 +463,20 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     }
   }
 
-  // ---- 2. aligned.json ----
-  const payload = buildTranscribedPayload(asr, candidate.key)
+  // ---- 2. aligned.json（可选 LLM 上下文纠错 + 角色标定 + 中文翻译） ----
+  let payload = buildTranscribedPayload(asr, candidate.key)
+  let refineSummary = ''
+  if (options.refine && llmCredentials) {
+    const refined = await refineTranscriptPayload(db, candidate.paperId, payload, {
+      credentials: llmCredentials,
+      onProgress: (done, total, section) => {
+        process.stdout.write(`\r    [llm-refine] ${candidate.level}:${candidate.key} Section ${section}: ${done}/${total}`)
+      }
+    })
+    if (payload.sentences.length > 0) process.stdout.write('\n')
+    payload = refined.payload
+    refineSummary = `｜LLM精修 ${refined.stats.refinedSentences}/${refined.stats.totalSentences}`
+  }
   mkdirSync(dirname(alignedPath), { recursive: true })
   writeFileSync(alignedPath, `${JSON.stringify(payload, null, 1)}\n`, 'utf8')
 
@@ -421,11 +503,13 @@ function processOne(db: SqliteDb, candidate: Candidate, options: Options): SetRe
     words: asr.words.length,
     lastWordEndMs,
     sentenceCount: payload.sentences.length,
-    detail: asrReused ? `复用缓存（${coverage.detail}）` : `转写完成（${coverage.detail}）`
+    detail:
+      (asrReused ? `复用缓存（${coverage.detail}）` : `转写完成（${coverage.detail}）`) +
+      refineSummary
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   let options: Options
   try {
     options = parseArgs(process.argv.slice(2))
@@ -444,6 +528,18 @@ function main(): void {
   const db = openDatabase(options.dbPath)
   runMigrations(db, MIGRATIONS_DIR)
 
+  let llmCredentials: LlmCredentials | null = null
+  if (options.refine && !options.dryRun) {
+    try {
+      llmCredentials = resolveLlmCredentials(db)
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error))
+      db.close()
+      process.exitCode = 1
+      return
+    }
+  }
+
   let candidates: Candidate[]
   try {
     candidates = loadCandidates(db, options)
@@ -459,18 +555,21 @@ function main(): void {
   console.log(`数据库：${options.dbPath}`)
   console.log(
     `候选 ${candidates.length} 套${options.only === null ? '（papers 中还没有 transcripts 的卷）' : ''}` +
-      `${options.force ? '｜--force 重转' : ''}${options.dryRun ? '｜dry-run 不落盘' : ''}`
+      `${options.force ? '｜--force 重转' : ''}` +
+      `${options.refine ? `｜--refine LLM精修(${llmCredentials?.model ?? 'dry-run'})` : ''}` +
+      `${options.dryRun ? '｜dry-run 不落盘' : ''}`
   )
   console.log('')
 
   const results: SetResult[] = []
   const batchStartedAt = Date.now()
 
-  candidates.forEach((candidate, index) => {
-    const label = `[${index + 1}/${candidates.length}] ${candidate.key}`
+  for (let index = 0; index < candidates.length; index += 1) {
+    const candidate = candidates[index]
+    const label = `[${index + 1}/${candidates.length}] ${candidate.level}:${candidate.key}`
     let result: SetResult
     try {
-      result = processOne(db, candidate, options)
+      result = await processOne(db, candidate, options, llmCredentials)
     } catch (error) {
       result = {
         key: candidate.key,
@@ -497,7 +596,7 @@ function main(): void {
         : `  ${result.words} 词  末词 ${(result.lastWordEndMs / 1000).toFixed(1)}s  ${result.sentenceCount} 句`
     console.log(`${mark} ${label}  ${asrPart}${numbers}`)
     if (result.detail !== '') console.log(`    ${result.detail}`)
-  })
+  }
 
   const elapsed = Date.now() - batchStartedAt
   const ok = results.filter((r) => r.outcome === 'ok')
@@ -531,4 +630,4 @@ function main(): void {
   process.exitCode = failed.length > 0 ? 1 : 0
 }
 
-main()
+void main()
