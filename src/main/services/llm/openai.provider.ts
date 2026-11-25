@@ -17,6 +17,15 @@ export interface StreamChatParams {
 
 export function normalizeBaseUrl(url: string): string {
   const trimmed = url.trim().replace(/\/+$/, '')
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('[CONFIG] Base URL 格式不正确，请输入完整的 http/https 地址')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('[CONFIG] Base URL 仅支持 http/https 协议')
+  }
   if (trimmed.endsWith('/chat/completions')) {
     return trimmed
   }
@@ -68,6 +77,32 @@ export async function streamChat(params: StreamChatParams): Promise<string> {
   let buffer = ''
   let fullText = ''
 
+  const processLine = (line: string): boolean => {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:')) return false
+
+    if (trimmed === 'data: [DONE]') {
+      return true
+    }
+
+    if (trimmed.startsWith('data:')) {
+      const jsonStr = trimmed.slice(5).trim()
+      try {
+        const data = JSON.parse(jsonStr) as {
+          choices?: Array<{ delta?: { content?: string } }>
+        }
+        const delta = data.choices?.[0]?.delta?.content
+        if (delta) {
+          fullText += delta
+          onChunk(delta)
+        }
+      } catch {
+        // 忽略非 JSON 行
+      }
+    }
+    return false
+  }
+
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -78,29 +113,14 @@ export async function streamChat(params: StreamChatParams): Promise<string> {
       buffer = lines.pop() ?? ''
 
       for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed || trimmed.startsWith(':') || trimmed.startsWith('event:')) continue
-
-        if (trimmed === 'data: [DONE]') {
-          return fullText
-        }
-
-        if (trimmed.startsWith('data:')) {
-          const jsonStr = trimmed.slice(5).trim()
-          try {
-            const data = JSON.parse(jsonStr) as {
-              choices?: Array<{ delta?: { content?: string } }>
-            }
-            const delta = data.choices?.[0]?.delta?.content
-            if (delta) {
-              fullText += delta
-              onChunk(delta)
-            }
-          } catch {
-            // 忽略非 JSON 行
-          }
-        }
+        if (processLine(line)) return fullText
       }
+    }
+
+    // 冲洗多字节 UTF-8 尾块与不带换行符的最后一行 SSE 事件
+    buffer += decoder.decode()
+    if (buffer.trim()) {
+      processLine(buffer)
     }
   } catch (err: unknown) {
     if (signal?.aborted) {
@@ -129,22 +149,25 @@ export async function testConnection(config: {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 12000)
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sanitizedKey}`
-      },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [{ role: 'user', content: 'Hi' }],
-        max_tokens: 5,
-        stream: false
-      }),
-      signal: controller.signal
-    })
-
-    clearTimeout(timeout)
+    let res: Response
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sanitizedKey}`
+        },
+        body: JSON.stringify({
+          model: config.model,
+          messages: [{ role: 'user', content: 'Hi' }],
+          max_tokens: 5,
+          stream: false
+        }),
+        signal: controller.signal
+      })
+    } finally {
+      clearTimeout(timeout)
+    }
 
     if (res.ok) {
       return { ok: true, message: '连接成功！API 配置有效' }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AttemptMode, PaperSummary } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { cn } from './lib/cn'
@@ -10,10 +10,23 @@ import StatsPage from './pages/StatsPage'
 import SettingsModal from './components/settings/SettingsModal'
 
 type Tab = 'library' | 'wrongbook' | 'vocab' | 'stats'
+type LevelFilter = 'all' | 'CET6' | 'CET4'
 
 interface ActivePaperSession {
   paperId: number
   mode: AttemptMode
+}
+
+const LEVEL_FILTERS: { id: LevelFilter; label: string }[] = [
+  { id: 'all', label: '全部' },
+  { id: 'CET6', label: 'CET-6' },
+  { id: 'CET4', label: 'CET-4' }
+]
+
+function normalizePaperLevel(paper: PaperSummary): 'CET4' | 'CET6' {
+  const lv = (paper.level ?? '').toUpperCase()
+  if (lv === 'CET4' || paper.title.toUpperCase().includes('CET-4')) return 'CET4'
+  return 'CET6'
 }
 
 const TABS: { id: Tab; label: string }[] = [
@@ -38,9 +51,16 @@ function PaperCard({
   onMock: () => void
 }): React.JSX.Element {
   const duration = minutes(paper.durationMs)
+  const level = normalizePaperLevel(paper)
+  const isCet4 = level === 'CET4'
   return (
     <div className="group relative flex flex-col justify-between overflow-hidden rounded-card border border-line bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-float">
-      <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-brand-500 via-indigo-500 to-sky-400 opacity-70 transition-opacity group-hover:opacity-100" />
+      <div
+        className={cn(
+          'absolute top-0 inset-x-0 h-1 bg-gradient-to-r opacity-70 transition-opacity group-hover:opacity-100',
+          isCet4 ? 'from-emerald-500 via-teal-500 to-cyan-400' : 'from-brand-500 via-indigo-500 to-sky-400'
+        )}
+      />
 
       <div>
         <div className="flex items-center justify-between gap-2">
@@ -52,6 +72,16 @@ function PaperCard({
               第 {paper.setNo} 套
             </span>
           </div>
+          <span
+            className={cn(
+              'shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide',
+              isCet4
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700'
+                : 'border-brand-500/30 bg-brand-50 text-brand-700'
+            )}
+          >
+            {isCet4 ? 'CET-4' : 'CET-6'}
+          </span>
         </div>
 
         <div className="mt-5 flex items-end justify-between gap-3 border-t border-line/50 pt-3">
@@ -100,13 +130,23 @@ export default function App(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [activeSession, setActiveSession] = useState<ActivePaperSession | null>(null)
   const [tab, setTab] = useState<Tab>('library')
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>('all')
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
 
+  const loadSeqRef = useRef(0)
+
   const loadPapers = useCallback(() => {
+    const seq = ++loadSeqRef.current
     setError(null)
     call(() => window.api.paper.list())
-      .then(setPapers)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .then((list) => {
+        if (seq === loadSeqRef.current) setPapers(list)
+      })
+      .catch((e: unknown) => {
+        if (seq === loadSeqRef.current) {
+          setError(e instanceof Error ? e.message : String(e))
+        }
+      })
   }, [])
 
   useEffect(() => {
@@ -129,6 +169,7 @@ export default function App(): React.JSX.Element {
           onGoWrongBook={() => {
             setActiveSession(null)
             setTab('wrongbook')
+            loadPapers()
           }}
           onOpenSettings={() => setIsSettingsOpen(true)}
         />
@@ -195,59 +236,109 @@ export default function App(): React.JSX.Element {
         </header>
 
         <main className="rise">
-          {tab === 'library' && (
-            <>
-              <SectionLabel aside={papers ? `${papers.length} 套` : undefined}>真题库</SectionLabel>
+          {tab === 'library' && (() => {
+            const filteredPapers =
+              papers === null
+                ? null
+                : levelFilter === 'all'
+                  ? papers
+                  : papers.filter((p) => normalizePaperLevel(p) === levelFilter)
 
-              {error && (
-                <Card className="border-bad/30 bg-bad-soft">
-                  <p className="text-[13px] text-bad">加载失败：{error}</p>
-                </Card>
-              )}
+            return (
+              <>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <SectionLabel
+                    aside={filteredPapers ? `${filteredPapers.length} 套` : undefined}
+                  >
+                    真题库
+                  </SectionLabel>
 
-              {!error && papers === null && (
-                <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-ink-3">
-                  <Spinner />
-                  正在读取题库…
-                </div>
-              )}
-
-              {!error && papers !== null && papers.length === 0 && (
-                <EmptyState
-                  title="题库还是空的"
-                  hint="应用未检测到真题音频素材。您可以点击下方按钮一键打开本地素材目录放入真题，或参考使用手册导入。"
-                  action={
-                    <div className="flex items-center gap-3">
-                      <Button
-                        variant="primary"
-                        onClick={() => {
-                          window.api.app?.openAssetsFolder?.().catch(() => {})
-                        }}
-                      >
-                        打开本地素材目录
-                      </Button>
-                      <Button variant="subtle" onClick={loadPapers}>
-                        重新检测题库
-                      </Button>
+                  {papers && papers.length > 0 && (
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-line/70 bg-surface-sunken/70 p-1">
+                      {LEVEL_FILTERS.map((f) => {
+                        const active = levelFilter === f.id
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setLevelFilter(f.id)}
+                            className={cn(
+                              'rounded-md px-2.5 py-1 text-[12px] transition-colors',
+                              active
+                                ? 'bg-surface font-medium text-ink shadow-xs'
+                                : 'text-ink-3 hover:text-ink'
+                            )}
+                          >
+                            {f.label}
+                          </button>
+                        )
+                      })}
                     </div>
-                  }
-                />
-              )}
-
-              {!error && papers !== null && papers.length > 0 && (
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-                  {papers.map((paper) => (
-                    <PaperCard
-                      key={paper.id}
-                      paper={paper}
-                      onPractice={() => setActiveSession({ paperId: paper.id, mode: 'practice' })}
-                      onMock={() => setActiveSession({ paperId: paper.id, mode: 'mock' })}
-                    />
-                  ))}
+                  )}
                 </div>
-              )}
-            </>
-          )}
+
+                {error && (
+                  <Card className="border-bad/30 bg-bad-soft">
+                    <p className="text-[13px] text-bad">加载失败：{error}</p>
+                  </Card>
+                )}
+
+                {!error && filteredPapers === null && (
+                  <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-ink-3">
+                    <Spinner />
+                    正在读取题库…
+                  </div>
+                )}
+
+                {!error && filteredPapers !== null && papers!.length === 0 && (
+                  <EmptyState
+                    title="题库还是空的"
+                    hint="应用未检测到真题音频素材。您可以点击下方按钮一键打开本地素材目录放入真题，或参考使用手册导入。"
+                    action={
+                      <div className="flex items-center gap-3">
+                        <Button
+                          variant="primary"
+                          onClick={() => {
+                            window.api.app?.openAssetsFolder?.().catch(() => {})
+                          }}
+                        >
+                          打开本地素材目录
+                        </Button>
+                        <Button variant="subtle" onClick={loadPapers}>
+                          重新检测题库
+                        </Button>
+                      </div>
+                    }
+                  />
+                )}
+
+                {!error && filteredPapers !== null && papers!.length > 0 && filteredPapers.length === 0 && (
+                  <EmptyState
+                    title={`暂无 ${levelFilter === 'CET4' ? 'CET-4' : 'CET-6'} 真题`}
+                    hint="当前筛选级别下没有试卷，可以切换为「全部」查看已有真题。"
+                    action={
+                      <Button variant="subtle" onClick={() => setLevelFilter('all')}>
+                        查看全部真题
+                      </Button>
+                    }
+                  />
+                )}
+
+                {!error && filteredPapers !== null && filteredPapers.length > 0 && (
+                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
+                    {filteredPapers.map((paper) => (
+                      <PaperCard
+                        key={paper.id}
+                        paper={paper}
+                        onPractice={() => setActiveSession({ paperId: paper.id, mode: 'practice' })}
+                        onMock={() => setActiveSession({ paperId: paper.id, mode: 'mock' })}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )
+          })()}
 
           {tab === 'wrongbook' && <WrongBookPage onGoLibrary={() => setTab('library')} />}
           {tab === 'vocab' && <VocabPage onGoLibrary={() => setTab('library')} />}

@@ -154,7 +154,11 @@ export default function AnswerSheet({
       {/* 挂到 body 上：页面里带 transform 的动画容器会改变 fixed 的包含块，弹窗会偏出视口中心 */}
       {isConfirming &&
         createPortal(
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-6">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-6"
+          >
             <div className="w-full max-w-sm rounded-card bg-surface p-5 shadow-float">
               <h3 className="text-[13px] font-medium text-ink">
                 {isMock && isAudioEnded

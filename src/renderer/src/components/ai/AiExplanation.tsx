@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { call } from '../../lib/ipc'
+import { call, isMissingApiKey } from '../../lib/ipc'
 import { Badge, Button, Spinner } from '../ui'
 
 interface AiExplanationProps {
@@ -76,6 +76,7 @@ export default function AiExplanation({
   const [copied, setCopied] = useState(false)
 
   const activeReqIdRef = useRef<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     // 监听全局流式推送
@@ -88,6 +89,7 @@ export default function AiExplanation({
 
     const unDone = window.api.ai.onDone((payload) => {
       if (payload.requestId === activeReqIdRef.current) {
+        activeReqIdRef.current = null
         if (payload.ok) {
           setStatus('done')
         } else {
@@ -100,10 +102,24 @@ export default function AiExplanation({
     return () => {
       unChunk()
       unDone()
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+      if (activeReqIdRef.current) {
+        const reqId = activeReqIdRef.current
+        activeReqIdRef.current = null
+        void window.api.ai.abort(reqId).catch(() => {})
+      }
     }
   }, [])
 
   const startAnalysis = async (): Promise<void> => {
+    if (activeReqIdRef.current) {
+      const prevId = activeReqIdRef.current
+      activeReqIdRef.current = null
+      void window.api.ai.abort(prevId).catch(() => {})
+    }
     const reqId = `q_${questionId}_${Date.now()}`
     activeReqIdRef.current = reqId
     setStatus('streaming')
@@ -113,12 +129,16 @@ export default function AiExplanation({
 
     try {
       const res = await call(() => window.api.ai.explainQuestion(questionId, reqId))
+      if (activeReqIdRef.current !== reqId) return
       if (res.cached && res.cachedContent) {
+        activeReqIdRef.current = null
         setContent(res.cachedContent)
         setStatus('done')
         setCached(true)
       }
     } catch (err) {
+      if (activeReqIdRef.current !== reqId) return
+      activeReqIdRef.current = null
       setStatus('error')
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMsg(msg)
@@ -126,17 +146,23 @@ export default function AiExplanation({
   }
 
   const handleAbort = async (): Promise<void> => {
-    if (activeReqIdRef.current) {
-      await call(() => window.api.ai.abort(activeReqIdRef.current!)).catch(() => {})
-      setStatus('done')
-    }
+    const reqId = activeReqIdRef.current
+    if (!reqId) return
+    // 立即清空 ref 再发 abort，防止在途 chunk 重新把状态翻回 streaming 导致卡死
+    activeReqIdRef.current = null
+    setStatus('done')
+    await call(() => window.api.ai.abort(reqId)).catch(() => {})
   }
 
   const handleCopy = (): void => {
     if (!content) return
-    navigator.clipboard.writeText(content)
+    void navigator.clipboard.writeText(content).catch(() => {})
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false)
+      copyTimerRef.current = null
+    }, 2000)
   }
 
   if (status === 'idle') {
@@ -201,12 +227,12 @@ export default function AiExplanation({
       {status === 'error' && (
         <div className="rounded-ctl bg-bad-soft p-3 text-[12px] text-bad space-y-2">
           <p>解析失败：{errorMsg}</p>
-          {errorMsg?.includes('NO_API_KEY') && onOpenSettings && (
+          {isMissingApiKey(errorMsg) && onOpenSettings && (
             <Button variant="danger" size="sm" onClick={onOpenSettings}>
               去配置 API Key
             </Button>
           )}
-          {!errorMsg?.includes('NO_API_KEY') && (
+          {!isMissingApiKey(errorMsg) && (
             <Button variant="subtle" size="sm" onClick={startAnalysis}>
               重试
             </Button>

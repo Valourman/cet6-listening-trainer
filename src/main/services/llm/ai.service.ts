@@ -42,15 +42,18 @@ export class AiService {
 
   getCachedQuestionExplanation(questionId: number): string | null {
     const db = getDb()
+    const { model } = settingsRepo.getAiCredentials()
     const stmt = db.prepare(`
       SELECT content FROM ai_analyses
       WHERE target_type = 'question'
         AND target_id = ?
         AND prompt_version = ?
+        AND model = ?
       LIMIT 1
     `)
-    const row = stmt.get(questionId, PROMPT_VERSION.explainQuestion) as
-      { content: string } | undefined
+    const row = stmt.get(questionId, PROMPT_VERSION.explainQuestion, model) as
+      | { content: string }
+      | undefined
     return row ? row.content : null
   }
 
@@ -83,10 +86,17 @@ export class AiService {
       throw new Error('[NO_API_KEY] 尚未配置 API Key，请点击右上角「设置」配置大模型凭证')
     }
 
-    // 3. 读取题目与选项数据
+    // 3. 读取题目与选项数据（显式 AS 映射到 camelCase，防止 SQLite snake_case 字段读取为 undefined）
     const db = getDb()
     const qStmt = db.prepare(`
-      SELECT id, paper_id, section, q_no, stem, answer_label, audio_start_ms, audio_end_ms
+      SELECT id,
+             paper_id AS paperId,
+             section,
+             q_no AS qNo,
+             stem,
+             answer_label AS answerLabel,
+             audio_start_ms AS audioStartMs,
+             audio_end_ms AS audioEndMs
       FROM questions WHERE id = ?
     `)
     const q = qStmt.get(questionId) as QuestionExplanationMeta | undefined
@@ -102,14 +112,15 @@ export class AiService {
     // 4. 抽取对应的听力原文（优先按 question_id 关联，其次按时间窗或 Section 覆盖）
     let transcripts: TranscriptMeta[] = []
     const byQidStmt = db.prepare(`
-      SELECT speaker, text_en, text_zh FROM transcripts WHERE question_id = ? ORDER BY seq
+      SELECT speaker, text_en AS textEn, text_zh AS textZh
+      FROM transcripts WHERE question_id = ? ORDER BY seq
     `)
     transcripts = byQidStmt.all(questionId) as TranscriptMeta[]
 
     if (transcripts.length === 0 && q.audioStartMs !== null && q.audioEndMs !== null) {
       // 容差前后 6 秒时间窗
       const byTimeStmt = db.prepare(`
-        SELECT speaker, text_en, text_zh FROM transcripts
+        SELECT speaker, text_en AS textEn, text_zh AS textZh FROM transcripts
         WHERE paper_id = ? AND start_ms <= ? AND end_ms >= ?
         ORDER BY seq
       `)
@@ -123,7 +134,7 @@ export class AiService {
     if (transcripts.length === 0) {
       // 兜底：取该 Section 前 20 句
       const bySectionStmt = db.prepare(`
-        SELECT speaker, text_en, text_zh FROM transcripts
+        SELECT speaker, text_en AS textEn, text_zh AS textZh FROM transcripts
         WHERE paper_id = ? AND section = ?
         ORDER BY seq LIMIT 20
       `)
@@ -181,8 +192,10 @@ ${transcriptText || '（暂无对应听力文本）'}`
         onChunk: onDelta
       })
 
-      // 保存到数据库缓存
-      this.saveExplanationCache(questionId, aiConfig.model, fullText)
+      // 仅在流返回有效内容时保存到数据库缓存，避免缓存空串
+      if (fullText.trim()) {
+        this.saveExplanationCache(questionId, aiConfig.model, fullText)
+      }
       return { fullText, cached: false }
     } finally {
       this.activeControllers.delete(requestId)

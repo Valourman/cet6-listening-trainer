@@ -1,24 +1,98 @@
 import { ipcMain } from 'electron'
+import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { settingsRepo } from '../db/repositories/settings.repository'
-import { guard } from '../utils/errors'
+import { guard, ipcFail } from '../utils/errors'
 import type { AiConfigInput } from '../../shared/types/domain'
 
+/**
+ * `settings:set` 的直写白名单。
+ *
+ * 只有不需要额外处理（加密、净化、类型转换）的键才允许走这条通用通道：
+ * `ai.apiKey` 必须经 `settings:setAiConfig` 的 encryptSecret 路径落库，
+ * 否则渲染层可写入明文密钥，也能塞任意 key 把 settings 表当键值存储用。
+ */
+const DIRECT_WRITABLE_KEYS = new Set(['ai.baseUrl', 'ai.model', 'ai.temperature'])
+const UI_KEY_PREFIX = 'ui.'
+
+function assertValidHttpUrl(raw: string, fieldName: string): void {
+  const trimmed = raw.trim()
+  if (!trimmed) return
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    ipcFail('VALIDATION', `${fieldName} 不是合法的 URL`)
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    ipcFail('VALIDATION', `${fieldName} 仅支持 http/https 协议`)
+  }
+}
+
+const aiConfigInputSchema = z.object({
+  baseUrl: z.string().optional(),
+  apiKey: z.string().optional(),
+  model: z.string().optional(),
+  temperature: z.number().finite().min(0).max(2).optional()
+})
+
+function assertReadableSetting(key: unknown): asserts key is string {
+  if (typeof key !== 'string' || key.length === 0) {
+    ipcFail('VALIDATION', 'settings:get 需要非空字符串 key')
+  }
+  if (key === 'ai.apiKey') {
+    ipcFail('VALIDATION', 'ai.apiKey 不允许直读，请使用 settings:getPublicAiConfig')
+  }
+}
+
+function assertWritableSetting(key: string, value: unknown): void {
+  if (typeof key !== 'string' || key.length === 0) {
+    ipcFail('VALIDATION', 'settings:set 需要非空字符串 key')
+  }
+  if (key === 'ai.apiKey') {
+    ipcFail('VALIDATION', 'ai.apiKey 不允许直写，请使用 settings:setAiConfig')
+  }
+  const isUiKey = key.startsWith(UI_KEY_PREFIX) && key.length > UI_KEY_PREFIX.length
+  if (!DIRECT_WRITABLE_KEYS.has(key) && !isUiKey) {
+    ipcFail('VALIDATION', `不允许写入设置项：${key}`)
+  }
+  if (typeof value !== 'string') {
+    ipcFail('VALIDATION', `设置项 ${key} 的值必须是字符串`)
+  }
+  if (key === 'ai.baseUrl') {
+    assertValidHttpUrl(value, 'ai.baseUrl')
+  }
+}
+
 export function registerSettingsIpc(): void {
-  ipcMain.handle(IPC.SETTINGS_GET, (_e, { key }: { key: string }) =>
-    guard(() => settingsRepo.get(key))
+  ipcMain.handle(IPC.SETTINGS_GET, (_e, raw: { key?: unknown } | undefined) =>
+    guard(() => {
+      assertReadableSetting(raw?.key)
+      return settingsRepo.get(raw.key)
+    })
   )
 
   ipcMain.handle(IPC.SETTINGS_SET, (_e, { key, value }: { key: string; value: string }) =>
-    guard(() => settingsRepo.set(key, value))
+    guard(() => {
+      assertWritableSetting(key, value)
+      settingsRepo.set(key, value)
+    })
   )
 
   ipcMain.handle(IPC.SETTINGS_GET_PUBLIC_AI_CONFIG, () =>
     guard(() => settingsRepo.getPublicAiConfig())
   )
 
-  ipcMain.handle(IPC.SETTINGS_SET_AI_CONFIG, (_e, input: AiConfigInput) =>
+  ipcMain.handle(IPC.SETTINGS_SET_AI_CONFIG, (_e, raw: unknown) =>
     guard(() => {
+      const parsed = aiConfigInputSchema.safeParse(raw)
+      if (!parsed.success) {
+        ipcFail('VALIDATION', 'AI 配置参数不合法')
+      }
+      const input: AiConfigInput = parsed.data
+      if (input.baseUrl !== undefined) {
+        assertValidHttpUrl(input.baseUrl, 'baseUrl')
+      }
       settingsRepo.setAiConfig(input)
       return settingsRepo.getPublicAiConfig()
     })

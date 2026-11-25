@@ -38,7 +38,9 @@ interface OptionRow {
 const QUESTION_COLUMNS = `id, q_no, type, stem, stem_source, audio_start_ms, audio_end_ms`
 
 function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
+    return raw
+  }
   throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 

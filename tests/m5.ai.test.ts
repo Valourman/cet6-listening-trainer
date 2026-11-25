@@ -50,6 +50,11 @@ describe('M5 AI 助手单元测试', () => {
       expect(maskApiKey('')).toBe('')
     })
 
+    it('无 enc:/b64: 前缀的密文按空值处理，不原样回传明文', () => {
+      expect(decryptSecret('sk-plain-text-key-1234')).toBe('')
+      expect(decryptSecret('plain')).toBe('')
+    })
+
     it('API Key 掩码保护', () => {
       expect(maskApiKey('12345')).toBe('********')
       expect(maskApiKey('sk-12345678abcd')).toBe('sk-****abcd')

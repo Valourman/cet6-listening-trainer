@@ -166,11 +166,29 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
           void load(query)
         }}
         onRestart={() => {
-          if (lastDrillFilter) {
-            void handleStartDrill(lastDrillFilter)
-          } else {
+          if (!lastDrillFilter) {
+            setMode('list')
+            setDrillResult(null)
             setIsDrillModalOpen(true)
+            void load(query)
+            return
           }
+          void handleStartDrill(lastDrillFilter)
+            .then((ok) => {
+              if (!ok) {
+                setMode('list')
+                setDrillResult(null)
+                setEditError('当前筛选条件下暂无可练的错题，请重新调整组卷条件。')
+                setIsDrillModalOpen(true)
+                void load(query)
+              }
+            })
+            .catch((e: unknown) => {
+              setMode('list')
+              setDrillResult(null)
+              setEditError(`重新组卷失败：${toIpcError(e).message}`)
+              void load(query)
+            })
         }}
       />
     )

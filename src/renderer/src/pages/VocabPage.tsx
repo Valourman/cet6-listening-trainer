@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VocabItem, VocabQuery } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { Badge, Button, Card, EmptyState, SectionLabel, Spinner } from '../components/ui'
@@ -53,8 +53,10 @@ const SM2_RATINGS = [
 
 export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.Element {
   const [items, setItems] = useState<VocabItem[] | null>(null)
+  const [dueItems, setDueItems] = useState<VocabItem[]>([])
   const [filter, setFilter] = useState<FilterType>('all')
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [loading, setLoading] = useState(true)
 
   /** 卡片复习模式状态 */
@@ -62,18 +64,38 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [reviewQueue, setReviewQueue] = useState<VocabItem[]>([])
   const [reviewIndex, setReviewIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
+  const [ratingSubmitting, setRatingSubmitting] = useState(false)
+
+  const loadSeqRef = useRef(0)
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search), 200)
+    return () => window.clearTimeout(timer)
+  }, [search])
 
   const loadWords = useCallback(() => {
+    const seq = ++loadSeqRef.current
     setLoading(true)
     const query: VocabQuery = {
       filter,
-      search: search.trim() ? search.trim() : undefined
+      search: debouncedSearch.trim() ? debouncedSearch.trim() : undefined
     }
-    call(() => window.api.vocab.list(query))
-      .then(setItems)
-      .catch((e) => console.error('加载生词失败', e))
-      .finally(() => setLoading(false))
-  }, [filter, search])
+    Promise.all([
+      call(() => window.api.vocab.list(query)),
+      call(() => window.api.vocab.list({ filter: 'due' }))
+    ])
+      .then(([listData, dueData]) => {
+        if (seq !== loadSeqRef.current) return
+        setItems(listData)
+        setDueItems(dueData)
+      })
+      .catch((e) => {
+        if (seq === loadSeqRef.current) console.error('加载生词失败', e)
+      })
+      .finally(() => {
+        if (seq === loadSeqRef.current) setLoading(false)
+      })
+  }, [filter, debouncedSearch])
 
   useEffect(() => {
     loadWords()
@@ -81,8 +103,12 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
   const handleDelete = async (id: number): Promise<void> => {
     if (!confirm('确定要从生词本中移除该单词吗？')) return
-    await call(() => window.api.vocab.delete(id))
-    loadWords()
+    try {
+      await call(() => window.api.vocab.delete(id))
+      loadWords()
+    } catch (e) {
+      alert(`移出生词本失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   const handlePronounce = (word: string): void => {
@@ -100,13 +126,16 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     setReviewQueue(queue)
     setReviewIndex(0)
     setIsFlipped(false)
+    setRatingSubmitting(false)
     setReviewing(true)
   }
 
   const handleReviewRating = async (rating: number): Promise<void> => {
+    if (ratingSubmitting) return
     const current = reviewQueue[reviewIndex]
     if (!current) return
 
+    setRatingSubmitting(true)
     try {
       await call(() => window.api.vocab.review({ id: current.id, rating }))
       if (reviewIndex + 1 < reviewQueue.length) {
@@ -118,6 +147,8 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       }
     } catch (e) {
       alert(`保存复习记录失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setRatingSubmitting(false)
     }
   }
 
@@ -250,9 +281,10 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     <button
                       key={r.rating}
                       type="button"
+                      disabled={ratingSubmitting}
                       onClick={() => handleReviewRating(r.rating)}
                       className={cn(
-                        'flex flex-col items-center justify-center py-2 px-1 rounded-ctl border border-line/60 transition-colors',
+                        'flex flex-col items-center justify-center py-2 px-1 rounded-ctl border border-line/60 transition-colors disabled:opacity-50',
                         r.color
                       )}
                     >
@@ -270,9 +302,6 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   }
 
   // --- 列表浏览模式 ---
-  const dueItems =
-    items?.filter((i) => i.srsDueAt && new Date(i.srsDueAt).getTime() <= Date.now()) ?? []
-
   return (
     <div className="space-y-6">
       {/* 顶部操作区 */}

@@ -187,7 +187,10 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
 
     // ② 更新会话：耗时取 started_at → 现在，不信渲染进程上报的时长
     const finishedAt = new Date()
-    const durationMs = Math.max(0, finishedAt.getTime() - Date.parse(attempt.started_at))
+    const startedMs = Date.parse(attempt.started_at)
+    const durationMs = Number.isFinite(startedMs)
+      ? Math.max(0, finishedAt.getTime() - startedMs)
+      : 0
     updateAttemptStmt.run(
       STATUS_SUBMITTED,
       finishedAt.toISOString(),

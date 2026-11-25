@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AiPublicConfig } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
@@ -119,14 +119,27 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
 
+  const cleanTipTimerRef = useRef<number | null>(null)
+  const saveSuccessTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (cleanTipTimerRef.current !== null) window.clearTimeout(cleanTipTimerRef.current)
+      if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
+    }
+  }, [])
+
   useEffect(() => {
     if (!isOpen) return
+    let cancelled = false
+    setApiKey('')
     setTestResult(null)
     setSaveSuccess(false)
     setCleanTip(null)
     setShowKey(false)
     call(() => window.api.settings.getPublicAiConfig())
       .then((cfg) => {
+        if (cancelled) return
         setConfig(cfg)
         setBaseUrl(cfg.baseUrl)
         setModel(cfg.model)
@@ -134,8 +147,11 @@ export default function SettingsModal({
         setIsChangingKey(!cfg.hasKey)
       })
       .catch((err) => {
-        console.error('获取设置失败', err)
+        if (!cancelled) console.error('获取设置失败', err)
       })
+    return () => {
+      cancelled = true
+    }
   }, [isOpen])
 
   if (!isOpen) return null
@@ -153,7 +169,11 @@ export default function SettingsModal({
     if (inspected.hadModifications) {
       setApiKey(inspected.cleaned)
       setCleanTip(inspected.warning || '已自动帮您去除多余前缀/引号与空白字符')
-      setTimeout(() => setCleanTip(null), 3500)
+      if (cleanTipTimerRef.current !== null) window.clearTimeout(cleanTipTimerRef.current)
+      cleanTipTimerRef.current = window.setTimeout(() => {
+        setCleanTip(null)
+        cleanTipTimerRef.current = null
+      }, 3500)
     } else {
       setApiKey(val)
     }
@@ -199,7 +219,11 @@ export default function SettingsModal({
       setApiKey('')
       setIsChangingKey(!next.hasKey)
       setSaveSuccess(true)
-      setTimeout(() => setSaveSuccess(false), 2000)
+      if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
+      saveSuccessTimerRef.current = window.setTimeout(() => {
+        setSaveSuccess(false)
+        saveSuccessTimerRef.current = null
+      }, 2000)
     } catch (e) {
       alert(`保存失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {

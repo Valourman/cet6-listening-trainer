@@ -1,7 +1,6 @@
-import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import { getAssetsRoot } from '../../utils/paths'
+import { resolveAssetFile } from '../../utils/paths'
 import {
   CET4_SECTION_TITLES,
   CET6_SECTION_TITLES,
@@ -221,14 +220,19 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
       if (!paperRow) return null
 
       const audioRow = audioStmt.get(paperId) as AudioRow | undefined
-      const audio: AudioAssetInfo | null = audioRow
-        ? {
-            id: audioRow.id,
-            absolutePath: join(getAssetsRoot(), audioRow.file_path),
-            durationMs: audioRow.duration_ms,
-            peaks: parsePeaks(audioRow.peaks)
-          }
-        : null
+      // 音频可能落在用户目录，也可能打在 app.asar 里，按试卷级别逐根目录探测。
+      // 探测不到就是 null —— 绝不拼一个「看起来能用」的路径出来，
+      // 否则播放器会静默 404 或串到另一级别的同名文件。
+      const resolved = audioRow ? resolveAssetFile(audioRow.file_path, paperRow.level) : null
+      const audio: AudioAssetInfo | null =
+        audioRow && resolved
+          ? {
+              id: audioRow.id,
+              absolutePath: resolved,
+              durationMs: audioRow.duration_ms,
+              peaks: parsePeaks(audioRow.peaks)
+            }
+          : null
 
       const optionsByQuestion = new Map<number, OptionRow[]>()
       for (const row of optionsStmt.all(paperId) as OptionRow[]) {

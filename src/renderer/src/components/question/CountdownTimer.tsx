@@ -15,14 +15,16 @@ export default function CountdownTimer({
   totalDurationMs
 }: CountdownTimerProps): React.JSX.Element {
   const [remainingMs, setRemainingMs] = useState(() => {
-    const current = usePlayerStore.getState().currentTimeMs
-    return Math.max(0, totalDurationMs - current)
+    const { currentTimeMs, durationMs } = usePlayerStore.getState()
+    const total = totalDurationMs > 0 ? totalDurationMs : durationMs
+    return Math.max(0, total - currentTimeMs)
   })
 
   useEffect(() => {
     const update = (): void => {
-      const current = usePlayerStore.getState().currentTimeMs
-      const left = Math.max(0, totalDurationMs - current)
+      const { currentTimeMs, durationMs } = usePlayerStore.getState()
+      const total = totalDurationMs > 0 ? totalDurationMs : durationMs
+      const left = Math.max(0, total - currentTimeMs)
       setRemainingMs(left)
     }
 

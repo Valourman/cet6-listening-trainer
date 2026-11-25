@@ -9,14 +9,23 @@ function loadDict(): Record<string, string> {
   if (dictCache) return dictCache
 
   // 1. 尝试从打包目录或 resources 目录加载
-  const possiblePaths = [
-    join(app.getAppPath(), 'resources', 'dict-cet6.json'),
-    join(process.cwd(), 'resources', 'dict-cet6.json'),
+  const possiblePaths: string[] = []
+  try {
+    if (app?.getAppPath) {
+      possiblePaths.push(join(app.getAppPath(), 'resources', 'dict-cet6.json'))
+    }
+  } catch {
+    // 非 Electron 环境跳过
+  }
+  possiblePaths.push(join(process.cwd(), 'resources', 'dict-cet6.json'))
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
     // 打包后 extraResources 落在 process.resourcesPath/resources 下
-    join(process.resourcesPath, 'resources', 'dict-cet6.json'),
+    possiblePaths.push(join(process.resourcesPath, 'resources', 'dict-cet6.json'))
+  }
+  possiblePaths.push(
     join(__dirname, '../../../../resources/dict-cet6.json'),
     join(__dirname, '../../../resources/dict-cet6.json')
-  ]
+  )
 
   for (const p of possiblePaths) {
     if (existsSync(p)) {
@@ -84,7 +93,7 @@ export function lookupWord(rawWord: string): VocabLookupResult {
   const candidates = getStemCandidates(cleaned)
 
   for (const cand of candidates) {
-    if (dict[cand]) {
+    if (Object.prototype.hasOwnProperty.call(dict, cand) && typeof dict[cand] === 'string') {
       return {
         found: true,
         word: cand,

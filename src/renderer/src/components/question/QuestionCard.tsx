@@ -56,6 +56,7 @@ export default function QuestionCard({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       const target = event.target as HTMLElement | null
       if (target) {
         const tag = target.tagName

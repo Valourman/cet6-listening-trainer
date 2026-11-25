@@ -48,7 +48,7 @@ function TokenView({ token }: { token: DictationToken }): React.JSX.Element {
       className="inline-flex items-baseline gap-1 rounded-xs bg-bad-soft/30 px-1 py-0.5"
     >
       <span className="text-[12px] text-bad line-through">{token.actual}</span>
-      <span className="text-[13px] font-medium text-good">{token.expected}</span>
+      <span className="text-[13px] font-medium text-ok">{token.expected}</span>
     </span>
   )
 }
@@ -180,7 +180,7 @@ export default function DictationRow({
             'focus:outline-hidden focus:ring-1 focus:ring-brand-500',
             result
               ? result.passed
-                ? 'border-good/40 bg-good-soft/20 text-ink'
+                ? 'border-ok/40 bg-ok-soft/20 text-ink'
                 : 'border-bad/40 bg-bad-soft/20 text-ink'
               : 'border-line bg-surface text-ink'
           )}

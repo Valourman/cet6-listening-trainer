@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { VocabLookupResult } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { Badge, Button, Spinner } from '../ui'
@@ -23,6 +23,16 @@ export default function WordLookupPopover({
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(false)
   const [customDef, setCustomDef] = useState('')
+  const closeTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current)
+        closeTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -69,7 +79,9 @@ export default function WordLookupPopover({
         })
       )
       setAdded(true)
-      setTimeout(() => {
+      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null
         onClose()
       }, 1200)
     } catch (err) {

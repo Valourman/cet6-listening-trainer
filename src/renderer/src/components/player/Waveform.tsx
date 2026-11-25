@@ -75,8 +75,10 @@ export default function Waveform({
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null)
   const onFinishRef = useRef(onFinish)
   const onReadyRef = useRef(onReady)
+  const onErrorRef = useRef(onError)
   onFinishRef.current = onFinish
   onReadyRef.current = onReady
+  onErrorRef.current = onError
 
   const [phase, setPhase] = useState<Phase>('loading')
   const [percent, setPercent] = useState(0)
@@ -138,7 +140,9 @@ export default function Waveform({
       const loop = usePlayerStore.getState().loopRegion
       if (loop) {
         ws.setTime(loop.startMs / 1000)
-        void ws.play()
+        void ws.play().catch((error: unknown) => {
+          console.error('[player] A-B 循环重播失败：', error)
+        })
         return
       }
       onFinishRef.current?.()
@@ -158,13 +162,13 @@ export default function Waveform({
     })
 
     // 循环靠 region-out 事件驱动，不用定时器：定时器会和音频时钟累积漂移
-    regions.on('region-out', (region) => {
+    const offRegionOut = regions.on('region-out', (region) => {
       if (region.id !== LOOP_REGION_ID) return
       ws.setTime(region.start)
     })
 
     // 拖拽 region 边界后把结果写回 store，保证 UI 和波形一致
-    regions.on('region-updated', (region) => {
+    const offRegionUpdated = regions.on('region-updated', (region) => {
       if (region.id !== LOOP_REGION_ID) return
       const store = usePlayerStore.getState()
       const startMs = Math.round(region.start * 1000)
@@ -175,7 +179,7 @@ export default function Waveform({
 
     const offError = ws.on('error', (error) => {
       setPhase('error')
-      onError(error.message || '音频加载失败')
+      onErrorRef.current(error.message || '音频加载失败')
     })
 
     return () => {
@@ -186,6 +190,8 @@ export default function Waveform({
       offFinish()
       offTime()
       offSeek()
+      offRegionOut()
+      offRegionUpdated()
       offError()
       playerEngine.detach(ws)
       wsRef.current = null

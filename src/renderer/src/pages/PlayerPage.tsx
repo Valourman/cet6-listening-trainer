@@ -61,6 +61,11 @@ export default function PlayerPage({
   /** 当前会话 id。放 ref 是为了让卸载清理读到最新值而不触发重渲染 */
   const attemptIdRef = useRef<number | null>(null)
   const submittedRef = useRef(false)
+  const mountedRef = useRef(true)
+  const paperIdRef = useRef(paperId)
+  paperIdRef.current = paperId
+  /** 全真模考每卷只自动启动一次，避免退出模考或 start 失败时陷入死循环 */
+  const autoStartedMockRef = useRef(false)
 
   /**
    * 未交卷就离开 → 标记 abandoned，避免库里留 in_progress 僵尸记录。
@@ -76,7 +81,12 @@ export default function PlayerPage({
   }, [])
 
   useEffect(() => {
-    return () => abandonIfNeeded()
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      abandonIfNeeded()
+      usePlayerStore.getState().reset()
+    }
   }, [abandonIfNeeded])
 
   // 关窗 / 刷新：invoke 不保证能跑完，属于尽力而为的兜底
@@ -98,6 +108,7 @@ export default function PlayerPage({
     setStartError(null)
     attemptIdRef.current = null
     submittedRef.current = false
+    autoStartedMockRef.current = false
     usePlayerStore.getState().reset()
     useAttemptStore.getState().reset()
 
@@ -156,8 +167,15 @@ export default function PlayerPage({
     if (questions.length === 0) return
     setStarting(true)
     setStartError(null)
+    setIsAudioEnded(false)
+    setAutoConfirmSubmit(false)
     try {
       const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode }))
+      // 异步返回期间若已卸载或切换了试卷，立刻放弃该会话，避免残留 in_progress 僵尸记录
+      if (!mountedRef.current || paperIdRef.current !== paperId) {
+        void call(() => window.api.attempt.abandon(attemptId)).catch(() => {})
+        return
+      }
       attemptIdRef.current = attemptId
       submittedRef.current = false
       useAttemptStore.getState().begin(
@@ -172,22 +190,28 @@ export default function PlayerPage({
         playerEngine.play()
       }
     } catch (error) {
-      setStartError(error instanceof Error ? error.message : String(error))
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setStartError(error instanceof Error ? error.message : String(error))
+      }
     } finally {
-      setStarting(false)
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setStarting(false)
+      }
     }
   }, [paperId, mode, questions])
 
-  // 模考模式下就绪后自动启动作答与连播
+  // 模考模式下就绪后自动启动作答与连播（每卷仅自动触发一次）
   useEffect(() => {
     if (
       mode === 'mock' &&
       state.status === 'ready' &&
+      !autoStartedMockRef.current &&
       !answering &&
       !starting &&
       !attemptIdRef.current &&
       questions.length > 0
     ) {
+      autoStartedMockRef.current = true
       void startAttempt()
     }
   }, [mode, state.status, answering, starting, questions.length, startAttempt])
@@ -239,8 +263,11 @@ export default function PlayerPage({
 
   const exitAnswering = useCallback(() => {
     abandonIfNeeded()
+    playerEngine.pause()
     useAttemptStore.getState().reset()
     setSubmitError(null)
+    setIsAudioEnded(false)
+    setAutoConfirmSubmit(false)
     setAnswering(false)
   }, [abandonIfNeeded])
 
@@ -260,6 +287,7 @@ export default function PlayerPage({
     }
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       const target = event.target as HTMLElement | null
       if (target) {
         const tag = target.tagName
@@ -421,9 +449,17 @@ export default function PlayerPage({
               : '加载中…'}
           </h1>
           {detail && (
-            <span className="hidden shrink-0 text-[12px] text-ink-3 sm:inline">
-              {detail.paper.questionCount} 题
-            </span>
+            <>
+              <Badge tone="neutral" className="shrink-0">
+                {(detail.paper.level ?? '').toUpperCase() === 'CET4' ||
+                detail.paper.title.toUpperCase().includes('CET-4')
+                  ? 'CET-4'
+                  : 'CET-6'}
+              </Badge>
+              <span className="hidden shrink-0 text-[12px] text-ink-3 sm:inline">
+                {detail.paper.questionCount} 题
+              </span>
+            </>
           )}
 
           {rules.isMock && !answering && <Badge tone="brand">全真模考</Badge>}

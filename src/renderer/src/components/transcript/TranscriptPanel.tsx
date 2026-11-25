@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SectionCode, SectionGroup, TranscriptLine } from '@shared/types/domain'
-import { usePlayerStore } from '../../stores/player.store'
+import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
 import { useSettingsStore } from '../../stores/settings.store'
+import { playerEngine } from '../../lib/player-engine'
 import { pickActiveSentenceId } from './pickActiveSentence'
 import { Badge, Button, Card } from '../ui'
 import { cn } from '../../lib/cn'
@@ -106,19 +107,30 @@ export default function TranscriptPanel({
   const [focusedDictationId, setFocusedDictationId] = useState<number | null>(null)
   const [dismissedSummaries, setDismissedSummaries] = useState<Set<string>>(() => new Set())
 
-  // 换卷：滚动位置、暂停自动滚动、展开状态都归零
+  // 换卷：滚动位置、暂停自动滚动、展开状态与听写/取词状态都归零
   useEffect(() => {
     pauseAutoScrollUntil.current = 0
     setRevealed(new Set())
     setAutoRevealed(new Set())
     setTemporaryShow(false)
     setActiveAiSection(null)
+    setDictationMode(false)
+    setLookupTarget(null)
     setDictationInputs({})
     setDictationResults({})
     setFocusedDictationId(null)
     setDismissedSummaries(new Set())
     containerRef.current?.scrollTo({ top: 0 })
   }, [sorted])
+
+  // 全真模考锁定期间强制关闭听写模式、AI 精讲与划词弹窗，杜绝绕过原文锁定
+  useEffect(() => {
+    if (!forceHideTranscript) return
+    setDictationMode(false)
+    setActiveAiSection(null)
+    setLookupTarget(null)
+    setFocusedDictationId(null)
+  }, [forceHideTranscript])
 
   const sectionByLineId = useMemo(() => {
     const map = new Map<number, string>()
@@ -130,21 +142,32 @@ export default function TranscriptPanel({
     return map
   }, [sections])
 
+  const applyLineLoop = (line: TranscriptLine): void => {
+    const store = usePlayerStore.getState()
+    if (line.endMs - line.startMs >= MIN_LOOP_MS) {
+      store.setLoop(line.startMs, line.endMs)
+    } else {
+      store.clearLoop()
+    }
+  }
+
   const handleSelectDictation = (line: TranscriptLine): void => {
     onSeek(line.startMs)
-    usePlayerStore.getState().setLoop(line.startMs, line.endMs)
+    applyLineLoop(line)
     setFocusedDictationId(line.id)
   }
 
   const handleReplayDictation = (line: TranscriptLine): void => {
     onSeek(line.startMs)
-    usePlayerStore.getState().setLoop(line.startMs, line.endMs)
+    applyLineLoop(line)
+    playerEngine.play()
     setFocusedDictationId(line.id)
   }
 
   const handleSubmitDictation = (line: TranscriptLine): void => {
     const text = dictationInputs[line.id] ?? ''
-    const res = diffDictation(line.textEn, text)
+    const { cleanText } = resolveSpeaker(line.speaker, line.textEn)
+    const res = diffDictation(cleanText, text)
     setDictationResults((prev) => ({ ...prev, [line.id]: res }))
 
     const section = sectionByLineId.get(line.id) ?? 'A'
@@ -169,27 +192,26 @@ export default function TranscriptPanel({
     if (currentIndex >= 0 && currentIndex < sorted.length - 1) {
       const nextLine = sorted[currentIndex + 1]
       onSeek(nextLine.startMs)
-      usePlayerStore.getState().setLoop(nextLine.startMs, nextLine.endMs)
+      applyLineLoop(nextLine)
       setFocusedDictationId(nextLine.id)
     }
   }
 
   const toggleDictationMode = (): void => {
-    setDictationMode((prev) => {
-      const next = !prev
-      if (!next) {
-        usePlayerStore.getState().clearLoop()
-        setFocusedDictationId(null)
-      } else {
-        const targetLine = sorted.find((l) => l.id === activeId) ?? sorted[0]
-        if (targetLine) {
-          onSeek(targetLine.startMs)
-          usePlayerStore.getState().setLoop(targetLine.startMs, targetLine.endMs)
-          setFocusedDictationId(targetLine.id)
-        }
+    if (forceHideTranscript) return
+    const next = !dictationMode
+    setDictationMode(next)
+    if (!next) {
+      usePlayerStore.getState().clearLoop()
+      setFocusedDictationId(null)
+    } else {
+      const targetLine = sorted.find((l) => l.id === activeId) ?? sorted[0]
+      if (targetLine) {
+        onSeek(targetLine.startMs)
+        applyLineLoop(targetLine)
+        setFocusedDictationId(targetLine.id)
       }
-      return next
-    })
+    }
   }
 
   const instructionCounts = useMemo(() => {
@@ -300,28 +322,30 @@ export default function TranscriptPanel({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
           <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
-          <Button
-            variant={dictationMode ? 'primary' : 'subtle'}
-            size="sm"
-            className="h-6 px-2 text-[11px] gap-1"
-            onClick={toggleDictationMode}
-            title={dictationMode ? '退出听写模式' : '开启逐句听写精听模式'}
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
+          {!forceHideTranscript && (
+            <Button
+              variant={dictationMode ? 'primary' : 'subtle'}
+              size="sm"
+              className="h-6 px-2 text-[11px] gap-1"
+              onClick={toggleDictationMode}
+              title={dictationMode ? '退出听写模式' : '开启逐句听写精听模式'}
             >
-              <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-            </svg>
-            {dictationMode ? '听写中' : '逐句听写'}
-          </Button>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+              </svg>
+              {dictationMode ? '听写中' : '逐句听写'}
+            </Button>
+          )}
           {forceHideTranscript ? (
             <Badge tone="brand" className="text-[10px]">
               模考锁定
@@ -353,7 +377,7 @@ export default function TranscriptPanel({
         onMouseUp={handleMouseUp}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
       >
-        {!dictationMode && isHidden ? (
+        {forceHideTranscript || (!dictationMode && isHidden) ? (
           <div className="flex h-full flex-col items-center justify-center py-16 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 mb-3">
               <svg

@@ -7,19 +7,21 @@ import { guard, ipcFail } from '../utils/errors'
 const composeInputSchema = z.object({
   tags: z.array(z.string()).optional(),
   sections: z.array(z.enum(['A', 'B', 'C'])).optional(),
-  types: z.array(z.enum(['long_conversation', 'passage', 'lecture'])).optional(),
+  types: z.array(z.enum(['news', 'long_conversation', 'passage', 'lecture'])).optional(),
   mastered: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
-  count: z.number().int().positive()
+  count: z.number().int().positive().max(100)
 })
 
 const submitInputSchema = z.object({
   sessionId: z.string().min(1),
-  answers: z.array(
-    z.object({
-      questionId: z.number().int().positive(),
-      selectedLabel: z.string().nullable().optional()
-    })
-  )
+  answers: z
+    .array(
+      z.object({
+        questionId: z.number().int().positive(),
+        selectedLabel: z.enum(['A', 'B', 'C', 'D']).nullable().optional()
+      })
+    )
+    .max(100)
 })
 
 const historyInputSchema = z

@@ -39,7 +39,9 @@ function toSection(raw: string): SectionCode {
 }
 
 function toType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
+    return raw
+  }
   throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 
@@ -197,5 +199,5 @@ function repo(): StatsRepository {
 }
 
 export const statsRepo: StatsRepository = {
-  overview: (range) => repo().overview(range)
+  overview: (range, mode) => repo().overview(range, mode)
 }

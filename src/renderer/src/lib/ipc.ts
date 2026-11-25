@@ -33,3 +33,16 @@ export async function call<T>(fn: () => Promise<T>): Promise<T> {
     throw toIpcError(error)
   }
 }
+
+/**
+ * 是否属于「还没配置 API Key」。
+ * 主进程已把该错误归为 `[VALIDATION]`，文案不再带 `NO_API_KEY` 标记，两种形态都要认。
+ */
+export function isMissingApiKey(message?: string | null): boolean {
+  if (!message) return false
+  return (
+    message.includes('NO_API_KEY') ||
+    message.includes('NOT_CONFIGURED') ||
+    message.includes('未配置 API Key')
+  )
+}

@@ -123,8 +123,9 @@ describe('DrillRepository 集成测试', () => {
     expect(row102.mastered).toBe(0)
     expect(row102.wrong_count).toBe(2)
 
-    // 再次答对 101：mastered 从 1 升为 2；再再答对 capped at 2
-    drillRepo.submit(sessionId, [{ questionId: 101, selectedLabel: 'A' }])
+    // 再次组卷并答对 101：mastered 从 1 升为 2
+    const { sessionId: sessionId2 } = drillRepo.compose(filter)
+    drillRepo.submit(sessionId2, [{ questionId: 101, selectedLabel: 'A' }])
     const row101v2 = db
       .prepare('SELECT mastered FROM wrong_book WHERE question_id = 101')
       .get() as { mastered: number }
@@ -135,5 +136,23 @@ describe('DrillRepository 集成测试', () => {
     const history = drillRepo.listHistory(20)
     expect(history.length).toBeGreaterThan(0)
     expect(history[0].id).toBeTruthy()
+  })
+
+  it('compose：一套卷多段音频不会让同一题重复入选', () => {
+    // papers ↔ audio_assets 是一对多。曾经用 LEFT JOIN 取音频，候选行会按音频条数
+    // 放大：卷 1 的两道错题各出现两次，组卷结果里同一题被抽中两遍。
+    const insertedAt = '2026-06-02T00:00:00.000Z'
+    db.prepare(
+      `INSERT INTO audio_assets (paper_id, file_path, format, duration_ms, created_at)
+       VALUES (1, '2026-06/set1-part1.m4a', 'm4a', 600000, ?),
+              (1, '2026-06/set1-part2.m4a', 'm4a', 600000, ?),
+              (2, '2026-06/set2.m4a', 'm4a', 900000, ?)`
+    ).run(insertedAt, insertedAt, insertedAt)
+
+    const result = drillRepo.compose({ count: 10 })
+    const qIds = result.items.map((i) => i.questionId)
+
+    expect(qIds).toHaveLength(3)
+    expect(new Set(qIds).size).toBe(qIds.length)
   })
 })

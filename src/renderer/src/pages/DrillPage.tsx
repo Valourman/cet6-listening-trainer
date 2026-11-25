@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type {
   DrillComposeResult,
   DrillItem,
@@ -46,6 +46,28 @@ export default function DrillPage({
 
   const currentItem: DrillItem | undefined = items[currentIndex]
 
+  // 挂载/卸载及切题时重置播放器状态，防止真题页残留 A-B 循环/倍速或上一题时间戳污染
+  useEffect(() => {
+    usePlayerStore.getState().reset()
+    return () => {
+      usePlayerStore.getState().reset()
+    }
+  }, [currentItem?.questionId])
+
+  const handleTogglePlay = useCallback((): void => {
+    const store = usePlayerStore.getState()
+    if (!store.playing && currentItem) {
+      const startMs = currentItem.audioStartMs ?? 0
+      const endMs = currentItem.audioEndMs
+      if ((endMs != null && store.currentTimeMs >= endMs) || store.currentTimeMs < startMs) {
+        store.seek(startMs)
+      }
+      playerEngine.play()
+      return
+    }
+    playerEngine.togglePlay()
+  }, [currentItem])
+
   // 监听播放时钟：播放到达该题 audioEndMs 时自动暂停
   useEffect(() => {
     if (!currentItem || currentItem.audioEndMs == null) return
@@ -63,6 +85,7 @@ export default function DrillPage({
     if (result) return // 结果态不响应答题快捷键
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       const target = event.target as HTMLElement | null
       if (target) {
         const tag = target.tagName
@@ -85,7 +108,7 @@ export default function DrillPage({
       }
       if (key === ' ') {
         event.preventDefault()
-        playerEngine.togglePlay()
+        handleTogglePlay()
         return
       }
 
@@ -101,7 +124,7 @@ export default function DrillPage({
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [items.length, currentItem, result])
+  }, [items.length, currentItem, result, handleTogglePlay])
 
   const selectAnswer = (label: OptionLabel): void => {
     if (!currentItem) return
@@ -211,7 +234,7 @@ export default function DrillPage({
                   <span
                     className={cn(
                       'shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
-                      isCorrect ? 'bg-good-soft text-good' : 'bg-bad-soft text-bad'
+                      isCorrect ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'
                     )}
                   >
                     {isCorrect ? '答对' : '答错'}
@@ -224,7 +247,7 @@ export default function DrillPage({
                     <span
                       className={cn(
                         'font-bold',
-                        !selectedLabel ? 'text-ink-4' : isCorrect ? 'text-good' : 'text-bad'
+                        !selectedLabel ? 'text-ink-4' : isCorrect ? 'text-ok' : 'text-bad'
                       )}
                     >
                       {selectedLabel || '未作答'}
@@ -232,7 +255,7 @@ export default function DrillPage({
                   </div>
                   <div className="flex items-center gap-1.5">
                     <span className="text-ink-4">正确答案：</span>
-                    <span className="font-bold text-good">{answerLabel}</span>
+                    <span className="font-bold text-ok">{answerLabel}</span>
                   </div>
                 </div>
 
@@ -244,7 +267,7 @@ export default function DrillPage({
                       className={cn(
                         'flex items-start gap-2 rounded px-2 py-1',
                         opt.label === answerLabel
-                          ? 'bg-good-soft/60 font-medium text-good'
+                          ? 'bg-ok-soft/60 font-medium text-ok'
                           : opt.label === selectedLabel && !isCorrect
                             ? 'bg-bad-soft/60 text-bad'
                             : 'text-ink-3'
@@ -330,7 +353,7 @@ export default function DrillPage({
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => playerEngine.togglePlay()}
+                  onClick={handleTogglePlay}
                   className="px-3"
                 >
                   {playing ? '暂停' : '播放音频'}
@@ -352,9 +375,7 @@ export default function DrillPage({
                   // 音频加载错误降级
                 }}
                 onReady={() => {
-                  if (currentItem.audioStartMs != null && currentItem.audioStartMs > 0) {
-                    playerEngine.seekMs(currentItem.audioStartMs)
-                  }
+                  usePlayerStore.getState().seek(currentItem.audioStartMs ?? 0)
                 }}
               />
             </div>

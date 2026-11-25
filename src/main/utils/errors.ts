@@ -7,10 +7,11 @@
  *   [NOT_FOUND] 试卷 12 不存在
  *   [VALIDATION] paperId 必须为正整数
  *   [CONFLICT] 该作答已提交
+ *   [UPSTREAM] 大模型服务返回 502
  *   [DB] database is locked
  */
 
-export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT' | 'DB' | 'UNKNOWN'
+export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT' | 'DB' | 'UPSTREAM' | 'UNKNOWN'
 
 export class IpcFailure extends Error {
   readonly code: IpcErrorCode
@@ -37,6 +38,23 @@ function toFailure(error: unknown, fallback: IpcErrorCode): IpcFailure {
 export function guard<T>(fn: () => T, fallback: IpcErrorCode = 'DB'): T {
   try {
     return fn()
+  } catch (error) {
+    throw toFailure(error, fallback)
+  }
+}
+
+/**
+ * `guard` 的异步版本。
+ *
+ * 注意：`guard` 只包住同步调用，`async () => {...}` 里的 Promise 拒绝会从它手里
+ * 溜走，渲染层最终只看到 UNKNOWN。异步 handler 必须用这个。
+ */
+export async function guardAsync<T>(
+  fn: () => Promise<T>,
+  fallback: IpcErrorCode = 'DB'
+): Promise<T> {
+  try {
+    return await fn()
   } catch (error) {
     throw toFailure(error, fallback)
   }

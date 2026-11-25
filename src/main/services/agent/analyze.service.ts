@@ -86,17 +86,8 @@ export const analyzeService = {
 
   getCachedTranscriptAnalysis(paperId: number, section: SectionCode): string | null {
     const targetId = paperId * 100 + (section.charCodeAt(0) - 64)
-    const db = getDb()
-    const stmt = db.prepare(`
-      SELECT content FROM ai_analyses
-      WHERE target_type = 'transcript'
-        AND target_id = ?
-        AND prompt_version = ?
-      LIMIT 1
-    `)
-    const row = stmt.get(targetId, PROMPT_VERSION.analyzeTranscript) as
-      { content: string } | undefined
-    return row ? row.content : null
+    const { model } = settingsRepo.getAiCredentials()
+    return aiAnalysisRepo.find('transcript', targetId, PROMPT_VERSION.analyzeTranscript, model)
   },
 
   async explainQuestion(
@@ -202,14 +193,16 @@ ${relevantScript}
         }
       })
 
-      // 持久化到缓存
-      aiAnalysisRepo.save(
-        'question',
-        questionId,
-        PROMPT_VERSION.explainQuestion,
-        model,
-        accumulated
-      )
+      // 持久化到缓存（仅非空结果入库）
+      if (accumulated.trim()) {
+        aiAnalysisRepo.save(
+          'question',
+          questionId,
+          PROMPT_VERSION.explainQuestion,
+          model,
+          accumulated
+        )
+      }
       push({ type: 'done', requestId, ok: true })
       return { cached: false, content: accumulated }
     } catch (err: any) {
@@ -285,13 +278,15 @@ ${relevantScript}
         }
       })
 
-      aiAnalysisRepo.save(
-        'transcript',
-        targetId,
-        PROMPT_VERSION.analyzeTranscript,
-        model,
-        accumulated
-      )
+      if (accumulated.trim()) {
+        aiAnalysisRepo.save(
+          'transcript',
+          targetId,
+          PROMPT_VERSION.analyzeTranscript,
+          model,
+          accumulated
+        )
+      }
       push({ type: 'done', requestId, ok: true })
       return { cached: false, content: accumulated }
     } catch (err: any) {

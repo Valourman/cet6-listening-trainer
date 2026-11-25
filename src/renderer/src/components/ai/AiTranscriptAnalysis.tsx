@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SectionCode } from '@shared/types/domain'
-import { call } from '../../lib/ipc'
+import { call, isMissingApiKey } from '../../lib/ipc'
 import { Badge, Button, Spinner } from '../ui'
 
 interface AiTranscriptAnalysisProps {
@@ -87,8 +87,14 @@ export default function AiTranscriptAnalysis({
   const [copied, setCopied] = useState(false)
 
   const activeReqIdRef = useRef<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   const startAnalysis = async (): Promise<void> => {
+    if (activeReqIdRef.current) {
+      const prevId = activeReqIdRef.current
+      activeReqIdRef.current = null
+      void window.api.ai.abort(prevId).catch(() => {})
+    }
     const reqId = `t_${paperId}_${section}_${Date.now()}`
     activeReqIdRef.current = reqId
     setStatus('streaming')
@@ -100,12 +106,16 @@ export default function AiTranscriptAnalysis({
       const res = await call(() =>
         window.api.ai.analyzeTranscript({ paperId, section, requestId: reqId })
       )
+      if (activeReqIdRef.current !== reqId) return
       if (res.cached && res.cachedContent) {
+        activeReqIdRef.current = null
         setContent(res.cachedContent)
         setStatus('done')
         setCached(true)
       }
     } catch (err) {
+      if (activeReqIdRef.current !== reqId) return
+      activeReqIdRef.current = null
       setStatus('error')
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMsg(msg)
@@ -113,18 +123,22 @@ export default function AiTranscriptAnalysis({
   }
 
   const handleAbort = async (): Promise<void> => {
-    if (activeReqIdRef.current) {
-      const reqId = activeReqIdRef.current
-      await call(() => window.api.ai.abort(reqId)).catch(() => {})
-      setStatus('done')
-    }
+    const reqId = activeReqIdRef.current
+    if (!reqId) return
+    activeReqIdRef.current = null
+    setStatus('done')
+    await call(() => window.api.ai.abort(reqId)).catch(() => {})
   }
 
   const handleCopy = (): void => {
     if (!content) return
-    navigator.clipboard.writeText(content)
+    void navigator.clipboard.writeText(content).catch(() => {})
     setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopied(false)
+      copyTimerRef.current = null
+    }, 2000)
   }
 
   useEffect(() => {
@@ -137,6 +151,7 @@ export default function AiTranscriptAnalysis({
 
     const unDone = window.api.ai.onDone((payload) => {
       if (payload.requestId === activeReqIdRef.current) {
+        activeReqIdRef.current = null
         if (payload.ok) {
           setStatus('done')
         } else {
@@ -152,8 +167,14 @@ export default function AiTranscriptAnalysis({
     return () => {
       unChunk()
       unDone()
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
       if (activeReqIdRef.current) {
-        window.api.ai.abort(activeReqIdRef.current).catch(() => {})
+        const reqId = activeReqIdRef.current
+        activeReqIdRef.current = null
+        void window.api.ai.abort(reqId).catch(() => {})
       }
     }
   }, [paperId, section])
@@ -223,9 +244,7 @@ export default function AiTranscriptAnalysis({
       {status === 'error' && (
         <div className="rounded-ctl bg-bad-soft p-3 text-[12px] text-bad space-y-2">
           <p>分析失败：{errorMsg}</p>
-          {(errorMsg?.includes('NOT_CONFIGURED') ||
-            errorMsg?.includes('NO_API_KEY') ||
-            errorMsg?.includes('未配置 API Key')) && (
+          {isMissingApiKey(errorMsg) ? (
             <div className="flex items-center gap-2">
               {onOpenSettings ? (
                 <Button variant="danger" size="sm" onClick={onOpenSettings}>
@@ -235,14 +254,11 @@ export default function AiTranscriptAnalysis({
                 <span className="text-[11px] text-ink-3">请点击右上角「设置」配置 API Key</span>
               )}
             </div>
+          ) : (
+            <Button variant="subtle" size="sm" onClick={startAnalysis}>
+              重试
+            </Button>
           )}
-          {!errorMsg?.includes('NOT_CONFIGURED') &&
-            !errorMsg?.includes('NO_API_KEY') &&
-            !errorMsg?.includes('未配置 API Key') && (
-              <Button variant="subtle" size="sm" onClick={startAnalysis}>
-                重试
-              </Button>
-            )}
         </div>
       )}
 

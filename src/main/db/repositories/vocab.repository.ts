@@ -1,5 +1,6 @@
 import { getDb } from '../index'
 import { calculateSm2 } from '../../services/srs/sm2.service'
+import { ipcFail } from '../../utils/errors'
 import type {
   VocabAddInput,
   VocabItem,
@@ -48,8 +49,12 @@ export const vocabRepo: VocabRepository = {
   add(input: VocabAddInput): number {
     const db = getDb()
     const word = input.word.trim()
+    if (!word) {
+      ipcFail('VALIDATION', '单词不能为空')
+    }
     const existing = db.prepare('SELECT id FROM vocab WHERE word = ?').get(word) as
-      { id: number } | undefined
+      | { id: number }
+      | undefined
 
     if (existing) {
       return existing.id
@@ -109,7 +114,8 @@ export const vocabRepo: VocabRepository = {
         id DESC
     `
 
-    const rows = db.prepare(sql).all(now, ...params) as VocabRow[]
+    // WHERE 子句的参数在前，ORDER BY 中的 `srs_due_at <= ?` 参数在后
+    const rows = db.prepare(sql).all(...params, now) as VocabRow[]
     return rows.map(mapRow)
   },
 
@@ -131,7 +137,7 @@ export const vocabRepo: VocabRepository = {
     const db = getDb()
     const current = this.findById(input.id)
     if (!current) {
-      throw new Error(`[NOT_FOUND] 生词 ${input.id} 不存在`)
+      ipcFail('NOT_FOUND', `生词 ${input.id} 不存在`)
     }
 
     const next = calculateSm2(

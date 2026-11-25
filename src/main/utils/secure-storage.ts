@@ -37,7 +37,10 @@ export function decryptSecret(cipherText: string): string {
     console.warn('[secure-storage] 解密失败:', err)
     return ''
   }
-  return cipherText
+  // 无 enc:/b64: 前缀：不是本工具产出的密文（历史明文、被篡改、或跨机器拷贝的
+  // safeStorage 密文）。一律按「解不出来」处理，绝不原样回传给调用方当密钥用。
+  console.warn('[secure-storage] 密文缺少 enc:/b64: 前缀，按空值处理')
+  return ''
 }
 
 export function maskApiKey(apiKey: string): string {

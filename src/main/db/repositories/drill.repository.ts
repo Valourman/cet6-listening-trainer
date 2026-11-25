@@ -1,7 +1,6 @@
-import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import { getAssetsRoot } from '../../utils/paths'
+import { resolveAssetFile } from '../../utils/paths'
 import { buildAudioUrl } from '../../../shared/audio-url'
 import { ipcFail } from '../../utils/errors'
 import type {
@@ -34,6 +33,7 @@ interface CandidateRow {
   audio_start_ms: number | null
   audio_end_ms: number | null
   paper_title: string
+  paper_level: string
   wrong_count: number
   last_wrong_at: string
   mastered: number
@@ -53,7 +53,9 @@ function toSection(raw: string): SectionCode {
 }
 
 function toQuestionType(raw: string): QuestionType {
-  if (raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
+  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
+    return raw
+  }
   throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 
@@ -125,16 +127,19 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
       const now = new Date().toISOString()
 
       // 从数据库中提取所有候选错题
+      // audio_assets 与 papers 是一对多（一套卷可能有多段音频），这里必须用相关子查询
+      // 取一条，不能 LEFT JOIN——否则同一题会按音频条数膨胀成多行，组卷时重复入选。
       const candidateRows = db
         .prepare(
           `SELECT w.question_id, q.paper_id, q.section, q.q_no, q.type, q.stem,
                   q.audio_start_ms, q.audio_end_ms, p.title AS paper_title,
+                  p.level AS paper_level,
                   w.wrong_count, w.last_wrong_at, w.mastered, w.tags,
-                  a.file_path AS audio_file_path
+                  (SELECT a.file_path FROM audio_assets a
+                    WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1) AS audio_file_path
              FROM wrong_book w
              JOIN questions q ON q.id = w.question_id
              JOIN papers p ON p.id = q.paper_id
-             LEFT JOIN audio_assets a ON a.paper_id = p.id
             ORDER BY w.last_wrong_at DESC`
         )
         .all() as CandidateRow[]
@@ -184,18 +189,13 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
         else optionsByQuestion.set(opt.question_id, [{ label: opt.label, content: opt.content }])
       }
 
-      let assetsRoot = ''
-      try {
-        assetsRoot = getAssetsRoot()
-      } catch {
-        // 测试环境下可能没有资产根目录
-      }
-
       const items: DrillItem[] = selected.map((item) => {
         const row = rowMap.get(item.questionId)!
         let audioUrl: string | null = null
-        if (row.audio_file_path && assetsRoot) {
-          audioUrl = buildAudioUrl(join(assetsRoot, row.audio_file_path))
+        if (row.audio_file_path) {
+          // 优先命中真实存在的文件（用户目录 / app.asar 内置素材），按试卷级别定位
+          const resolved = resolveAssetFile(row.audio_file_path, row.paper_level)
+          if (resolved) audioUrl = buildAudioUrl(resolved)
         }
 
         return {
@@ -222,9 +222,21 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
 
     submit(sessionId: string, answers: DrillAnswerInput[]): DrillSubmitResult {
       const session = findSessionStmt.get(sessionId) as
-        { id: string; finished_at: string | null } | undefined
+        | { id: string; finished_at: string | null }
+        | undefined
       if (!session) {
         ipcFail('NOT_FOUND', `组卷会话 ${sessionId} 不存在`)
+      }
+      if (session.finished_at) {
+        ipcFail('CONFLICT', `组卷会话 ${sessionId} 已提交，不可重复提交`)
+      }
+
+      const seenQuestionIds = new Set<number>()
+      for (const a of answers) {
+        if (seenQuestionIds.has(a.questionId)) {
+          ipcFail('VALIDATION', `题目 ${a.questionId} 重复作答`)
+        }
+        seenQuestionIds.add(a.questionId)
       }
 
       const now = new Date().toISOString()

@@ -24,7 +24,9 @@ export const playerEngine = {
   },
 
   play(): void {
-    void instance?.play()
+    void instance?.play().catch((error: unknown) => {
+      console.error('[player] 播放失败：', error)
+    })
   },
 
   pause(): void {

@@ -73,8 +73,10 @@ export const usePlayerStore = create<PlayerState>()((set, get) => ({
   },
 
   seek: (ms) => {
-    playerEngine.seekMs(ms)
-    set({ currentTimeMs: Math.max(0, ms) })
+    const duration = get().durationMs
+    const clamped = Math.max(0, duration > 0 ? Math.min(ms, duration) : ms)
+    playerEngine.seekMs(clamped)
+    set({ currentTimeMs: clamped })
   },
 
   setLoop: (startMs, endMs) => {
@@ -94,7 +96,8 @@ export const usePlayerStore = create<PlayerState>()((set, get) => ({
   },
 
   markB: (ms) => {
-    const anchor = get().pendingAMs
+    const { pendingAMs, loopRegion } = get()
+    const anchor = pendingAMs ?? loopRegion?.startMs ?? null
     if (anchor === null || ms - anchor < MIN_LOOP_MS) return false
     set({ loopRegion: { startMs: anchor, endMs: ms }, pendingAMs: null })
     return true

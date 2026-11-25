@@ -55,14 +55,14 @@ export default function DictationSectionSummary({
         </div>
         <div>
           <span className="text-ink-4 text-[12px]">通过率：</span>
-          <span className={`font-semibold ml-1 ${passRate >= 80 ? 'text-good' : 'text-warn'}`}>
+          <span className={`font-semibold ml-1 ${passRate >= 80 ? 'text-ok' : 'text-warn'}`}>
             {passRate}% ({passedCount}/{totalSentences})
           </span>
         </div>
       </div>
 
       {isAllPassed ? (
-        <div className="mt-3 rounded-ctl bg-good-soft/40 p-3 text-[12px] font-medium text-good">
+        <div className="mt-3 rounded-ctl bg-ok-soft/40 p-3 text-[12px] font-medium text-ok">
           太棒了！本 Section 所有句子均顺利通过听写！
         </div>
       ) : (
