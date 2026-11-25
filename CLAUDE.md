@@ -83,10 +83,16 @@ tests/              *.test.ts，node 环境
 
 ## 打包
 
-- `extraResources`：`migrations/`、`assets/`（只收 m4a/mp3）、`resources/`（词库 json）。新增静态资源要同时改 `electron-builder.yml` 与 `utils/paths.ts`。
+- `files` 收 `out/`、`package.json` 与**听力音频**（`assets/raw/{cet4,cet6}/**/*.{m4a,mp3}`，直接进 app.asar，安装后看不到散落音频）；`extraResources` 只留 `migrations/` 与 `resources/`（词库 json）。新增静态资源要同时改 `electron-builder.yml` 与 `utils/paths.ts`。
+- `npm run dist:win` 会先跑 `scripts/check-assets.mjs`：`assets/raw/{cet4,cet6}` 任一目录缺失或递归找不到 `.m4a/.mp3` 就 exit 1，避免 electron-builder 静默产出「没有音频」的安装包。素材未就位先跑 `npm run ingest`。
+- **素材按级别分目录**：`assets/raw/cet4`、`assets/raw/cet6`，DB 的 `audio_assets.file_path` 只存级别内相对路径（`2026-06/set1.m4a`）。**取音频路径必须走 `resolveAssetFile(file_path, level)`**，否则 CET-4/CET-6 同月同套会串音。
+- **打包态只允许四类素材根**：`<userData>/assets`、`process.resourcesPath/assets`、`<exeDir>/{resources/,}assets`、`<appPath>/assets/raw/<level>`（即 app.asar 内）。开发目录（cwd 及其上溯三级）**只在非打包态**参与，且外部目录必须通过 `CET6_DEV_ASSETS` 显式开启——否则安装包会命中开发机素材，冒烟测试假绿灯。
+- asar 内的音频靠 `resolveAssetFile()` 多根目录探测命中（Electron 的 asar 补丁支持 `statSync` 与 `createReadStream({start,end})`，Range 播放正常）；`<userData>/assets` 优先级最高，可覆盖内置素材。
+- **验证打包前必须确认 `<userData>/assets` 不是软链**：根目录探测会跟随软链，它若指向开发机目录，打包态会读到外部素材、把「素材没打进去」测成通过。Windows 用 `fsutil reparsepoint query "<userData>\assets"`（或 PowerShell `(Get-Item "<userData>\assets").LinkType`）确认无 reparse point，有就先删掉再测。
 - `npmRebuild: false` 是有意为之：better-sqlite3 13 是 N-API 包，自带 `prebuilds/win32-x64.node`，打开会要求本机装 Visual Studio。
 - 打 portable 包前先 `npm run build` 生成 `out/`，否则打进去的是旧代码。
 - 若环境拦截 electron-builder 清空输出目录，用 `npx electron-builder --win --config.directories.output=release/<新目录>` 换目录输出。
+- **每次修改后必须重建程序并更新桌面快捷方式**：完成修改后执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/<目录>`，并将桌面快捷方式 `CET6 听力训练.lnk` 的目标与工作目录更新指向最新的 `win-unpacked/CET6 听力训练.exe`。
 
 ## 已知坑
 
@@ -94,6 +100,31 @@ tests/              *.test.ts，node 环境
 - **资源路径**：不要自己拼 `__dirname` 或 `process.resourcesPath`，统一走 `utils/paths.ts`。
 - **性能**：`TranscriptPanel` 刻意不订阅 `currentTimeMs`，只订阅「当前句 id」，避免每秒重渲染；改播放相关组件时别破坏这个订阅粒度。
 - **测试库**：repository 测试用独立临时 db 文件，不要碰 `data/` 下的真实库。
+
+## 评审与合并规则
+
+**风险分档**（决定几个人看、要不要贴实测）
+
+| 档 | 范围 | 门禁 |
+|---|---|---|
+| T0 | 文档、注释、脚本工具、测试、格式化，不动运行时行为 | 自审 + `npm run typecheck` 绿 |
+| T1 | 单点行为变更：一个页面 / service / repository，对外契约不变 | 1 名 reviewer approve + typecheck/test 绿 |
+| T2 | 跨层或不可逆：`schema.ts` 与迁移、IPC 契约、`utils/paths.ts`、`protocol/`、`electron-builder.yml`、依赖升级、打包脚本 | 2 名 reviewer（或 owner + 1 名）+ 贴实测命令与输出 |
+
+判不准就往高一档报。
+
+**评论标记**（写在行首，便于筛选）
+
+| 标记 | 含义 | 处理 |
+|---|---|---|
+| `[阻塞]` | 不改不能合 | 必须解决，或作者给出反证 |
+| `[建议]` | 可选改进 | 作者决定，可不改但需回一句 |
+| `[提问]` | 需作者澄清 | 必须回复 |
+| `[赞]` | 明确认可 | 无需回复 |
+
+不写「这里可能有点问题」这类模糊评论——要么 `[阻塞]`，要么 `[建议]`，选一个。
+
+**main 禁止直推**：所有改动走 PR，开启分支保护，至少 1 个 approve + CI（typecheck/test）绿才可合并；合并用 squash，标题按 Conventional Commits。
 
 ## 提交规范
 

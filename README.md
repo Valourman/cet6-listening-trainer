@@ -7,10 +7,12 @@ CET-6 听力训练桌面应用。全真模考、自主练习、自适应组卷�
 ## 快速开始
 
 ```bash
-npm install          # 首次安装（会自动重建 better-sqlite3 原生模块）
+npm install          # 首次安装依赖（better-sqlite3 复用 N-API 预编译包）
 npm run dev          # 开发模式，带 HMR
 npm run typecheck    # 双端类型检查
+npm run test         # 运行单元测试
 npm run build        # 产出 out/ 三端产物
+npm run dist:win     # 校验素材并构建 Windows 安装包
 ```
 
 ## 技术栈
@@ -31,8 +33,8 @@ Electron 45 + React 19 + TypeScript 5.9 + electron-vite 6 + SQLite(better-sqlite
 | [05 开发路线图](./docs/05-开发路线图.md)                 | M0–M6 里程碑与验收标准                              |
 | [06 数据导入与清洗规范](./docs/06-数据导入与清洗规范.md) | 素材格式、音频预处理、**时间戳对齐方案**            |
 | [07 环境搭建与排错](./docs/07-环境搭建与排错.md)         | 环境基线、三个必踩的坑、诊断命令                    |
-| [08 多Agent协同分工](./docs/08-多Agent协同分工.md)       | Codex、Antigravity、Claude 三方协同分工与防冲突方案 |
-| [使用手册](./docs/使用手册.md)                           | 完整功能使用说明、快捷键与常见问题 FAQ              |
+| [架构债登记](./docs/架构债.md)                           | 已知且暂缓处理的技术债与到期条件                    |
+| [架构决策记录 (ADR)](./docs/adr/)                        | 自定义音频协议与 asar 打包等关键决策                |
 
 ## 目录速览
 
@@ -49,13 +51,15 @@ docs/           设计文档
 ## 重要约定
 
 1. **数据库只在主进程**。渲染进程不 import `better-sqlite3`，一切走 IPC。
-2. **API Key 只在主进程**。`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文。
-3. **音频走 `file://` 直读**，不经 IPC 搬运。
+2. **API Key 只在主进程**。`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文或密文。
+3. **音频走自定义协议 `cet6-audio://`**（支持 Range 流式播放与路径穿越校验），不走 `file://`，不经 IPC 搬运。
 4. **作答过程不落库**，交卷时单事务写入。
 5. **估算分必须标注「估算」**，不等于官方成绩。
+6. **每次修改后必须重建程序并更新桌面快捷方式**：完成代码修改并通过 `npm run typecheck`、`npm run test` 后，必须重新执行打包构建（如 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/latest`，若 `release/latest` 被占用则输出到新的 `release/<目录>`），并将桌面快捷方式 `CET6 听力训练.lnk` 指向最新产出的 `win-unpacked/CET6 听力训练.exe`（工作目录同步指向该 `win-unpacked` 目录）。
 
 ## 素材说明
 
 本仓库支持 CET-4 与 CET-6 双级别真题：
 - **CET-6**：按 `docs/06-数据导入与清洗规范.md` 的目录约定放入 `assets/raw/cet6/` 后执行 `npm run ingest` 解析，再执行 `npx tsx scripts/ingest/to-db.ts` 入库。
 - **CET-4**：可直接执行 `npm run fetch:cet4` 自动抓取近年四级听力真题（音频、题干、选项、答案与原文），执行 `npm run ingest:cet4` 解析后，通过 `npx tsx scripts/ingest/to-db.ts --level cet4` 入库。
+- **无原文真题（ASR 转写 + LLM 精修）**：对缺失原文的真题，可执行 `npm run asr:batch -- --refine`（自动使用考试域引导词运行 `faster-whisper` 产出时间骨架，并结合同卷题目选项调用大模型校对错词、标定 `M`/`W` 说话人角色与生成中文翻译后入库）；已有 `aligned.json` 也可单独执行 `npm run asr:refine -- --paper <YYYY-MM-setN> --write-db`。纯本地批量标定对话男声/女声（基于音频基频 F0）可执行 `npm run asr:speakers`。
