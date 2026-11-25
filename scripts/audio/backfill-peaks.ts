@@ -5,16 +5,18 @@
  * 首帧 6.5–8 秒，直接顶穿「30 分钟音频加载到可播放 < 1.5s」的验收标准。
  *
  * 用法：
- *   npx tsx scripts/audio/backfill-peaks.ts [--db <path>] [--points 800] [--force] [--dry-run] [--only <year>-<month>-set<N>]
+ *   npx tsx scripts/audio/backfill-peaks.ts [--db <path>] [--points 800] [--level cet4|cet6] [--force] [--dry-run] [--only <year>-<month>-set<N>]
  *
  * 关键约定：
  * 1. 峰值**必须从 `audio_assets.file_path` 指向的原始音频生成**，不能用
  *    `assets/processed/` 下的归一化版本——loudnorm 改过振幅，画出来对不上播放的声音。
- * 2. 存完整对象 `{ points, sampleRate, durationMs, peaks, rms }`，不是裸数组：
+ * 2. `file_path` 只存级别内相对路径，拼绝对路径必须带 `--level`（默认 cet6），
+ *    否则 cet4/cet6 同月同套会指向同一个文件。
+ * 3. 存完整对象 `{ points, sampleRate, durationMs, peaks, rms }`，不是裸数组：
  *    渲染进程画波形用的是 `rms`（`peaks` 大面积顶到 1.0，像一块实心方块）。
- * 3. 幂等：默认跳过 `peaks IS NOT NULL` 的记录，`--force` 才重算。
- * 4. 单条失败（文件缺失 / 解码报错）只记错误并跳过，不写空值，不中断整批。
- * 5. 纯 Node 运行，不得 import electron。
+ * 4. 幂等：默认跳过 `peaks IS NOT NULL` 的记录，`--force` 才重算。
+ * 5. 单条失败（文件缺失 / 解码报错）只记错误并跳过，不写空值，不中断整批。
+ * 6. 纯 Node 运行，不得 import electron。
  */
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -22,7 +24,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { openDatabase } from '../../src/main/db/client'
 import { buildPeaksPayload, decodePcm, PEAK_POINTS } from './peaks'
-import { RAW_ROOT } from './paths'
+import { DEFAULT_LEVEL, rawRoot, toAudioLevel } from './paths'
 
 type SqliteDb = ReturnType<typeof openDatabase>
 
@@ -32,6 +34,7 @@ const DURATION_TOLERANCE_MS = 2000
 interface Options {
   dbPath: string
   points: number
+  level: string
   force: boolean
   dryRun: boolean
   only: string | null
@@ -68,6 +71,7 @@ function parseArgs(argv: string[]): Options {
   const options: Options = {
     dbPath: defaultDbPath(),
     points: PEAK_POINTS,
+    level: DEFAULT_LEVEL,
     force: false,
     dryRun: false,
     only: null
@@ -94,6 +98,14 @@ function parseArgs(argv: string[]): Options {
       if (value === undefined || value.startsWith('--')) throw new Error('--only 缺少卷标识')
       options.only = value
       i += 1
+    } else if (arg === '--level') {
+      const value = argv[i + 1]
+      if (value === undefined || value.startsWith('--')) {
+        throw new Error('--level 缺少级别（cet4 / cet6）')
+      }
+      // 非法级别直接抛错，避免拼出 assets/raw/<乱码> 这种不存在的根后静默跑空
+      options.level = toAudioLevel(value)
+      i += 1
     } else if (arg === '--force') {
       options.force = true
     } else if (arg === '--dry-run') {
@@ -101,7 +113,7 @@ function parseArgs(argv: string[]): Options {
     } else if (arg === '--help' || arg === '-h') {
       console.log(
         '用法：npx tsx scripts/audio/backfill-peaks.ts [--db <path>] [--points 800] ' +
-          '[--force] [--dry-run] [--only <year>-<month>-set<N>]'
+          '[--level cet4|cet6] [--force] [--dry-run] [--only <year>-<month>-set<N>]'
       )
       process.exit(0)
     } else {
@@ -122,7 +134,7 @@ interface AudioJoinRow {
   set_no: number
 }
 
-function loadTargets(db: SqliteDb, only: string | null): AudioTarget[] {
+function loadTargets(db: SqliteDb, only: string | null, level: string): AudioTarget[] {
   const rows = db
     .prepare(
       `SELECT a.id, a.file_path, a.duration_ms, a.peaks, p.year, p.month, p.set_no
@@ -132,6 +144,7 @@ function loadTargets(db: SqliteDb, only: string | null): AudioTarget[] {
     )
     .all() as AudioJoinRow[]
 
+  const root = rawRoot(level)
   const targets: AudioTarget[] = []
   for (const row of rows) {
     const key = `${row.year}-${String(row.month).padStart(2, '0')}-set${row.set_no}`
@@ -140,7 +153,7 @@ function loadTargets(db: SqliteDb, only: string | null): AudioTarget[] {
       id: row.id,
       key,
       filePath: row.file_path,
-      absolutePath: join(RAW_ROOT, row.file_path),
+      absolutePath: join(root, row.file_path),
       dbDurationMs: row.duration_ms,
       hasPeaks: row.peaks !== null && row.peaks !== ''
     })
@@ -162,7 +175,7 @@ function main(): void {
   }
 
   console.log(`目标数据库：${options.dbPath}`)
-  console.log(`素材根目录：${RAW_ROOT}`)
+  console.log(`素材根目录：${rawRoot(options.level)}（级别 ${options.level}）`)
   console.log(`采样点数：${options.points}`)
   console.log(
     options.dryRun
@@ -180,7 +193,7 @@ function main(): void {
     : db.prepare('UPDATE audio_assets SET peaks = ? WHERE id = ?')
 
   try {
-    const targets = loadTargets(db, options.only)
+    const targets = loadTargets(db, options.only, options.level)
     if (targets.length === 0) {
       console.log(
         options.only ? `没有匹配 --only ${options.only} 的音频记录` : 'audio_assets 表里没有记录'

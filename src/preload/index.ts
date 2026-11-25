@@ -37,7 +37,6 @@ import type {
  * 渲染进程可见的唯一外部能力面。
  */
 const api = {
-  health: (): Promise<AppHealth> => ipcRenderer.invoke(IPC.APP_HEALTH),
   app: {
     health: (): Promise<AppHealth> => ipcRenderer.invoke(IPC.APP_HEALTH),
     openAssetsFolder: (): Promise<{ path: string }> =>

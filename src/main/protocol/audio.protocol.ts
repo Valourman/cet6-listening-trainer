@@ -1,5 +1,5 @@
 import { protocol } from 'electron'
-import { createReadStream, statSync } from 'node:fs'
+import { createReadStream, realpathSync, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { AUDIO_SCHEME } from '../../shared/audio-url'
@@ -130,23 +130,44 @@ function serve(request: Request): Response {
 
   const allowedRoots = getAllowedAssetsRoots().map((r) => resolve(r))
   const target = resolve(rawPath)
-  // 路径穿越防护：解析后必须仍在合法的素材根目录之一之下
-  const isSafe = allowedRoots.some((root) => isInside(root, target))
-  if (!isSafe) {
+  // 路径穿越防护第一层：解析后必须仍在合法的素材根目录之一之下
+  if (!allowedRoots.some((root) => isInside(root, target))) {
     console.warn('[audio] 拒绝越权访问：', target)
+    return fail(403, 'forbidden')
+  }
+
+  // 路径穿越防护第二层：前缀比较挡不住软链——根目录里一个指向外部的符号链接，
+  // 字符串上完全合法。把真实路径解开后再校验一次；解不开（断链、无权限）按拒绝处理。
+  let realTarget: string
+  try {
+    realTarget = realpathSync(target)
+  } catch {
+    console.warn('[audio] 拒绝访问：无法解析真实路径', target)
+    return fail(403, 'forbidden')
+  }
+  const realRoots = allowedRoots.map((root) => {
+    try {
+      return realpathSync(root)
+    } catch {
+      // 根目录本身不可解析时退回原值，宁可少放行也不放宽比较
+      return root
+    }
+  })
+  if (!realRoots.some((root) => isInside(root, realTarget))) {
+    console.warn('[audio] 拒绝软链越权访问：', realTarget)
     return fail(403, 'forbidden')
   }
 
   let size: number
   try {
-    const stat = statSync(target)
+    const stat = statSync(realTarget)
     if (!stat.isFile()) return fail(404, 'not a file')
     size = stat.size
   } catch {
     return fail(404, 'not found')
   }
 
-  const mime = MIME_BY_EXT[extname(target).toLowerCase()] ?? 'application/octet-stream'
+  const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()] ?? 'application/octet-stream'
   const rangeHeader = request.headers.get('range')
   const slice = rangeHeader ? parseRange(rangeHeader, size) : null
 
@@ -166,7 +187,7 @@ function serve(request: Request): Response {
       'Cache-Control': 'no-store'
     })
     if (request.method === 'HEAD') return new Response(null, { status: 206, headers })
-    return new Response(bodyOf(target, slice, request.signal), { status: 206, headers })
+    return new Response(bodyOf(realTarget, slice, request.signal), { status: 206, headers })
   }
 
   const headers = corsHeaders({
@@ -176,7 +197,7 @@ function serve(request: Request): Response {
     'Cache-Control': 'no-store'
   })
   if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
-  return new Response(bodyOf(target, null, request.signal), { status: 200, headers })
+  return new Response(bodyOf(realTarget, null, request.signal), { status: 200, headers })
 }
 
 /** app ready 之后调用 */

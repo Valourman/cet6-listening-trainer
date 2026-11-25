@@ -1,104 +1,221 @@
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+
+/**
+ * 打包冒烟日志（`CET6_SMOKE=1` 才输出，未设该变量时完全不产生副作用）。
+ *
+ * 记录每次解析的最终命中路径：既证明素材确实来自预期根目录（app.asar / userData），
+ * 也能看出同一进程内「放文件 / 删文件」后解析结果是否跟着变（无缓存）。
+ * 同时写 stdout 与 `CET6_SMOKE_LOG` 指定的文件：Windows 打包态的 GUI 进程
+ * 不保证有可用的 stdout，文件是兜底证据。
+ */
+function smokeLog(line: string): void {
+  if (process.env.CET6_SMOKE !== '1') return
+  const text = `[smoke] ${line}\n`
+  try {
+    process.stdout.write(text)
+  } catch {
+    // stdout 不可用（无控制台）时忽略，文件仍会写
+  }
+  const logFile = process.env.CET6_SMOKE_LOG?.trim()
+  if (!logFile) return
+  try {
+    appendFileSync(logFile, text)
+  } catch {
+    // 日志写失败不影响解析
+  }
+}
 
 /**
  * 素材根目录解析 —— 只允许主进程使用（会访问 electron）。
  *
- * 智能寻径顺序（优先取真实存在的目录）：
- * 1. 用户数据目录：`<userData>/assets`（用于用户自定义导入/挂载）
- * 2. 安装包资源目录：`process.resourcesPath/assets`（随包分发的静态素材）
- * 3. 安装目录同级：`<exeDir>/assets` 或 `<exeDir>/resources/assets`
- * 4. 开发目录：`<appPath>/assets/raw/cet6`
- * 5. 本地工程回退目录：`D:/22588/Projects/cet6-listening-trainer/assets/raw/cet6` 或 `cwd/assets/raw/cet6`
+ * 目录结构分级别存放：`assets/raw/cet4/**`、`assets/raw/cet6/**`，
+ * 数据库 `audio_assets.file_path` 只存级别内的相对路径（如 `2026-06/set1.m4a`），
+ * 因此解析时必须带上试卷级别，否则 CET-4/CET-6 同月同套会互相串音。
  */
-function loadElectronApp(): {
+interface ElectronAppLike {
   isPackaged: boolean
   getAppPath(): string
   getPath(name: 'userData' | 'exe'): string
-} | null {
+}
+
+function loadElectronApp(): ElectronAppLike | null {
   try {
     const mod = require('electron') as { app?: unknown } | undefined
-    const app = mod?.app as
-      | { isPackaged: boolean; getAppPath(): string; getPath(name: 'userData' | 'exe'): string }
-      | undefined
+    const app = mod?.app as ElectronAppLike | undefined
     return app ?? null
   } catch {
     return null
   }
 }
 
-let cached: string | null = null
-
-export function getAssetsRoot(): string {
-  if (cached && existsSync(cached)) return cached
-
-  const app = loadElectronApp()
-  const candidates: string[] = []
-
-  if (app) {
-    // 1. userData
-    candidates.push(join(app.getPath('userData'), 'assets'))
-
-    // 2. 打包分发的 resources 目录
-    if (typeof process !== 'undefined' && process.resourcesPath) {
-      candidates.push(join(process.resourcesPath, 'assets'))
-    }
-
-    // 3. exe 所在目录
-    try {
-      const exeDir = dirname(app.getPath('exe'))
-      candidates.push(join(exeDir, 'resources', 'assets'))
-      candidates.push(join(exeDir, 'assets'))
-    } catch {
-      // ignore
-    }
-
-    // 4. appPath
-    candidates.push(join(app.getAppPath(), 'assets', 'raw', 'cet6'))
-  }
-
-  // 5. 工作区与本地主机仓库路径
-  candidates.push(join(process.cwd(), 'assets', 'raw', 'cet6'))
-  candidates.push(resolve(process.cwd(), '../../..', 'assets', 'raw', 'cet6'))
-  candidates.push('D:/22588/Projects/cet6-listening-trainer/assets/raw/cet6')
-
-  for (const dir of candidates) {
-    if (existsSync(dir)) {
-      cached = dir
-      return dir
-    }
-  }
-
-  const fallback = app
-    ? join(app.getPath('userData'), 'assets')
-    : join(process.cwd(), 'assets', 'raw', 'cet6')
-  cached = fallback
-  return fallback
+/** 'CET4' / 'cet4' / 'CET-4' → 'cet4'；无法识别返回 null */
+export function toLevelDir(level?: string | null): string | null {
+  const value = (level ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+  if (value === 'CET4' || value === 'CET6') return value.toLowerCase()
+  return null
 }
 
-export function getAllowedAssetsRoots(): string[] {
-  const roots = new Set<string>()
-  const app = loadElectronApp()
+/**
+ * 根目录缓存：level（无级别记作空串）→ 候选根列表。
+ *
+ * 只缓存根目录列表本身：`existsSync` 结果与 `resolveAssetFile` 的返回值都不进缓存，
+ * 磁盘变动（用户丢文件进来、改了 assets/raw 下的文件名）仍能被下一次解析看到。
+ * 缓存成立的前提是「根集合在进程内不变」——主进程启动时就建好 userData/assets，
+ * 打开素材目录后主动 invalidate。
+ */
+const assetRootsCache = new Map<string, string[]>()
+
+/** 上次因未命中而重扫的时间戳，用于 1s 节流 */
+let lastRescanAt = 0
+const RESCAN_INTERVAL_MS = 1000
+
+/** 冒烟日志里每个级别的根目录只打一次，避免刷屏 */
+const rootsLoggedFor = new Set<string>()
+
+/** 清空根目录缓存；下一个请求会按当前 cwd / userData / env 重算 */
+export function invalidateAssetRoots(): void {
+  assetRootsCache.clear()
+}
+
+function computeAssetRoots(lv: string | null, app: ElectronAppLike | null): string[] {
+  const roots: string[] = []
+  const push = (p: string): void => {
+    if (!roots.includes(p)) roots.push(p)
+  }
 
   if (app) {
-    roots.add(join(app.getPath('userData'), 'assets'))
+    const userAssets = join(app.getPath('userData'), 'assets')
+    if (lv) push(join(userAssets, lv))
+    push(userAssets)
     if (typeof process !== 'undefined' && process.resourcesPath) {
-      roots.add(join(process.resourcesPath, 'assets'))
+      push(join(process.resourcesPath, 'assets'))
     }
     try {
       const exeDir = dirname(app.getPath('exe'))
-      roots.add(join(exeDir, 'resources', 'assets'))
-      roots.add(join(exeDir, 'assets'))
+      push(join(exeDir, 'resources', 'assets'))
+      push(join(exeDir, 'assets'))
     } catch {
       // ignore
     }
-    roots.add(join(app.getAppPath(), 'assets', 'raw', 'cet6'))
+    const appPath = app.getAppPath()
+    if (lv) push(join(appPath, 'assets', 'raw', lv))
+    else push(join(appPath, 'assets', 'raw', 'cet6'))
   }
 
-  roots.add(join(process.cwd(), 'assets', 'raw', 'cet6'))
-  roots.add(resolve(process.cwd(), '../../..', 'assets', 'raw', 'cet6'))
-  roots.add('D:/22588/Projects/cet6-listening-trainer/assets/raw/cet6')
-  roots.add(getAssetsRoot())
+  // 开发态回退：源码树里的 assets/raw，以及可选的 CET6_DEV_ASSETS。
+  // 打包态一律不进这个分支——否则安装包会命中开发机目录，冒烟测试假绿灯。
+  if (!app || !app.isPackaged) {
+    const cwd = process.cwd()
+    const fallbackLevel = lv ?? 'cet6'
+    push(join(cwd, 'assets', 'raw', fallbackLevel))
+    push(resolve(cwd, '../../..', 'assets', 'raw', fallbackLevel))
 
+    const devAssets = process.env.CET6_DEV_ASSETS?.trim()
+    if (devAssets) push(resolve(devAssets))
+  }
+
+  return roots
+}
+
+/**
+ * 候选素材根目录（按优先级，未过滤存在性）。
+ *
+ * 级别是硬边界：指定级别时**只**给出该级别的目录，绝不把另一级别的根目录
+ * 混进候选（否则同名相对路径会跨级别串音）；只有级别未知时才退回 cet6 兜底。
+ *
+ * 1. `<userData>/assets/<level>` 然后 `<userData>/assets`（用户自定义，可覆盖内置素材）
+ * 2. `process.resourcesPath/assets`（旧版散装 extraResources）
+ * 3. `<exeDir>/resources/assets`、`<exeDir>/assets`
+ * 4. `<appPath>/assets/raw/<level>`（app.asar 内随包素材）
+ * 5. 仅开发态：cwd 及其上溯三级的 `assets/raw/<level>`，最后是 `CET6_DEV_ASSETS`
+ *
+ * 传了 `app` 视为测试/诊断注入，绕过缓存；生产调用一律走缓存。
+ */
+export function getAssetRoots(level?: string | null, app?: ElectronAppLike | null): string[] {
+  const lv = toLevelDir(level)
+
+  if (app !== undefined) return computeAssetRoots(lv, app)
+
+  const cacheKey = lv ?? ''
+  const cached = assetRootsCache.get(cacheKey)
+  if (cached) return [...cached]
+
+  const roots = computeAssetRoots(lv, loadElectronApp())
+  assetRootsCache.set(cacheKey, [...roots])
+  return roots
+}
+
+/** 用户可写的素材目录（自定义导入/挂载），任何打包形态下都可写 */
+export function getUserAssetsRoot(): string {
+  const app = loadElectronApp()
+  return app
+    ? join(app.getPath('userData'), 'assets')
+    : join(process.cwd(), 'assets', 'raw', 'cet6')
+}
+
+/**
+ * 把 `audio_assets.file_path` 这类相对路径解析成真实可读的绝对路径。
+ *
+ * 只允许级别目录内的相对路径：剥离前导斜杠后若含 `..` 段一律拒绝，
+ * 避免 `../` 逃逸出素材根目录。返回第一个真实存在的文件；
+ * asar 内的路径能被 existsSync 命中，因为 Electron 给 fs 打了补丁。
+ *
+ * 未命中时按 1s 节流重扫一次根目录（用户可能在应用运行期间新建了目录/挂了盘），
+ * 1s 内的连续 miss 直接返回 null，避免播放失败时把磁盘打满。
+ */
+export function resolveAssetFile(
+  relativePath: string,
+  level?: string | null,
+  roots?: string[]
+): string | null {
+  const rel = relativePath.replace(/^[\\/]+/, '')
+  if (!rel) return null
+  if (rel.split(/[\\/]+/).some((segment) => segment === '..')) return null
+
+  const scan = (candidates: string[]): string | null => {
+    for (const root of candidates) {
+      const candidate = join(root, rel)
+      if (existsSync(candidate)) return candidate
+    }
+    return null
+  }
+
+  const explicitRoots = roots !== undefined
+  const candidates = roots ?? getAssetRoots(level)
+  const lv = toLevelDir(level) ?? '-'
+
+  if (!rootsLoggedFor.has(lv)) {
+    rootsLoggedFor.add(lv)
+    smokeLog(`roots level=${lv} ${candidates.join(' | ')}`)
+  }
+
+  const hit = scan(candidates)
+  if (hit) {
+    smokeLog(`resolved=${hit} level=${lv} rel=${rel}`)
+    return hit
+  }
+  // 显式传入 roots 时结果与缓存无关，重扫没有意义
+  if (explicitRoots) {
+    smokeLog(`resolved=null level=${lv} rel=${rel}`)
+    return null
+  }
+
+  const now = Date.now()
+  if (now - lastRescanAt < RESCAN_INTERVAL_MS) {
+    smokeLog(`resolved=null level=${lv} rel=${rel} throttled`)
+    return null
+  }
+  lastRescanAt = now
+  invalidateAssetRoots()
+  console.info('[assets] rescan reason=miss')
+  const retried = scan(getAssetRoots(level))
+  smokeLog(`resolved=${retried ?? 'null'} level=${lv} rel=${rel} afterRescan`)
+  return retried
+}
+
+/** 音频协议放行名单：两个级别的所有候选根目录 */
+export function getAllowedAssetsRoots(): string[] {
+  const roots = new Set<string>([...getAssetRoots('CET4'), ...getAssetRoots('CET6')])
   return Array.from(roots).filter((p) => existsSync(p))
 }

@@ -323,6 +323,8 @@ export interface AppHealth {
   assetsRoot: string
   /** 素材根目录是否存在 */
   assetsRootExists: boolean
+  /** 素材根目录的真实路径（展开符号链接/8.3 短名），不存在时为 null */
+  assetsRootRealPath: string | null
   timestamp: string
 }
 

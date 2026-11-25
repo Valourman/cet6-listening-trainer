@@ -15,17 +15,16 @@ files:
   - out/**/*
   - package.json
   - '!**/*.map'
+  # 听力真题音频直接打进 app.asar：安装后只有一个 app.asar，看不到散落的音频文件
+  - assets/raw/cet4/**/*.m4a
+  - assets/raw/cet4/**/*.mp3
+  - assets/raw/cet6/**/*.m4a
+  - assets/raw/cet6/**/*.mp3
 
 extraResources:
   # 迁移 SQL 必须随包分发，运行时从 process.resourcesPath/migrations 读取
   - from: src/main/db/migrations
     to: migrations
-  # 随包分发听力真题音频素材，离线免导入直接可用
-  - from: D:/22588/Projects/cet6-listening-trainer/assets/raw/cet6
-    to: assets
-    filter:
-      - '**/*.m4a'
-      - '**/*.mp3'
   # 随包分发 CET6 词库（生词本查词用）
   - from: resources
     to: resources

@@ -53,3 +53,6 @@ __pycache__/
 _*.png
 _*.cjs
 *.png
+
+# 临时产物
+.tmp/

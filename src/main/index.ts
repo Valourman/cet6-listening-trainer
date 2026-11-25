@@ -1,4 +1,5 @@
 import { app, BrowserWindow, shell } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { registerAllIpc } from './ipc'
@@ -31,7 +32,14 @@ function createWindow(): void {
   win.on('ready-to-show', () => win.show())
 
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(url)
+      }
+    } catch {
+      // 非法 URL 一律拒绝外部打开
+    }
     return { action: 'deny' }
   })
 
@@ -49,6 +57,14 @@ app.whenReady().then(() => {
     getDb()
   } catch (error) {
     console.error('[main] 数据库初始化失败，应用以降级模式启动：', error)
+  }
+
+  // 先建好用户素材目录：任何一次 getAssetRoots() 之前它都已存在，
+  // 这样根集合在进程内保持不变，getAssetRoots 才能安全缓存。
+  try {
+    mkdirSync(join(app.getPath('userData'), 'assets'), { recursive: true })
+  } catch (error) {
+    console.error('[main] 创建用户素材目录失败：', error)
   }
 
   registerAllIpc()
