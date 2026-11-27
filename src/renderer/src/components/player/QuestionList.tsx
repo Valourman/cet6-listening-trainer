@@ -1,6 +1,12 @@
-import type { SectionGroup } from '@shared/types/domain'
+import type { SectionCode, SectionGroup } from '@shared/types/domain'
 import { useSettingsStore } from '../../stores/settings.store'
-import { Badge, Card } from '../ui'
+import { Badge, Surface } from '../ui'
+
+const SECTION_INDEX: Record<SectionCode, string> = {
+  A: '01',
+  B: '02',
+  C: '03'
+}
 
 /**
  * 题目只读列表。让用户对着音频看选项。
@@ -15,17 +21,17 @@ export default function QuestionList({
 
   if (total === 0) {
     return (
-      <Card>
-        <p className="text-[13px] text-ink-2">这套试卷还没有题目数据</p>
-      </Card>
+      <Surface elevation="raised" padding="md">
+        <p className="text-body text-ink-2">这套试卷还没有题目数据</p>
+      </Surface>
     )
   }
 
   return (
-    <Card flush>
+    <Surface elevation="raised" padding="none">
       <div className="flex items-baseline justify-between border-b border-line px-5 py-3">
-        <h2 className="text-[13px] font-medium text-ink">题目</h2>
-        <span className="tnum text-[11px] text-ink-3">共 {total} 题</span>
+        <h2 className="text-body font-semibold text-ink">题目预览</h2>
+        <span className="font-mono text-caption text-ink-3 tnum">共 {total} 题</span>
       </div>
 
       <div>
@@ -37,36 +43,43 @@ export default function QuestionList({
             return (
               <div key={section.code} className="border-b border-line px-5 py-4 last:border-0">
                 <div className="flex items-center gap-2">
-                  <Badge tone={sectionTone}>{section.code}</Badge>
-                  <h3 className="text-[13px] font-medium text-ink-2">{section.title}</h3>
-                  <span className="ml-auto tnum text-[11px] text-ink-3">
+                  <Badge tone={sectionTone} className="font-mono">
+                    {SECTION_INDEX[section.code]} · SECTION {section.code}
+                  </Badge>
+                  <h3 className="text-body font-medium text-ink">{section.title}</h3>
+                  <span className="ml-auto font-mono text-caption text-ink-3 tnum">
                     {section.questions[0]?.qNo}–
                     {section.questions[section.questions.length - 1]?.qNo}
                   </span>
                 </div>
 
-                {/* 每节说一次就够，不必在 25 道题下重复同一句话 */}
-                <p className="mt-1.5 text-[11px] text-ink-4">题干在音频中朗读，试卷不印出</p>
+                <p className="mt-1.5 text-caption text-ink-3">题干在音频中朗读，试卷不印出</p>
 
                 <ol className="mt-3 space-y-4">
                   {section.questions.map((question) => (
                     <li key={question.id} className="flex gap-3">
-                      <span className="w-5 shrink-0 pt-0.5 font-mono text-[11px] tnum text-ink-3">
-                        {question.qNo}
+                      <span className="w-6 shrink-0 pt-1 font-mono text-caption font-semibold text-ink-3 tnum">
+                        {String(question.qNo).padStart(2, '0')}
                       </span>
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 max-w-[68ch]">
                         {!hideStem && question.stem && (
-                          <p className="selectable mb-1 text-[13px] leading-[1.6] text-ink">
+                          <p
+                            lang="en"
+                            className="selectable mb-1.5 text-reading leading-[1.68] text-ink"
+                          >
                             {question.stem}
                           </p>
                         )}
-                        <ul className="space-y-0.5">
+                        <ul className="space-y-1">
                           {question.options.map((option) => (
                             <li
                               key={option.label}
-                              className="selectable flex gap-2 text-[12px] leading-[1.7] text-ink-2"
+                              lang="en"
+                              className="selectable flex gap-2 text-reading leading-[1.68] text-ink-2"
                             >
-                              <span className="shrink-0 font-mono text-ink-4">{option.label}</span>
+                              <span className="shrink-0 font-mono text-fine text-ink-3">
+                                {option.label}.
+                              </span>
                               <span>{option.content}</span>
                             </li>
                           ))}
@@ -79,6 +92,6 @@ export default function QuestionList({
             )
           })}
       </div>
-    </Card>
+    </Surface>
   )
 }

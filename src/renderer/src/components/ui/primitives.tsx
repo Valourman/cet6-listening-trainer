@@ -1,0 +1,792 @@
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
+import { cn } from '../../lib/cn'
+import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  BookOpenIcon,
+  CheckCircleIcon,
+  CloseIcon,
+  InfoIcon
+} from './icons'
+
+/**
+ * 轻量级 Tailwind 工具类覆盖合并：
+ * 项目未引入 tailwind-merge，当调用方通过 className 显式覆盖尺寸、内边距、
+ * 背景、边框或阴影时，过滤掉默认类中的同组类，确保外部覆盖 100% 生效。
+ */
+const TEXT_SIZE_TOKENS = new Set([
+  'text-micro',
+  'text-caption',
+  'text-fine',
+  'text-body',
+  'text-reading',
+  'text-title',
+  'text-heading',
+  'text-display',
+  'text-display-xl',
+  'text-xs',
+  'text-sm',
+  'text-base',
+  'text-lg',
+  'text-xl'
+])
+
+function resolveClassConflicts(defaults: string, override?: string): string {
+  if (!override) return defaults
+  const overrideTokens = override.split(/\s+/).filter(Boolean)
+  const hasH = overrideTokens.some((t) => /^(?:h-|min-h-)/.test(t))
+  const hasPx = overrideTokens.some((t) => /^(?:px-|p-)/.test(t))
+  const hasPy = overrideTokens.some((t) => /^(?:py-|p-)/.test(t))
+  const hasP = overrideTokens.some((t) => /^p-/.test(t))
+  const hasGap = overrideTokens.some((t) => /^gap-/.test(t))
+  const hasTextSize = overrideTokens.some((t) => TEXT_SIZE_TOKENS.has(t))
+  const hasBg = overrideTokens.some((t) => /^bg-/.test(t))
+  const hasBorderColor = overrideTokens.some((t) =>
+    /^border-(?:line|accent|ok|warn|bad|transparent|current)/.test(t)
+  )
+  const hasShadow = overrideTokens.some((t) => /^shadow-/.test(t))
+
+  const filteredDefaults = defaults
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((tok) => {
+      if (hasH && /^h-/.test(tok)) return false
+      if (hasPx && /^px-/.test(tok)) return false
+      if (hasPy && /^py-/.test(tok)) return false
+      if (hasP && /^p(?:x|y)?-/.test(tok)) return false
+      if (hasGap && /^gap-/.test(tok)) return false
+      if (hasTextSize && TEXT_SIZE_TOKENS.has(tok)) return false
+      if (hasBg && /^bg-/.test(tok)) return false
+      if (hasBorderColor && /^border-(?:line|accent|ok|warn|bad)/.test(tok)) return false
+      if (hasShadow && /^shadow-/.test(tok)) return false
+      return true
+    })
+    .join(' ')
+
+  return cn(filteredDefaults, override)
+}
+
+/* ============================================================================
+ * Button
+ * ============================================================================ */
+
+export type ButtonVariant = 'primary' | 'subtle' | 'ghost' | 'danger' | 'outline'
+export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
+
+const BUTTON_VARIANT: Record<ButtonVariant, string> = {
+  primary: 'bg-accent text-accent-ink hover:bg-accent-hover active:bg-accent-hover',
+  subtle: 'bg-surface-sunken text-ink hover:bg-line active:bg-line',
+  ghost: 'text-ink-2 hover:bg-surface-sunken hover:text-ink active:bg-line/70',
+  outline: 'border border-line-strong bg-surface text-ink hover:bg-surface-sunken active:bg-line/60',
+  danger: 'bg-bad-soft text-bad hover:bg-bad hover:text-bad-ink active:bg-bad'
+}
+
+const BUTTON_SIZE: Record<ButtonSize, string> = {
+  xs: 'h-6 px-2 text-caption gap-1',
+  sm: 'h-8 px-3 text-fine gap-1.5',
+  md: 'h-9 px-4 text-body gap-2',
+  lg: 'h-10 px-5 text-body gap-2'
+}
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant
+  size?: ButtonSize
+  loading?: boolean
+  leftIcon?: ReactNode
+  rightIcon?: ReactNode
+  ref?: Ref<HTMLButtonElement>
+}
+
+export function Button({
+  variant = 'subtle',
+  size = 'md',
+  loading = false,
+  leftIcon,
+  rightIcon,
+  disabled,
+  className,
+  type = 'button',
+  children,
+  ref,
+  ...rest
+}: ButtonProps): React.JSX.Element {
+  const base = cn(
+    'inline-flex min-h-6 min-w-6 select-none items-center justify-center rounded-ctl font-medium',
+    'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
+    'motion-safe:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+    BUTTON_VARIANT[variant],
+    BUTTON_SIZE[size]
+  )
+
+  return (
+    <button
+      ref={ref}
+      type={type}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      className={resolveClassConflicts(base, className)}
+      {...rest}
+    >
+      {loading ? <Spinner size="sm" /> : leftIcon}
+      {children}
+      {!loading && rightIcon}
+    </button>
+  )
+}
+
+/* ============================================================================
+ * IconButton
+ * ============================================================================ */
+
+export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  label: string
+  active?: boolean
+  variant?: 'ghost' | 'subtle' | 'outline'
+  size?: 'sm' | 'md'
+  ref?: Ref<HTMLButtonElement>
+}
+
+const ICON_BUTTON_SIZE = {
+  sm: 'h-7 w-7',
+  md: 'h-9 w-9'
+}
+
+/** 图标按钮：保证 ≥ 24×24px 点击热区，必须提供 label 供读屏与 tooltip 使用 */
+export function IconButton({
+  label,
+  active = false,
+  variant = 'ghost',
+  size = 'md',
+  className,
+  type = 'button',
+  children,
+  ref,
+  ...rest
+}: IconButtonProps): React.JSX.Element {
+  const baseVariant = active
+    ? 'border border-accent/30 bg-accent-soft text-accent'
+    : variant === 'outline'
+      ? 'border border-line-strong bg-surface text-ink-2 hover:bg-surface-sunken hover:text-ink'
+      : variant === 'subtle'
+        ? 'bg-surface-sunken text-ink-2 hover:bg-line hover:text-ink'
+        : 'text-ink-2 hover:bg-surface-sunken hover:text-ink'
+
+  const base = cn(
+    'inline-flex min-h-6 min-w-6 select-none items-center justify-center rounded-ctl',
+    'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
+    'motion-safe:active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+    ICON_BUTTON_SIZE[size],
+    baseVariant
+  )
+
+  return (
+    <button
+      ref={ref}
+      type={type}
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      className={resolveClassConflicts(base, className)}
+      {...rest}
+    >
+      {children}
+    </button>
+  )
+}
+
+/* ============================================================================
+ * Surface & Card（严禁嵌套使用，防止卡中卡）
+ * ============================================================================ */
+
+export type SurfaceElevation = 'flat' | 'raised' | 'sunken'
+export type SurfacePadding = 'none' | 'sm' | 'md' | 'lg'
+export type SurfaceElement = 'section' | 'div' | 'article' | 'aside'
+
+const SURFACE_ELEVATION: Record<SurfaceElevation, string> = {
+  flat: 'border border-line bg-surface',
+  raised: 'border border-line bg-surface shadow-card',
+  sunken: 'border border-line bg-surface-sunken'
+}
+
+const SURFACE_PADDING: Record<SurfacePadding, string> = {
+  none: '',
+  sm: 'p-3.5',
+  md: 'p-5',
+  lg: 'p-6'
+}
+
+export interface SurfaceProps {
+  elevation?: SurfaceElevation
+  padding?: SurfacePadding
+  as?: SurfaceElement
+  className?: string
+  children: ReactNode
+}
+
+/**
+ * 结构表面容器：统一 1px 细线边框与语义层级。
+ * 设计原则：同一视野仅一层 Surface，严禁在 Surface / Card 内再嵌套 Card。
+ */
+export function Surface({
+  elevation = 'raised',
+  padding = 'md',
+  as: Tag = 'section',
+  className,
+  children
+}: SurfaceProps): React.JSX.Element {
+  const base = cn('rounded-card', SURFACE_ELEVATION[elevation], SURFACE_PADDING[padding])
+  return <Tag className={resolveClassConflicts(base, className)}>{children}</Tag>
+}
+
+/** 向后兼容导出：基于 Surface 封装，保留 flush 与 <section> 语义 */
+export function Card({
+  className,
+  children,
+  flush = false
+}: {
+  className?: string
+  children: ReactNode
+  /** 去掉内边距，用于内部自己控制留白的区块（如列表、波形） */
+  flush?: boolean
+}): React.JSX.Element {
+  return (
+    <Surface elevation="raised" padding={flush ? 'none' : 'md'} as="section" className={className}>
+      {children}
+    </Surface>
+  )
+}
+
+/* ============================================================================
+ * Badge
+ * ============================================================================ */
+
+export type BadgeTone =
+  | 'neutral'
+  | 'brand'
+  | 'ok'
+  | 'warn'
+  | 'bad'
+  | 'sectionA'
+  | 'sectionB'
+  | 'sectionC'
+
+const BADGE_TONE: Record<BadgeTone, string> = {
+  neutral: 'border border-line bg-surface-sunken text-ink-2',
+  brand: 'border border-accent/30 bg-accent-soft text-accent',
+  ok: 'border border-ok/30 bg-ok-soft text-ok',
+  warn: 'border border-warn/30 bg-warn-soft text-warn',
+  bad: 'border border-bad/30 bg-bad-soft text-bad',
+  // Section A / B / C 改为出版物中性细线编号徽章风格，告别高饱和霓虹块
+  sectionA: 'border border-line-strong bg-surface text-ink font-semibold',
+  sectionB: 'border border-line-strong bg-surface-sunken text-ink-2 font-semibold',
+  sectionC: 'border border-accent/35 bg-surface text-accent font-semibold'
+}
+
+export function Badge({
+  tone = 'neutral',
+  className,
+  children
+}: {
+  tone?: BadgeTone
+  className?: string
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center rounded-pill px-2.5 py-0.5 text-caption font-medium leading-5',
+        BADGE_TONE[tone],
+        className
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+/* ============================================================================
+ * SectionLabel
+ * ============================================================================ */
+
+/** 分区标题：小字号、加字距、可选编号前缀与底部分隔线 */
+export function SectionLabel({
+  children,
+  aside,
+  index,
+  ruled = false,
+  className
+}: {
+  children: ReactNode
+  aside?: ReactNode
+  index?: string
+  ruled?: boolean
+  className?: string
+}): React.JSX.Element {
+  return (
+    <div
+      className={cn(
+        'mb-3 flex items-baseline justify-between gap-4',
+        ruled && 'border-b border-line pb-2',
+        className
+      )}
+    >
+      <h2 className="flex items-center gap-2 text-caption font-medium tracking-wider text-ink-3 uppercase">
+        {index && <span className="font-mono text-ink-3">{index}</span>}
+        <span>{children}</span>
+      </h2>
+      {aside && <div className="text-fine text-ink-3">{aside}</div>}
+    </div>
+  )
+}
+
+/* ============================================================================
+ * EmptyState
+ * ============================================================================ */
+
+export function EmptyState({
+  title,
+  hint,
+  action,
+  icon,
+  compact = false,
+  className
+}: {
+  title: string
+  hint?: string
+  action?: ReactNode
+  icon?: ReactNode
+  compact?: boolean
+  className?: string
+}): React.JSX.Element {
+  return (
+    <div
+      className={cn(
+        'flex flex-col items-center justify-center rounded-card border border-dashed border-line-strong text-center',
+        compact ? 'px-4 py-8' : 'px-6 py-14',
+        className
+      )}
+    >
+      <div
+        aria-hidden="true"
+        className={cn(
+          'mb-3 flex items-center justify-center rounded-pill border border-line bg-surface-sunken text-ink-3',
+          compact ? 'h-9 w-9' : 'h-11 w-11'
+        )}
+      >
+        {icon ?? <BookOpenIcon size={compact ? 'sm' : 'md'} />}
+      </div>
+      <p className="text-body font-medium text-ink-2">{title}</p>
+      {hint && <p className="mt-1.5 max-w-sm text-fine leading-relaxed text-ink-3">{hint}</p>}
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  )
+}
+
+/* ============================================================================
+ * Spinner
+ * ============================================================================ */
+
+const SPINNER_SIZE = {
+  sm: 'h-3.5 w-3.5',
+  md: 'h-4 w-4',
+  lg: 'h-6 w-6'
+}
+
+export function Spinner({
+  className,
+  size = 'md',
+  label = '加载中'
+}: {
+  className?: string
+  size?: 'sm' | 'md' | 'lg'
+  label?: string
+}): React.JSX.Element {
+  return (
+    <span
+      role="status"
+      aria-label={label}
+      className={cn(
+        'ui-spinner inline-block rounded-pill border-2 border-line-strong border-t-accent',
+        SPINNER_SIZE[size],
+        className
+      )}
+    />
+  )
+}
+
+/* ============================================================================
+ * Kbd
+ * ============================================================================ */
+
+/** 键盘按键提示：等宽、小、低对比，避免和正文混在一起 */
+export function Kbd({
+  children,
+  className
+}: {
+  children: ReactNode
+  className?: string
+}): React.JSX.Element {
+  return (
+    <kbd
+      className={cn(
+        'inline-flex h-5 min-w-5 items-center justify-center rounded-xs border border-line-strong bg-surface-sunken px-1.5 font-mono text-micro font-medium text-ink-2 shadow-sm',
+        className
+      )}
+    >
+      {children}
+    </kbd>
+  )
+}
+
+/* ============================================================================
+ * Segmented
+ * ============================================================================ */
+
+/** 通用分段控件：浅凹容器 + 按钮，选中态用表面底色 + 强调色 */
+export interface SegmentedOption<T extends string | number> {
+  label: string
+  value: T
+}
+
+export function Segmented<T extends string | number>({
+  options,
+  value,
+  onChange,
+  disabled = false,
+  fullWidth = false,
+  size = 'md',
+  'aria-label': ariaLabel,
+  className
+}: {
+  options: readonly SegmentedOption<T>[]
+  value: T
+  onChange: (value: T) => void
+  disabled?: boolean
+  fullWidth?: boolean
+  size?: 'sm' | 'md'
+  'aria-label'?: string
+  className?: string
+}): React.JSX.Element {
+  return (
+    <div
+      role="group"
+      aria-label={ariaLabel}
+      className={cn(
+        'inline-flex flex-wrap items-center gap-0.5 rounded-ctl border border-line bg-surface-sunken p-0.5',
+        fullWidth && 'flex w-full',
+        className
+      )}
+    >
+      {options.map((option) => {
+        const active = option.value === value
+        return (
+          <button
+            key={String(option.value)}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            aria-pressed={active}
+            className={cn(
+              'min-h-6 select-none rounded-sm transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+              size === 'sm' ? 'px-2 py-0.5 text-caption leading-5' : 'px-2.5 py-1 text-fine leading-5',
+              fullWidth && 'flex-1 text-center',
+              active
+                ? 'border border-line bg-surface font-medium text-accent shadow-sm'
+                : 'border border-transparent text-ink-3 hover:text-ink'
+            )}
+          >
+            {option.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ============================================================================
+ * InlineAlert
+ * ============================================================================ */
+
+export type AlertTone = 'bad' | 'warn' | 'ok' | 'info'
+
+const ALERT_TONE: Record<AlertTone, string> = {
+  bad: 'border border-bad/30 bg-bad-soft text-bad',
+  warn: 'border border-warn/30 bg-warn-soft text-warn',
+  ok: 'border border-ok/30 bg-ok-soft text-ok',
+  info: 'border border-accent/30 bg-accent-soft text-accent'
+}
+
+const ALERT_ICON: Record<AlertTone, ReactNode> = {
+  bad: <AlertCircleIcon size="sm" className="shrink-0" />,
+  warn: <AlertTriangleIcon size="sm" className="shrink-0" />,
+  ok: <CheckCircleIcon size="sm" className="shrink-0" />,
+  info: <InfoIcon size="sm" className="shrink-0" />
+}
+
+/** 行内提示条：附带语义图标满足 WCAG 1.4.1，关闭热区 ≥ 24×24px */
+export function InlineAlert({
+  tone = 'bad',
+  action,
+  onDismiss,
+  className,
+  children
+}: {
+  tone?: AlertTone
+  action?: ReactNode
+  onDismiss?: () => void
+  className?: string
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <div
+      role={tone === 'bad' ? 'alert' : 'status'}
+      className={cn(
+        'flex items-center justify-between gap-3 rounded-ctl px-3.5 py-2.5 text-fine leading-relaxed',
+        ALERT_TONE[tone],
+        className
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        {ALERT_ICON[tone]}
+        <div className="min-w-0 flex-1">{children}</div>
+      </div>
+      {(action || onDismiss) && (
+        <div className="flex shrink-0 items-center gap-1.5">
+          {action}
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              aria-label="关闭提示"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-sm opacity-80 transition-opacity hover:opacity-100"
+            >
+              <CloseIcon size="sm" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ============================================================================
+ * Divider
+ * ============================================================================ */
+
+export function Divider({
+  orientation = 'horizontal',
+  label,
+  tone = 'subtle',
+  className
+}: {
+  orientation?: 'horizontal' | 'vertical'
+  label?: string
+  tone?: 'subtle' | 'strong'
+  className?: string
+}): React.JSX.Element {
+  const borderClass = tone === 'strong' ? 'border-line-strong' : 'border-line'
+
+  if (orientation === 'vertical') {
+    return (
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        className={cn('inline-block h-full min-h-4 w-px self-stretch border-l', borderClass, className)}
+      />
+    )
+  }
+
+  if (label) {
+    return (
+      <div role="separator" className={cn('flex items-center gap-3', className)}>
+        <span className={cn('h-px flex-1 border-t', borderClass)} />
+        <span className="text-caption font-medium text-ink-3">{label}</span>
+        <span className={cn('h-px flex-1 border-t', borderClass)} />
+      </div>
+    )
+  }
+
+  return <hr className={cn('border-0 border-t', borderClass, className)} />
+}
+
+/* ============================================================================
+ * Skeleton（含声波律动骨架屏变体）
+ * ============================================================================ */
+
+const WAVE_ENVELOPE = [28, 46, 72, 54, 88, 66, 40, 92, 78, 52, 64, 96, 74, 48, 84, 58, 42, 76, 60, 38, 68, 50, 34, 24]
+
+export function Skeleton({
+  variant = 'rect',
+  lines = 3,
+  bars = 24,
+  className
+}: {
+  variant?: 'waveform' | 'text' | 'rect' | 'circle'
+  lines?: number
+  bars?: number
+  className?: string
+}): React.JSX.Element {
+  if (variant === 'waveform') {
+    const count = Math.max(8, Math.min(bars, 48))
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="正在加载音频波形"
+        className={cn(
+          'flex h-16 items-center justify-between gap-1 rounded-ctl border border-line bg-surface-sunken px-3 py-2',
+          className
+        )}
+      >
+        {Array.from({ length: count }, (_, idx) => {
+          const heightPct = WAVE_ENVELOPE[idx % WAVE_ENVELOPE.length]
+          return (
+            <span
+              key={idx}
+              aria-hidden="true"
+              className="ui-wave-bar w-1 flex-1 rounded-pill bg-line-strong"
+              style={{
+                height: `${heightPct}%`,
+                animationDelay: `${(idx % 8) * 90}ms`
+              }}
+            />
+          )
+        })}
+      </div>
+    )
+  }
+
+  if (variant === 'text') {
+    return (
+      <div role="status" aria-busy="true" aria-label="加载中" className={cn('space-y-2', className)}>
+        {Array.from({ length: lines }, (_, idx) => (
+          <div
+            key={idx}
+            className={cn(
+              'h-3.5 motion-safe:animate-pulse rounded-xs bg-surface-sunken',
+              idx === lines - 1 ? 'w-3/5' : 'w-full'
+            )}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  if (variant === 'circle') {
+    return (
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="加载中"
+        className={cn('h-10 w-10 motion-safe:animate-pulse rounded-pill bg-surface-sunken', className)}
+      />
+    )
+  }
+
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="加载中"
+      className={cn('h-12 w-full motion-safe:animate-pulse rounded-ctl bg-surface-sunken', className)}
+    />
+  )
+}
+
+/* ============================================================================
+ * ProgressRing（语义化 <progress> + 矢量环形图）
+ * ============================================================================ */
+
+const RING_SIZE_PX = {
+  sm: 36,
+  md: 56,
+  lg: 80
+}
+
+const RING_TONE_VAR: Record<'accent' | 'ok' | 'warn' | 'bad', string> = {
+  accent: 'var(--color-accent)',
+  ok: 'var(--color-ok)',
+  warn: 'var(--color-warn)',
+  bad: 'var(--color-bad)'
+}
+
+export function ProgressRing({
+  value,
+  max = 100,
+  size = 'md',
+  strokeWidth = 4,
+  tone = 'accent',
+  label = '进度',
+  valueText,
+  showValue = true,
+  className
+}: {
+  value: number
+  max?: number
+  size?: 'sm' | 'md' | 'lg' | number
+  strokeWidth?: number
+  tone?: 'accent' | 'ok' | 'warn' | 'bad'
+  label?: string
+  valueText?: string
+  showValue?: boolean
+  className?: string
+}): React.JSX.Element {
+  const px = typeof size === 'number' ? size : RING_SIZE_PX[size]
+  const safeMax = max > 0 ? max : 100
+  const clamped = Math.min(safeMax, Math.max(0, value))
+  const ratio = clamped / safeMax
+  const pct = Math.round(ratio * 100)
+  const displayValue = valueText ?? `${pct}%`
+
+  const radius = (px - strokeWidth) / 2
+  const circumference = 2 * Math.PI * radius
+  const dashOffset = circumference * (1 - ratio)
+
+  return (
+    <div
+      className={cn('relative inline-flex shrink-0 items-center justify-center', className)}
+      style={{ width: px, height: px }}
+    >
+      <progress
+        value={clamped}
+        max={safeMax}
+        aria-label={label}
+        aria-valuetext={displayValue}
+        className="visually-hidden"
+      />
+      <svg width={px} height={px} viewBox={`0 0 ${px} ${px}`} aria-hidden="true" className="-rotate-90">
+        <circle
+          cx={px / 2}
+          cy={px / 2}
+          r={radius}
+          fill="none"
+          stroke="var(--color-line)"
+          strokeWidth={strokeWidth}
+        />
+        <circle
+          cx={px / 2}
+          cy={px / 2}
+          r={radius}
+          fill="none"
+          stroke={RING_TONE_VAR[tone]}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+          className="ui-ring-progress"
+        />
+      </svg>
+      {showValue && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'tnum pointer-events-none absolute font-mono font-medium text-ink',
+            px <= 40 ? 'text-micro' : px <= 64 ? 'text-caption' : 'text-body'
+          )}
+        >
+          {displayValue}
+        </span>
+      )}
+    </div>
+  )
+}

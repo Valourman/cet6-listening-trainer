@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { SectionCode } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
-import { Button, Card } from '../ui'
+import { Button, Dialog, InlineAlert, Surface } from '../ui'
 import { cn } from '../../lib/cn'
 
 export interface AnswerSheetItem {
@@ -33,7 +32,7 @@ interface AnswerSheetProps {
 }
 
 /**
- * 答题卡：25 题网格 + 统计 + 交卷入口。
+ * 答题卡：25 题网格 + 统计 + 原生 <Dialog> 交卷确认。
  *
  * 纯展示组件，不持有任何作答数据 —— 数据源只有 `attempt.store`，
  * 这样「已答 / 未答 / 标记」三态永远与 store 一致，不会出现副本不同步。
@@ -69,15 +68,29 @@ export default function AnswerSheet({
   }
   const unanswered = total - answered
 
+  const confirmTitle =
+    isMock && isAudioEnded
+      ? '音频播放完毕，请确认并提交答卷'
+      : isMock && !isAudioEnded
+        ? '提前交卷将无法继续播放音频，确认交卷吗？'
+        : unanswered > 0
+          ? `还有 ${unanswered} 题未作答，确认交卷？`
+          : '确认交卷？'
+
+  const confirmDescription =
+    isMock && !isAudioEnded
+      ? `模考未完，提前交卷后无法回放。${unanswered > 0 ? `当前仍有 ${unanswered} 题未作答。` : ''}`
+      : '交卷后立即判分，未作答的题按答错计入正确率，但不会进错题本。'
+
   return (
-    <Card flush>
+    <Surface elevation="raised" padding="none">
       <div className="flex items-baseline justify-between gap-2 border-b border-line px-5 py-3">
-        <h2 className="text-[13px] font-medium text-ink">答题卡</h2>
-        <div className="flex items-baseline gap-3">
-          <span className="tnum text-[13px] text-ink">
+        <h2 className="text-body font-semibold text-ink">答题卡</h2>
+        <div className="flex items-baseline gap-3 font-mono text-caption tnum">
+          <span className="text-ink">
             已答 {answered} <span className="text-ink-3">/ {total}</span>
           </span>
-          <span className="tnum text-[11px] text-warn">标记 {flagged}</span>
+          <span className="text-warn">标记 {flagged}</span>
         </div>
       </div>
 
@@ -99,18 +112,18 @@ export default function AnswerSheet({
                 }`}
                 aria-current={isCurrent ? 'true' : undefined}
                 className={cn(
-                  'relative flex aspect-square items-center justify-center rounded-ctl text-[12.5px] font-medium tnum transition-all duration-150',
+                  'relative flex h-9 items-center justify-center rounded-ctl border font-mono text-caption font-semibold tnum transition-colors duration-150',
                   isAnswered
-                    ? 'bg-brand-600 font-semibold text-white shadow-sm hover:bg-brand-700'
-                    : 'border border-line bg-surface text-ink-3 hover:border-brand-200 hover:bg-surface-sunken hover:text-ink-2',
-                  isCurrent && 'ring-2 ring-brand-500 ring-offset-2'
+                    ? 'border-accent bg-accent text-accent-ink hover:bg-accent-hover'
+                    : 'border-line bg-surface-sunken text-ink-3 hover:border-line-strong hover:text-ink',
+                  isCurrent && 'outline-2 outline-focus outline-offset-2'
                 )}
               >
                 {item.qNo}
                 {isFlagged && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-warn"
+                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-pill bg-warn"
                   />
                 )}
               </button>
@@ -118,17 +131,20 @@ export default function AnswerSheet({
           })}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-3">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-3">
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-brand-500" />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs bg-accent" />
             已答
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[3px] border border-line bg-surface" />
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-xs border border-line bg-surface-sunken"
+            />
             未答
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-warn" />
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-pill bg-warn" />
             标记
           </span>
         </div>
@@ -136,9 +152,9 @@ export default function AnswerSheet({
 
       <div className="border-t border-line px-5 py-3">
         {submitError && (
-          <div className="mb-2 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] leading-relaxed text-bad">
+          <InlineAlert tone="bad" className="mb-2">
             {submitError}
-          </div>
+          </InlineAlert>
         )}
 
         <Button
@@ -151,48 +167,31 @@ export default function AnswerSheet({
         </Button>
       </div>
 
-      {/* 挂到 body 上：页面里带 transform 的动画容器会改变 fixed 的包含块，弹窗会偏出视口中心 */}
-      {isConfirming &&
-        createPortal(
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-6"
-          >
-            <div className="w-full max-w-sm rounded-card bg-surface p-5 shadow-float">
-              <h3 className="text-[13px] font-medium text-ink">
-                {isMock && isAudioEnded
-                  ? '音频播放完毕，请确认并提交答卷'
-                  : isMock && !isAudioEnded
-                    ? '提前交卷将无法继续播放音频，确认交卷吗？'
-                    : unanswered > 0
-                      ? `还有 ${unanswered} 题未作答，确认交卷？`
-                      : '确认交卷？'}
-              </h3>
-              <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2">
-                {isMock && !isAudioEnded
-                  ? `模考未完，提前交卷后无法回放。${unanswered > 0 ? `当前仍有 ${unanswered} 题未作答。` : ''}`
-                  : '交卷后立即判分，未作答的题按答错计入正确率，但不会进错题本。'}
-              </p>
-              <div className="mt-4 flex justify-end gap-2">
-                <Button variant="ghost" size="sm" onClick={handleCloseConfirm}>
-                  {isAudioEnded ? '查看答题卡' : '再检查一下'}
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    handleCloseConfirm()
-                    onSubmit()
-                  }}
-                >
-                  确认交卷
-                </Button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
-    </Card>
+      <Dialog
+        open={isConfirming}
+        onClose={handleCloseConfirm}
+        size="sm"
+        title={confirmTitle}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={handleCloseConfirm}>
+              {isAudioEnded ? '查看答题卡' : '再检查一下'}
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                handleCloseConfirm()
+                onSubmit()
+              }}
+            >
+              确认交卷
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">{confirmDescription}</p>
+      </Dialog>
+    </Surface>
   )
 }

@@ -1,6 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, isMissingApiKey } from '../../lib/ipc'
-import { Badge, Button, Spinner } from '../ui'
+import { subscribeAiRequest } from '../../lib/ai-stream'
+import {
+  Badge,
+  Button,
+  CheckIcon,
+  CopyIcon,
+  InlineAlert,
+  MarkdownView,
+  RefreshIcon,
+  SparklesIcon,
+  Spinner,
+  toast
+} from '../ui'
 
 interface AiExplanationProps {
   questionId: number
@@ -8,62 +20,6 @@ interface AiExplanationProps {
 }
 
 type Status = 'idle' | 'streaming' | 'done' | 'error'
-
-/** 轻量简易 Markdown 渲染器，支持标题、加粗、列表与换行 */
-function FormattedMarkdown({ text }: { text: string }): React.JSX.Element {
-  const lines = text.split('\n')
-
-  return (
-    <div className="space-y-1.5 text-[13px] leading-relaxed text-ink-2 select-text">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim()
-        if (!trimmed) {
-          return <div key={idx} className="h-1.5" />
-        }
-
-        if (trimmed.startsWith('### ')) {
-          return (
-            <h4 key={idx} className="font-semibold text-ink text-[14px] mt-3 mb-1">
-              {trimmed.slice(4)}
-            </h4>
-          )
-        }
-        if (trimmed.startsWith('## ')) {
-          return (
-            <h3 key={idx} className="font-semibold text-ink text-[15px] mt-4 mb-1">
-              {trimmed.slice(3)}
-            </h3>
-          )
-        }
-        if (trimmed.startsWith('- ')) {
-          return (
-            <div key={idx} className="flex gap-2 items-start pl-2">
-              <span className="text-brand-500 font-bold shrink-0">•</span>
-              <div>{renderInline(trimmed.slice(2))}</div>
-            </div>
-          )
-        }
-
-        return <div key={idx}>{renderInline(trimmed)}</div>
-      })}
-    </div>
-  )
-}
-
-function renderInline(str: string): (string | React.JSX.Element)[] {
-  // 处理 **加粗**
-  const parts = str.split(/(\*\*.*?\*\*)/g)
-  return parts.map((part, i) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return (
-        <strong key={i} className="font-semibold text-ink">
-          {part.slice(2, -2)}
-        </strong>
-      )
-    }
-    return part
-  })
-}
 
 export default function AiExplanation({
   questionId,
@@ -76,32 +32,32 @@ export default function AiExplanation({
   const [copied, setCopied] = useState(false)
 
   const activeReqIdRef = useRef<string | null>(null)
+  const unsubStreamRef = useRef<(() => void) | null>(null)
   const copyTimerRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
+
+  const cleanupStream = useCallback(() => {
+    unsubStreamRef.current?.()
+    unsubStreamRef.current = null
+  }, [])
 
   useEffect(() => {
-    // 监听全局流式推送
-    const unChunk = window.api.ai.onChunk((payload) => {
-      if (payload.requestId === activeReqIdRef.current) {
-        setStatus('streaming')
-        setContent((prev) => prev + payload.delta)
-      }
-    })
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
-    const unDone = window.api.ai.onDone((payload) => {
-      if (payload.requestId === activeReqIdRef.current) {
-        activeReqIdRef.current = null
-        if (payload.ok) {
-          setStatus('done')
-        } else {
-          setStatus('error')
-          setErrorMsg(payload.error || '生成中断')
-        }
-      }
-    })
+  // questionId 变更或卸载时，清理进行中流订阅与定时器并复位组件状态
+  useEffect(() => {
+    setStatus('idle')
+    setContent('')
+    setErrorMsg(null)
+    setCached(false)
+    setCopied(false)
 
     return () => {
-      unChunk()
-      unDone()
+      cleanupStream()
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -112,14 +68,16 @@ export default function AiExplanation({
         void window.api.ai.abort(reqId).catch(() => {})
       }
     }
-  }, [])
+  }, [questionId, cleanupStream])
 
   const startAnalysis = async (): Promise<void> => {
+    cleanupStream()
     if (activeReqIdRef.current) {
       const prevId = activeReqIdRef.current
       activeReqIdRef.current = null
       void window.api.ai.abort(prevId).catch(() => {})
     }
+
     const reqId = `q_${questionId}_${Date.now()}`
     activeReqIdRef.current = reqId
     setStatus('streaming')
@@ -127,18 +85,40 @@ export default function AiExplanation({
     setErrorMsg(null)
     setCached(false)
 
+    unsubStreamRef.current = subscribeAiRequest(reqId, {
+      onChunk: (delta) => {
+        if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+        setStatus('streaming')
+        setContent((prev) => prev + delta)
+      },
+      onDone: (payload) => {
+        if (activeReqIdRef.current !== reqId) return
+        activeReqIdRef.current = null
+        cleanupStream()
+        if (!mountedRef.current) return
+        if (payload.ok) {
+          setStatus('done')
+        } else {
+          setStatus('error')
+          setErrorMsg(payload.error || '生成中断')
+        }
+      }
+    })
+
     try {
       const res = await call(() => window.api.ai.explainQuestion(questionId, reqId))
-      if (activeReqIdRef.current !== reqId) return
+      if (!mountedRef.current || activeReqIdRef.current !== reqId) return
       if (res.cached && res.cachedContent) {
         activeReqIdRef.current = null
+        cleanupStream()
         setContent(res.cachedContent)
         setStatus('done')
         setCached(true)
       }
     } catch (err) {
-      if (activeReqIdRef.current !== reqId) return
+      if (!mountedRef.current || activeReqIdRef.current !== reqId) return
       activeReqIdRef.current = null
+      cleanupStream()
       setStatus('error')
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMsg(msg)
@@ -148,37 +128,37 @@ export default function AiExplanation({
   const handleAbort = async (): Promise<void> => {
     const reqId = activeReqIdRef.current
     if (!reqId) return
-    // 立即清空 ref 再发 abort，防止在途 chunk 重新把状态翻回 streaming 导致卡死
     activeReqIdRef.current = null
+    cleanupStream()
     setStatus('done')
     await call(() => window.api.ai.abort(reqId)).catch(() => {})
   }
 
   const handleCopy = (): void => {
     if (!content) return
-    void navigator.clipboard.writeText(content).catch(() => {})
-    setCopied(true)
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = window.setTimeout(() => {
-      setCopied(false)
-      copyTimerRef.current = null
-    }, 2000)
+    void navigator.clipboard
+      ?.writeText(content)
+      .then(() => {
+        setCopied(true)
+        toast.success('已复制 AI 解析')
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopied(false)
+          copyTimerRef.current = null
+        }, 2000)
+      })
+      .catch(() => {})
   }
 
   if (status === 'idle') {
     return (
       <div className="py-2">
-        <Button variant="primary" size="sm" onClick={startAnalysis}>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-          </svg>
+        <Button
+          variant="primary"
+          size="sm"
+          leftIcon={<SparklesIcon size="sm" />}
+          onClick={() => void startAnalysis()}
+        >
           AI 深度名师解析
         </Button>
       </div>
@@ -186,36 +166,45 @@ export default function AiExplanation({
   }
 
   return (
-    <div className="mt-3 rounded-card border border-brand-200/50 bg-brand-50/20 p-4">
-      {/* 头部状态与操作 */}
-      <div className="flex items-center justify-between border-b border-brand-100 pb-2.5 mb-3">
-        <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-500 text-white text-[11px] font-bold">
-            AI
-          </span>
-          <span className="text-[13px] font-medium text-ink">六级名师深度解析</span>
+    <div className="mt-3 rounded-ctl border border-line bg-surface-sunken p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="brand" className="gap-1">
+            <SparklesIcon size="xs" />
+            AI 名师解析
+          </Badge>
           {cached && <Badge tone="neutral">命中本地缓存</Badge>}
           {status === 'streaming' && (
-            <span className="flex items-center gap-1.5 text-[12px] text-brand-600">
-              <Spinner />
+            <span className="flex items-center gap-1.5 text-fine text-accent">
+              <Spinner size="sm" />
               思考生成中…
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {status === 'streaming' && (
-            <Button variant="subtle" size="sm" onClick={handleAbort}>
+            <Button variant="subtle" size="sm" onClick={() => void handleAbort()}>
               停止生成
             </Button>
           )}
 
           {status === 'done' && (
             <>
-              <Button variant="ghost" size="sm" onClick={handleCopy}>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={copied ? <CheckIcon size="xs" /> : <CopyIcon size="xs" />}
+                onClick={handleCopy}
+              >
                 {copied ? '已复制' : '复制解析'}
               </Button>
-              <Button variant="ghost" size="sm" onClick={startAnalysis}>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<RefreshIcon size="xs" />}
+                onClick={() => void startAnalysis()}
+              >
                 重新解析
               </Button>
             </>
@@ -223,25 +212,26 @@ export default function AiExplanation({
         </div>
       </div>
 
-      {/* 错误提示 */}
       {status === 'error' && (
-        <div className="rounded-ctl bg-bad-soft p-3 text-[12px] text-bad space-y-2">
-          <p>解析失败：{errorMsg}</p>
-          {isMissingApiKey(errorMsg) && onOpenSettings && (
-            <Button variant="danger" size="sm" onClick={onOpenSettings}>
-              去配置 API Key
-            </Button>
-          )}
-          {!isMissingApiKey(errorMsg) && (
-            <Button variant="subtle" size="sm" onClick={startAnalysis}>
-              重试
-            </Button>
-          )}
-        </div>
+        <InlineAlert
+          tone="bad"
+          action={
+            isMissingApiKey(errorMsg) && onOpenSettings ? (
+              <Button variant="danger" size="sm" onClick={onOpenSettings}>
+                去配置 API Key
+              </Button>
+            ) : !isMissingApiKey(errorMsg) ? (
+              <Button variant="subtle" size="sm" onClick={() => void startAnalysis()}>
+                重试
+              </Button>
+            ) : undefined
+          }
+        >
+          解析失败：{errorMsg}
+        </InlineAlert>
       )}
 
-      {/* 解析内容 */}
-      {content && <FormattedMarkdown text={content} />}
+      {content && <MarkdownView text={content} />}
     </div>
   )
 }

@@ -22,9 +22,9 @@ export default function ElapsedTimer({ startedAt }: ElapsedTimerProps): React.JS
   const elapsed = startedAt > 0 ? Math.max(0, now - startedAt) : 0
 
   return (
-    <span className="flex items-baseline gap-1.5">
-      <span className="text-[11px] text-ink-3">用时</span>
-      <span className="text-[13px] tnum text-ink-2">{formatClock(elapsed)}</span>
+    <span className="inline-flex shrink-0 items-center gap-2 rounded-ctl border border-line-strong bg-surface-sunken px-3 py-1 font-mono text-fine font-semibold text-ink tnum">
+      <span className="text-caption font-normal text-ink-3">用时</span>
+      <span>{formatClock(elapsed)}</span>
     </span>
   )
 }

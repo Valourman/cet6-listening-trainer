@@ -1,10 +1,26 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AttemptResult, SectionCode } from '@shared/types/domain'
 import { SECTION_TITLES } from '@shared/types/domain'
 import { formatClock } from '../lib/format'
-import { Badge, Button, Card } from '../components/ui'
-import AiExplanation from '../components/ai/AiExplanation'
 import { cn } from '../lib/cn'
+import {
+  AlertCircleIcon,
+  ArrowRightIcon,
+  Badge,
+  Button,
+  CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Divider,
+  EmptyState,
+  MinusIcon,
+  SectionLabel,
+  Segmented,
+  Surface,
+  type SegmentedOption
+} from '../components/ui'
+import { ContentContainer } from '../components/layout'
+import AiExplanation from '../components/ai/AiExplanation'
 
 interface ResultPageProps {
   result: AttemptResult
@@ -15,14 +31,38 @@ interface ResultPageProps {
   onOpenSettings?: () => void
 }
 
+type DetailFilter = 'all' | 'wrong'
+
 const SECTION_CODES: readonly SectionCode[] = ['A', 'B', 'C'] as const
 
+const SECTION_INDEX: Record<SectionCode, string> = {
+  A: '01',
+  B: '02',
+  C: '03'
+}
+
+const SECTION_BADGE_TONE: Record<SectionCode, 'sectionA' | 'sectionB' | 'sectionC'> = {
+  A: 'sectionA',
+  B: 'sectionB',
+  C: 'sectionC'
+}
+
+function easeOutExpo(t: number): number {
+  return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  )
+}
+
 /**
- * 结果页。
+ * 成绩单页（招牌时刻 #3「成绩单」）。
  *
- * ⚠️ 分数口径见 docs/01 §5：`scaledScore` 是 `correct/25*248.5` 的**线性近似**，
- * 官方报道分走常模正态转换（公式未公开），所以这里必须写「估算分」并附说明，
- * 不允许呈现为「你的六级分数」。
+ * ⚠️ 分数口径：`scaledScore` 是 `correct/25*248.5` 的线性近似，
+ * 官方报道分走常模正态转换（公式未公开），因此必须显式标注「估算分」与参考说明。
  */
 export default function ResultPage({
   result,
@@ -32,176 +72,396 @@ export default function ResultPage({
   onOpenSettings
 }: ResultPageProps): React.JSX.Element {
   const [expandedId, setExpandedId] = useState<number | null>(null)
+  const [detailFilter, setDetailFilter] = useState<DetailFilter>('all')
+  const scoreRef = useRef<HTMLSpanElement | null>(null)
+  const reduceMotion = prefersReducedMotion()
 
   const unanswered = result.items.filter((item) => item.selectedLabel === null).length
   const wrong = result.totalCount - result.correctCount - unanswered
+  const issueCount = wrong + unanswered
+  const accuracyPct =
+    result.totalCount === 0 ? 0 : Math.round((result.correctCount / result.totalCount) * 100)
+
+  // rAF count-up：直接写入 scoreRef.current.textContent，全程 0 次 React setState
+  useEffect(() => {
+    const el = scoreRef.current
+    if (!el) return
+
+    const target = result.scaledScore
+    if (prefersReducedMotion() || target <= 0) {
+      el.textContent = target.toFixed(1)
+      return
+    }
+
+    const duration = 520
+    let rafId = 0
+    let startTime: number | null = null
+    el.textContent = '0.0'
+
+    const tick = (now: number): void => {
+      if (startTime === null) startTime = now
+      const t = Math.min(1, (now - startTime) / duration)
+      const val = target * easeOutExpo(t)
+      el.textContent = val.toFixed(1)
+      if (t < 1) {
+        rafId = requestAnimationFrame(tick)
+      } else {
+        el.textContent = target.toFixed(1)
+      }
+    }
+
+    rafId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(rafId)
+  }, [result.attemptId, result.scaledScore])
+
+  const filterOptions: SegmentedOption<DetailFilter>[] = useMemo(
+    () => [
+      { label: `全部 (${result.items.length})`, value: 'all' },
+      { label: `错题 (${issueCount})`, value: 'wrong' }
+    ],
+    [result.items.length, issueCount]
+  )
+
+  const visibleItems = useMemo(
+    () =>
+      detailFilter === 'wrong'
+        ? result.items.filter((item) => !item.isCorrect)
+        : result.items,
+    [detailFilter, result.items]
+  )
+
+  const staggerClass = reduceMotion ? '' : 'rise'
 
   return (
-    <div className="min-h-full bg-canvas px-6 py-8 text-ink">
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-3 flex items-center justify-center gap-2">
-          <span className="text-[12px] text-ink-3">{paperLabel} · 作答结果</span>
-          <Badge tone={result.mode === 'mock' ? 'brand' : 'neutral'}>
+    <div className="flex h-full flex-col bg-canvas text-ink">
+      {/* T2 标题栏安全区顶栏（退出 Studio 暗场，恢复 Editorial 纸张质感） */}
+      <header className="app-drag-region app-titlebar-safe-end shrink-0 border-b border-line bg-surface">
+        <div className="flex h-14 items-center gap-3 px-6">
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<ChevronLeftIcon size="sm" />}
+            onClick={onBack}
+            className="app-no-drag -ml-2 shrink-0"
+          >
+            返回真题库
+          </Button>
+
+          <Divider orientation="vertical" className="h-4 shrink-0" />
+
+          <h1
+            tabIndex={-1}
+            className="truncate font-display text-title font-medium tracking-tight text-ink focus:outline-none"
+          >
+            {paperLabel} · 成绩单
+          </h1>
+
+          <Badge tone={result.mode === 'mock' ? 'brand' : 'neutral'} className="shrink-0">
             {result.mode === 'mock' ? '全真模考' : '自主练习'}
           </Badge>
+
+          {onGoWrongBook && (
+            <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                rightIcon={<ArrowRightIcon size="xs" />}
+                onClick={onGoWrongBook}
+                title="前往错题本集中攻克错题"
+              >
+                前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
+              </Button>
+            </div>
+          )}
         </div>
+      </header>
 
-        <Card className="relative overflow-hidden flex flex-col items-center py-8 text-center shadow-md">
-          <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-brand-500 via-indigo-500 to-emerald-400" />
-          <div className="flex items-baseline gap-2">
-            <span className="text-[52px] leading-none font-bold tnum bg-gradient-to-br from-ink to-brand-700 bg-clip-text text-transparent">
-              {result.scaledScore.toFixed(1)}
-            </span>
-            <span className="tnum text-[14px] text-ink-3">/ 248.5</span>
-          </div>
+      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
+        <ContentContainer width="narrow">
+          {/* 单层证书表面 + 内部 1px 编辑双线框（无嵌套阴影卡片） */}
+          <Surface
+            elevation="raised"
+            padding="none"
+            className="relative overflow-hidden border-line-strong p-2.5 sm:p-3"
+          >
+            <div className="rounded-ctl border border-line px-5 py-6 sm:px-8 sm:py-7">
+              {/* 证书发行眉栏 */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3 font-mono text-caption tracking-wider text-ink-3 uppercase">
+                <span>Acoustic Assessment Certificate</span>
+                <span className="tnum">
+                  {paperLabel} · 用时 {formatClock(result.durationMs)}
+                </span>
+              </div>
 
-          <div className="mt-3">
-            <Badge tone="brand">估算分</Badge>
-          </div>
-          <p className="mt-2 text-[11px] text-ink-4">官方采用常模转换，此分数仅供趋势参考</p>
-
-          <p className="mt-4 flex items-center gap-2 rounded-full border border-line bg-surface-sunken/60 px-4 py-1.5 text-[12px] text-ink-3">
-            <span>
-              正确 <span className="font-semibold text-ok">{result.correctCount}</span>/
-              {result.totalCount}
-            </span>
-            <span className="text-ink-4">·</span>
-            <span>
-              未作答 <span className="font-semibold text-ink-2">{unanswered}</span>
-            </span>
-            <span className="text-ink-4">·</span>
-            <span>
-              用时{' '}
-              <span className="font-semibold text-ink-2">{formatClock(result.durationMs)}</span>
-            </span>
-          </p>
-        </Card>
-
-        <Card className="mt-4 grid gap-6 sm:grid-cols-3">
-          {SECTION_CODES.map((code) => {
-            const stat = result.sectionStats.find((item) => item.code === code)
-            const total = stat?.total ?? 0
-            const correct = stat?.correct ?? 0
-            const rate = total === 0 ? 0 : Math.round((correct / total) * 100)
-            const barBg =
-              code === 'A'
-                ? 'bg-[var(--color-sec-a)]'
-                : code === 'B'
-                  ? 'bg-[var(--color-sec-b)]'
-                  : 'bg-[var(--color-sec-c)]'
-            const tone = code === 'A' ? 'sectionA' : code === 'B' ? 'sectionB' : 'sectionC'
-
-            return (
-              <div key={code}>
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-medium text-ink-2">{SECTION_TITLES[code]}</span>
-                  <Badge tone={tone}>{code}</Badge>
+              {/* 总分 count-up 与估算分标注 */}
+              <div className="mt-6 flex flex-col items-center text-center">
+                <div className="flex items-baseline gap-2.5">
+                  <span
+                    ref={scoreRef}
+                    className="tnum font-display text-display-xl leading-none tracking-tight text-ink"
+                  >
+                    {result.scaledScore.toFixed(1)}
+                  </span>
+                  <span className="tnum font-mono text-body text-ink-3">/ 248.5</span>
                 </div>
-                <div className="mt-2 flex items-baseline gap-1">
-                  <span className="text-[18px] font-semibold tnum text-ink">{correct}</span>
-                  <span className="text-[12px] tnum text-ink-3">/ {total}</span>
-                  <span className="ml-auto text-[11px] tnum font-medium text-ink-3">{rate}%</span>
+
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <Badge tone="warn">估算分</Badge>
+                  <span className="tnum font-mono text-caption text-ink-3">
+                    正确率 {accuracyPct}%
+                  </span>
                 </div>
-                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-sunken">
-                  <div
-                    className={cn('h-full rounded-full transition-all duration-300', barBg)}
-                    style={{ width: `${rate}%` }}
-                  />
+                <p className="mt-2 max-w-md text-caption leading-relaxed text-ink-3">
+                  按答对题数 / {result.totalCount} × 248.5 线性折算；官方采用常模转换，此分数仅供趋势参考
+                </p>
+              </div>
+
+              {/* 4 格统计（细线分栏，非嵌套卡，克制错峰入场） */}
+              <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-line pt-5 sm:grid-cols-4">
+                <div
+                  className={cn('border-l-2 border-ok pl-3', staggerClass)}
+                  style={reduceMotion ? undefined : { animationDelay: '60ms' }}
+                >
+                  <dt className="text-caption text-ink-3">正确题数</dt>
+                  <dd className="tnum mt-1 font-mono text-heading font-semibold text-ok">
+                    {result.correctCount}
+                    <span className="ml-1 text-fine font-normal text-ink-3">
+                      / {result.totalCount}
+                    </span>
+                  </dd>
+                </div>
+
+                <div
+                  className={cn('border-l-2 border-bad pl-3', staggerClass)}
+                  style={reduceMotion ? undefined : { animationDelay: '120ms' }}
+                >
+                  <dt className="text-caption text-ink-3">答错题数</dt>
+                  <dd className="tnum mt-1 font-mono text-heading font-semibold text-bad">
+                    {wrong}
+                  </dd>
+                </div>
+
+                <div
+                  className={cn('border-l-2 border-line-strong pl-3', staggerClass)}
+                  style={reduceMotion ? undefined : { animationDelay: '180ms' }}
+                >
+                  <dt className="text-caption text-ink-3">未作答</dt>
+                  <dd className="tnum mt-1 font-mono text-heading font-semibold text-ink-2">
+                    {unanswered}
+                  </dd>
+                </div>
+
+                <div
+                  className={cn('border-l-2 border-accent pl-3', staggerClass)}
+                  style={reduceMotion ? undefined : { animationDelay: '240ms' }}
+                >
+                  <dt className="text-caption text-ink-3">作答用时</dt>
+                  <dd className="tnum mt-1 font-mono text-heading font-semibold text-ink">
+                    {formatClock(result.durationMs)}
+                  </dd>
+                </div>
+              </dl>
+
+              {/* Section 01..03 分项得分条 */}
+              <div className="mt-6 border-t border-line pt-5">
+                <SectionLabel index="01" className="mb-3.5">
+                  分项正确率
+                </SectionLabel>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+                  {SECTION_CODES.map((code, idx) => {
+                    const stat = result.sectionStats.find((item) => item.code === code)
+                    const total = stat?.total ?? 0
+                    const correct = stat?.correct ?? 0
+                    const rate = total === 0 ? 0 : Math.round((correct / total) * 100)
+
+                    return (
+                      <div
+                        key={code}
+                        className={cn('space-y-2', staggerClass)}
+                        style={reduceMotion ? undefined : { animationDelay: `${280 + idx * 60}ms` }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-caption text-ink-3">
+                            {SECTION_INDEX[code]} · SECTION {code}
+                          </span>
+                          <Badge tone={SECTION_BADGE_TONE[code]}>{SECTION_TITLES[code]}</Badge>
+                        </div>
+
+                        <div className="flex items-baseline gap-1">
+                          <span className="tnum font-mono text-heading font-semibold text-ink">
+                            {correct}
+                          </span>
+                          <span className="tnum font-mono text-fine text-ink-3">/ {total}</span>
+                          <span className="tnum ml-auto font-mono text-fine font-semibold text-ink-2">
+                            {rate}%
+                          </span>
+                        </div>
+
+                        <div className="h-1.5 overflow-hidden rounded-pill bg-surface-sunken">
+                          <div
+                            className="h-full rounded-pill bg-accent transition-[width] duration-300"
+                            style={{ width: `${rate}%` }}
+                          />
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
-            )
-          })}
-        </Card>
+            </div>
+          </Surface>
 
-        <Card flush className="mt-4">
-          <div className="flex items-baseline justify-between border-b border-line px-5 py-3">
-            <h2 className="text-[13px] font-medium text-ink">逐题详情</h2>
-            <span className="tnum text-[11px] text-ink-3">答错 {wrong} 题</span>
-          </div>
+          {/* 逐题详情区 */}
+          <Surface elevation="raised" padding="none" className="mt-5 overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="text-title font-semibold text-ink">逐题详情</h2>
+                <span className="tnum font-mono text-caption text-ink-3">
+                  答错 {wrong} 题 · 未作答 {unanswered} 题
+                </span>
+              </div>
 
-          <ul>
-            {result.items.map((item) => {
-              const isUnanswered = item.selectedLabel === null
-              const expanded = expandedId === item.questionId
+              <Segmented
+                size="sm"
+                aria-label="逐题详情筛选"
+                options={filterOptions}
+                value={detailFilter}
+                onChange={setDetailFilter}
+              />
+            </div>
 
-              return (
-                <li key={item.questionId} className="border-b border-line last:border-0">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(expanded ? null : item.questionId)}
-                    aria-expanded={expanded}
-                    className={cn(
-                      'flex w-full items-center gap-3 px-5 py-2.5 text-left transition-colors',
-                      item.isCorrect
-                        ? 'hover:bg-surface-sunken'
-                        : 'bg-bad-soft/40 hover:bg-bad-soft'
-                    )}
-                  >
-                    <span className="w-6 shrink-0 text-[12px] tnum text-ink-3">{item.qNo}</span>
+            {visibleItems.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  compact
+                  title="本卷全部答对"
+                  hint="没有答错或漏答的题目，继续保持当前状态。"
+                />
+              </div>
+            ) : (
+              <ul>
+                {visibleItems.map((item) => {
+                  const isUnanswered = item.selectedLabel === null
+                  const expanded = expandedId === item.questionId
 
-                    <span className="flex items-center gap-1.5 text-[12px]">
-                      <span className={cn('font-mono', isUnanswered ? 'text-ink-4' : 'text-ink-2')}>
-                        {isUnanswered ? '—' : item.selectedLabel}
-                      </span>
-                      <span className="text-ink-4">→</span>
-                      <span className="font-mono text-ink">{item.answerLabel}</span>
-                    </span>
-
-                    <span className="ml-auto flex items-center gap-2">
-                      <span
+                  return (
+                    <li key={item.questionId} className="border-b border-line last:border-0">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(expanded ? null : item.questionId)}
+                        aria-expanded={expanded}
                         className={cn(
-                          'text-[12px]',
-                          item.isCorrect ? 'text-ok' : isUnanswered ? 'text-ink-4' : 'text-bad'
+                          'flex min-h-11 w-full items-center gap-3 px-5 py-2.5 text-left transition-colors',
+                          item.isCorrect
+                            ? 'hover:bg-surface-sunken'
+                            : 'bg-bad-soft/45 hover:bg-bad-soft/75'
                         )}
                       >
-                        {item.isCorrect ? '正确' : isUnanswered ? '未作答' : '错误'}
-                      </span>
-                      <svg
-                        viewBox="0 0 24 24"
-                        className={cn(
-                          'h-3.5 w-3.5 text-ink-4 transition-transform',
-                          expanded && 'rotate-90'
-                        )}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path d="M9 6l6 6-6 6" />
-                      </svg>
-                    </span>
-                  </button>
+                        <span className="tnum w-8 shrink-0 font-mono text-fine font-semibold text-ink-3">
+                          #{String(item.qNo).padStart(2, '0')}
+                        </span>
 
-                  {expanded && (
-                    <div className="border-t border-line bg-surface-sunken px-5 py-3">
-                      {item.explanation && (
-                        <p className="selectable text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2 mb-2">
-                          {item.explanation}
-                        </p>
+                        <span className="flex items-center gap-2 font-mono text-fine">
+                          <span
+                            className={cn(
+                              'tnum inline-flex min-w-5 justify-center rounded-xs border px-1.5 py-0.5 text-caption',
+                              isUnanswered
+                                ? 'border-line bg-surface-sunken text-ink-3'
+                                : item.isCorrect
+                                  ? 'border-ok/35 bg-ok-soft text-ok'
+                                  : 'border-bad/35 bg-bad-soft text-bad'
+                            )}
+                          >
+                            {isUnanswered ? '未答' : item.selectedLabel}
+                          </span>
+                          <ArrowRightIcon size="xs" className="text-ink-3" />
+                          <span className="tnum inline-flex min-w-5 justify-center rounded-xs border border-line-strong bg-surface px-1.5 py-0.5 text-caption font-semibold text-ink">
+                            {item.answerLabel}
+                          </span>
+                        </span>
+
+                        <span className="ml-auto flex items-center gap-2.5">
+                          <span
+                            className={cn(
+                              'inline-flex items-center gap-1 text-fine font-medium',
+                              item.isCorrect
+                                ? 'text-ok'
+                                : isUnanswered
+                                  ? 'text-ink-3'
+                                  : 'text-bad'
+                            )}
+                          >
+                            {item.isCorrect ? (
+                              <>
+                                <CheckCircleIcon size="xs" />
+                                <span>正确</span>
+                              </>
+                            ) : isUnanswered ? (
+                              <>
+                                <MinusIcon size="xs" />
+                                <span>未作答</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertCircleIcon size="xs" />
+                                <span>错误</span>
+                              </>
+                            )}
+                          </span>
+
+                          <ChevronRightIcon
+                            size="sm"
+                            className={cn(
+                              'text-ink-3 transition-transform duration-150',
+                              expanded && 'rotate-90'
+                            )}
+                          />
+                        </span>
+                      </button>
+
+                      {expanded && (
+                        <div className="border-t border-line bg-surface-sunken px-5 py-4">
+                          {item.explanation && (
+                            <p className="selectable mb-3 max-w-[68ch] whitespace-pre-wrap text-body leading-[1.68] text-ink-2">
+                              {item.explanation}
+                            </p>
+                          )}
+                          <AiExplanation
+                            questionId={item.questionId}
+                            onOpenSettings={onOpenSettings}
+                          />
+                        </div>
                       )}
-                      <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </Card>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </Surface>
 
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <Button variant="subtle" onClick={onBack}>
-            返回试卷列表
-          </Button>
-          {onGoWrongBook && (
-            <Button variant="subtle" onClick={onGoWrongBook} title="前往错题本集中攻克所有错题">
-              查看错题本
+          {/* 底部快速动作条 */}
+          <div className="mt-5 flex flex-wrap items-center gap-3 pb-4">
+            <Button variant="subtle" onClick={onBack}>
+              返回真题库
             </Button>
-          )}
-          <span className="tnum text-[11px] text-ink-4">答错的 {wrong} 题已自动加入错题本</span>
-        </div>
-      </div>
+            {onGoWrongBook && (
+              <Button
+                variant="outline"
+                rightIcon={<ArrowRightIcon size="xs" />}
+                onClick={onGoWrongBook}
+                title="前往错题本集中攻克所有错题"
+              >
+                前往错题本
+              </Button>
+            )}
+            <span className="tnum text-caption text-ink-3">
+              {wrong > 0
+                ? `答错的 ${wrong} 题已自动加入错题本`
+                : '本次作答无新增错题，记录已保存'}
+            </span>
+          </div>
+        </ContentContainer>
+      </main>
     </div>
   )
 }

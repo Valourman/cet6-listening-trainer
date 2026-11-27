@@ -1,6 +1,7 @@
 import type { TranscriptLine } from '@shared/types/domain'
 import type { DictationResult } from '../../lib/dictation'
-import { Badge, Button, Card } from '../ui'
+import { Badge, Button } from '../ui'
+import { cn } from '../../lib/cn'
 
 interface FailedItem {
   line: TranscriptLine
@@ -31,62 +32,67 @@ export default function DictationSectionSummary({
   const isAllPassed = failedLines.length === 0
 
   return (
-    <Card flush className="my-3 border-brand-200 bg-brand-50/40 p-4">
-      <div className="flex items-center justify-between gap-3 border-b border-line/60 pb-3">
+    <div className="my-3 rounded-ctl border border-line-strong bg-surface-sunken p-4">
+      <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
         <div className="flex items-center gap-2">
           <Badge tone="brand">Section {sectionCode} 听写小结</Badge>
-          <span className="text-[13px] font-medium text-ink">{sectionTitle}</span>
+          <span className="text-body font-medium text-ink">{sectionTitle}</span>
         </div>
         {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-ink-4 hover:text-ink-2 text-[12px]"
-          >
+          <Button variant="ghost" size="sm" onClick={onClose}>
             收起
-          </button>
+          </Button>
         )}
       </div>
 
-      <div className="mt-3 flex items-center gap-6 text-[13px]">
+      <div className="mt-3 flex flex-wrap items-center gap-6 text-body">
         <div>
-          <span className="text-ink-4 text-[12px]">完成句数：</span>
-          <span className="font-semibold text-ink ml-1">{totalSentences} 句</span>
+          <span className="text-fine text-ink-3">完成句数：</span>
+          <span className="ml-1 font-mono font-semibold text-ink tnum">{totalSentences} 句</span>
         </div>
         <div>
-          <span className="text-ink-4 text-[12px]">通过率：</span>
-          <span className={`font-semibold ml-1 ${passRate >= 80 ? 'text-ok' : 'text-warn'}`}>
+          <span className="text-fine text-ink-3">通过率：</span>
+          <span
+            className={cn(
+              'ml-1 font-mono font-semibold tnum',
+              passRate >= 80 ? 'text-ok' : 'text-warn'
+            )}
+          >
             {passRate}% ({passedCount}/{totalSentences})
           </span>
         </div>
       </div>
 
       {isAllPassed ? (
-        <div className="mt-3 rounded-ctl bg-ok-soft/40 p-3 text-[12px] font-medium text-ok">
-          太棒了！本 Section 所有句子均顺利通过听写！
+        <div className="mt-3 rounded-ctl border border-ok/30 bg-ok-soft p-3 text-fine font-medium text-ok">
+          本 Section 所有句子均顺利通过听写。
         </div>
       ) : (
         <div className="mt-3">
-          <div className="text-[12px] font-medium text-ink-3 mb-2">
+          <div className="mb-2 text-fine font-medium text-ink-2">
             需巩固错句（{failedLines.length} 句）：
           </div>
           <ul className="space-y-2">
             {failedLines.map(({ line, result, inputText }) => (
               <li
                 key={line.id}
-                className="flex items-start justify-between gap-3 rounded-ctl border border-line bg-surface p-2.5 text-[12px]"
+                className="flex items-start justify-between gap-3 rounded-ctl border border-line bg-surface p-3 text-fine"
               >
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-mono text-ink-4">#{line.seq}</span>
-                    <Badge tone="bad" className="text-[10px]">
+                  <div className="mb-1 flex items-center gap-2">
+                    <span className="font-mono text-caption text-ink-3 tnum">#{line.seq}</span>
+                    <Badge tone="bad" className="font-mono text-micro tnum">
                       得分 {Math.round(result.score * 100)}%
                     </Badge>
                   </div>
-                  <div className="text-ink font-medium leading-relaxed">{line.textEn}</div>
-                  <div className="text-ink-3 mt-1 text-[11px]">
+                  <div lang="en" className="selectable font-medium leading-relaxed text-ink">
+                    {line.textEn}
+                  </div>
+                  <div className="mt-1 text-caption text-ink-3">
                     输入：
-                    <span className="line-through text-bad/80">{inputText || '（未输入）'}</span>
+                    <span className="selectable text-bad line-through">
+                      {inputText || '（未输入）'}
+                    </span>
                   </div>
                 </div>
 
@@ -94,15 +100,15 @@ export default function DictationSectionSummary({
                   size="sm"
                   variant="subtle"
                   onClick={() => onJumpToLine(line)}
-                  className="shrink-0 text-[11px]"
+                  className="shrink-0"
                 >
-                  跳回该句重听
+                  跳回重听
                 </Button>
               </li>
             ))}
           </ul>
         </div>
       )}
-    </Card>
+    </div>
   )
 }

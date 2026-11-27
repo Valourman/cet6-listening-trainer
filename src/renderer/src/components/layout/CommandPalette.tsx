@@ -1,0 +1,610 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
+import type { AttemptMode, PaperSummary } from '@shared/types/domain'
+import { cn } from '../../lib/cn'
+import { Badge, EmptyState, Kbd } from '../ui'
+import {
+  CloseIcon,
+  HeadphonesIcon,
+  HelpCircleIcon,
+  KeyboardIcon,
+  LibraryIcon,
+  SearchIcon,
+  SettingsIcon,
+  SidebarToggleIcon,
+  SparklesIcon,
+  SunIcon
+} from '../ui/icons'
+
+export interface CommandPaletteTabItem {
+  id: string
+  label: string
+  keywords: string
+  shortcut: string
+  icon?: ReactNode
+}
+
+export interface CommandPaletteProps {
+  open: boolean
+  onClose: () => void
+  dialogRef?: React.RefObject<HTMLDialogElement | null>
+  tabs: readonly CommandPaletteTabItem[]
+  activeTab: string
+  papers: PaperSummary[] | null
+  inPlayer: boolean
+  activeSessionMode?: AttemptMode
+  onNavigateTab: (tabId: string) => void
+  onStartPaper: (paperId: number, mode: AttemptMode) => void
+  onCycleTheme: () => void
+  themeLabel: string
+  onToggleSidebar: () => void
+  sidebarCollapsed: boolean
+  onOpenSettings: () => void
+  onOpenShortcuts: () => void
+  onOpenDevGallery?: () => void
+}
+
+interface PaletteEntry {
+  id: string
+  group: 'pages' | 'papers' | 'actions'
+  title: string
+  subtitle?: string
+  badge?: string
+  shortcut?: string
+  icon: ReactNode
+  searchText: string
+  run: (shiftKey?: boolean) => void
+}
+
+const GROUP_META: Record<PaletteEntry['group'], string> = {
+  pages: '页面导航',
+  papers: '真题套卷',
+  actions: '常用操作'
+}
+
+let cachedSupportsTopLayerExit: boolean | undefined
+
+function canAnimateTopLayerClose(): boolean {
+  if (cachedSupportsTopLayerExit !== undefined) return cachedSupportsTopLayerExit
+  if (typeof window === 'undefined' || !document.body) return false
+  if (!window.CSS?.supports?.('overlay', 'auto') || !window.CSS?.supports?.('transition-behavior', 'allow-discrete')) {
+    cachedSupportsTopLayerExit = false
+    return false
+  }
+  const probe = document.createElement('div')
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;'
+  document.body.appendChild(probe)
+  getComputedStyle(probe).display
+  probe.style.display = 'none'
+  cachedSupportsTopLayerExit = getComputedStyle(probe).display === 'block'
+  probe.remove()
+  return cachedSupportsTopLayerExit
+}
+
+async function closePaletteDialog(dialog: HTMLDialogElement): Promise<void> {
+  if (!dialog.open) return
+  if (!canAnimateTopLayerClose()) {
+    if (dialog.hasAttribute('data-closing')) return
+    dialog.setAttribute('data-closing', '')
+    const animations = dialog.getAnimations({ subtree: true })
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise<void>((resolve) => setTimeout(resolve, 400))
+      ])
+    }
+    if (!dialog.hasAttribute('data-closing')) return
+    dialog.removeAttribute('data-closing')
+  }
+  if (dialog.open) dialog.close()
+}
+
+function getPaperLevelLabel(paper: PaperSummary): 'CET-4' | 'CET-6' {
+  const isCet4 =
+    (paper.level ?? '').toUpperCase() === 'CET4' ||
+    paper.title.toUpperCase().includes('CET-4')
+  return isCet4 ? 'CET-4' : 'CET-6'
+}
+
+function matchesQuery(searchText: string, query: string): boolean {
+  if (!query) return true
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const hay = searchText.toLowerCase()
+  return tokens.every((tok) => hay.includes(tok))
+}
+
+/** 全局命令面板（Ctrl/Cmd+K）：原生 <dialog> + ARIA combobox/listbox + 纯键盘搜题进卷 */
+export function CommandPalette({
+  open,
+  onClose,
+  dialogRef: externalRef,
+  tabs,
+  activeTab,
+  papers,
+  inPlayer,
+  activeSessionMode,
+  onNavigateTab,
+  onStartPaper,
+  onCycleTheme,
+  themeLabel,
+  onToggleSidebar,
+  sidebarCollapsed,
+  onOpenSettings,
+  onOpenShortcuts,
+  onOpenDevGallery
+}: CommandPaletteProps): React.JSX.Element {
+  const baseId = useId()
+  const listboxId = `${baseId}-listbox`
+  const internalRef = useRef<HTMLDialogElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const optionRefs = useRef<Array<HTMLDivElement | null>>([])
+  const programmaticClosingRef = useRef(false)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  const setDialogRef = useCallback(
+    (node: HTMLDialogElement | null) => {
+      internalRef.current = node
+      if (externalRef) externalRef.current = node
+    },
+    [externalRef]
+  )
+
+  const [query, setQuery] = useState('')
+  const [activeIndex, setActiveIndex] = useState(0)
+
+  const isMockLocked = inPlayer && activeSessionMode === 'mock'
+
+  // 构建可搜索条目
+  const filteredEntries = useMemo<PaletteEntry[]>(() => {
+    const q = query.trim()
+
+    const pageEntries: PaletteEntry[] = isMockLocked
+      ? []
+      : tabs
+          .map((t) => ({
+            id: `page-${t.id}`,
+            group: 'pages' as const,
+            title: t.label,
+            subtitle: !inPlayer && activeTab === t.id ? '当前所在页面' : '跳转至该功能区',
+            shortcut: `Ctrl+${t.shortcut}`,
+            icon: t.icon ?? <LibraryIcon size="sm" />,
+            searchText: `${t.label} ${t.id} ${t.keywords} ctrl+${t.shortcut}`,
+            run: () => onNavigateTab(t.id)
+          }))
+          .filter((item) => matchesQuery(item.searchText, q))
+
+    const paperList = papers ?? []
+    const matchedPapers = isMockLocked
+      ? []
+      : paperList
+          .map((p) => {
+            const levelLabel = getPaperLevelLabel(p)
+            const mm = String(p.month).padStart(2, '0')
+            const codeTitle = `${p.year}.${mm} · 第 ${p.setNo} 套`
+            const levelKw = levelLabel === 'CET-4' ? 'cet4 cet-4 四级' : 'cet6 cet-6 六级'
+            const searchText = `${p.year} ${p.month} ${mm} ${p.year}.${mm} ${p.year}年${p.month}月 第${p.setNo}套 ${p.setNo} ${p.title} ${levelKw} #${p.id}`
+            return {
+              id: `paper-${p.id}`,
+              group: 'papers' as const,
+              title: codeTitle,
+              subtitle: p.title,
+              badge: levelLabel,
+              shortcut: 'Enter 练习 · Shift+Enter 模考',
+              icon: <HeadphonesIcon size="sm" />,
+              searchText,
+              run: (shiftKey?: boolean) => onStartPaper(p.id, shiftKey ? 'mock' : 'practice')
+            }
+          })
+          .filter((item) => matchesQuery(item.searchText, q))
+          .slice(0, q ? 24 : 8)
+
+    const actionEntries: PaletteEntry[] = [
+      {
+        id: 'action-theme',
+        group: 'actions' as const,
+        title: `切换界面主题（当前：${themeLabel}）`,
+        subtitle: '在浅色 Paper / 深色 Ink / 跟随系统之间循环切换',
+        icon: <SunIcon size="sm" />,
+        searchText: `theme 主题 浅色 深色 暗色 跟随系统 paper ink light dark system ${themeLabel}`,
+        run: () => onCycleTheme()
+      },
+      ...(!inPlayer
+        ? [
+            {
+              id: 'action-sidebar',
+              group: 'actions' as const,
+              title: sidebarCollapsed ? '展开左侧导航栏' : '折叠左侧导航栏',
+              subtitle: '切换图标窄栏与完整文字导航',
+              icon: <SidebarToggleIcon size="sm" />,
+              searchText: 'sidebar 侧栏 折叠 展开 导航 窄栏',
+              run: () => onToggleSidebar()
+            }
+          ]
+        : []),
+      {
+        id: 'action-settings',
+        group: 'actions' as const,
+        title: '打开模型与偏好设置',
+        subtitle: '配置 AI 模型、外观主题及精听默认选项',
+        icon: <SettingsIcon size="sm" />,
+        searchText: 'settings 模型 设置 api key 盲听 隐藏题干',
+        run: () => onOpenSettings()
+      },
+      {
+        id: 'action-shortcuts',
+        group: 'actions' as const,
+        title: '查看键盘快捷键清单',
+        subtitle: '全局导航、精听播放器、答题与听写全部快捷键',
+        shortcut: '?',
+        icon: <KeyboardIcon size="sm" />,
+        searchText: 'shortcuts 快捷键 帮助 help ?',
+        run: () => onOpenShortcuts()
+      },
+      ...(onOpenDevGallery
+        ? [
+            {
+              id: 'action-dev-gallery',
+              group: 'actions' as const,
+              title: '打开设计系统画廊（DEV）',
+              subtitle: '查看 OKLCH Token、组件状态与三套作用域对比',
+              shortcut: 'Ctrl+Shift+G',
+              icon: <SparklesIcon size="sm" />,
+              searchText: 'design gallery 设计画廊 token 组件 dev',
+              run: () => onOpenDevGallery()
+            }
+          ]
+        : [])
+    ].filter((item) => matchesQuery(item.searchText, q))
+
+    return [...pageEntries, ...matchedPapers, ...actionEntries]
+  }, [
+    query,
+    isMockLocked,
+    tabs,
+    inPlayer,
+    activeTab,
+    papers,
+    themeLabel,
+    sidebarCollapsed,
+    onNavigateTab,
+    onStartPaper,
+    onCycleTheme,
+    onToggleSidebar,
+    onOpenSettings,
+    onOpenShortcuts,
+    onOpenDevGallery
+  ])
+
+  // 搜索变化时归零选中索引
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [query, open])
+
+  // 确保高亮项在列表视口内
+  useEffect(() => {
+    if (!open) return
+    const target = optionRefs.current[activeIndex]
+    target?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, open, filteredEntries.length])
+
+  // 同步 open -> 原生 showModal / close
+  useEffect(() => {
+    const dialog = internalRef.current
+    if (!dialog) return
+
+    if (open) {
+      programmaticClosingRef.current = false
+      dialog.removeAttribute('data-closing')
+      setQuery('')
+      setActiveIndex(0)
+      if (!dialog.open) {
+        dialog.showModal()
+      }
+      requestAnimationFrame(() => {
+        inputRef.current?.focus()
+      })
+    } else if (dialog.open) {
+      programmaticClosingRef.current = true
+      void closePaletteDialog(dialog)
+    }
+  }, [open])
+
+  // 监听原生 cancel / close 与不支持 closedby 时的背景点击
+  useEffect(() => {
+    const dialog = internalRef.current
+    if (!dialog) return
+
+    const handleCancel = (e: Event): void => {
+      e.preventDefault()
+      void closePaletteDialog(dialog)
+    }
+
+    const handleClose = (): void => {
+      dialog.returnValue = ''
+      const wasProgrammatic = programmaticClosingRef.current
+      programmaticClosingRef.current = false
+      if (!wasProgrammatic) {
+        onCloseRef.current()
+      }
+    }
+
+    dialog.addEventListener('cancel', handleCancel)
+    dialog.addEventListener('close', handleClose)
+
+    let cleanupBackdrop: (() => void) | undefined
+    if (!('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false
+      const isOutside = (e: PointerEvent): boolean => {
+        const r = dialog.getBoundingClientRect()
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+      }
+      const onDown = (e: PointerEvent): void => {
+        pressedOutside = isOutside(e)
+      }
+      const onUp = (e: PointerEvent): void => {
+        if (pressedOutside && isOutside(e)) {
+          void closePaletteDialog(dialog)
+        }
+        pressedOutside = false
+      }
+      dialog.addEventListener('pointerdown', onDown)
+      dialog.addEventListener('pointerup', onUp)
+      cleanupBackdrop = () => {
+        dialog.removeEventListener('pointerdown', onDown)
+        dialog.removeEventListener('pointerup', onUp)
+      }
+    }
+
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel)
+      dialog.removeEventListener('close', handleClose)
+      cleanupBackdrop?.()
+    }
+  }, [])
+
+  const requestClose = useCallback(() => {
+    const dialog = internalRef.current
+    if (dialog) void closePaletteDialog(dialog)
+  }, [])
+
+  const executeEntry = useCallback(
+    (entry: PaletteEntry | undefined, shiftKey = false) => {
+      if (!entry) return
+      requestClose()
+      // 等顶层面板开始退场再触发执行，防止操作弹出的新 Dialog 与关闭竞争
+      queueMicrotask(() => {
+        entry.run(shiftKey)
+      })
+    },
+    [requestClose]
+  )
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+
+    const total = filteredEntries.length
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (total > 0) setActiveIndex((prev) => (prev + 1) % total)
+      return
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (total > 0) setActiveIndex((prev) => (prev - 1 + total) % total)
+      return
+    }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      if (total > 0) setActiveIndex(0)
+      return
+    }
+    if (e.key === 'End') {
+      e.preventDefault()
+      if (total > 0) setActiveIndex(total - 1)
+      return
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      executeEntry(filteredEntries[activeIndex], e.shiftKey)
+    }
+  }
+
+  // 分组渲染索引映射
+  const groupedSections = useMemo(() => {
+    const order: PaletteEntry['group'][] = ['pages', 'papers', 'actions']
+    const sections: Array<{
+      group: PaletteEntry['group']
+      label: string
+      items: Array<{ entry: PaletteEntry; flatIndex: number }>
+    }> = []
+
+    let cursor = 0
+    for (const g of order) {
+      const items: Array<{ entry: PaletteEntry; flatIndex: number }> = []
+      while (cursor < filteredEntries.length && filteredEntries[cursor].group === g) {
+        items.push({ entry: filteredEntries[cursor], flatIndex: cursor })
+        cursor++
+      }
+      if (items.length > 0) {
+        sections.push({ group: g, label: GROUP_META[g], items })
+      }
+    }
+    return sections
+  }, [filteredEntries])
+
+  const activeEntry = filteredEntries[activeIndex]
+  const activeOptionId = activeEntry ? `${baseId}-opt-${activeIndex}` : undefined
+
+  const closedByAttr = { closedby: 'any' } as HTMLAttributes<HTMLDialogElement>
+
+  return (
+    <dialog
+      ref={setDialogRef}
+      aria-label="全局命令面板"
+      className="ui-dialog m-auto mt-16 w-full max-w-2xl rounded-lg border border-line-strong bg-surface p-0 text-ink shadow-lg"
+      {...closedByAttr}
+    >
+      <div className="flex flex-col">
+        {/* 搜索输入栏 */}
+        <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+          <SearchIcon size="md" className="shrink-0 text-ink-3" />
+          <input
+            ref={inputRef}
+            type="text"
+            autoFocus
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
+            aria-label="搜索页面、真题套卷或常用操作"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            placeholder={
+              isMockLocked
+                ? '模考进行中（已锁定跳转），可搜索主题或设置…'
+                : '输入页面名、真题年份/套次（如 2023 6月 CET4）或操作…'
+            }
+            className="selectable min-w-0 flex-1 bg-transparent text-body text-ink placeholder:text-ink-4 focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('')
+                inputRef.current?.focus()
+              }}
+              aria-label="清空搜索词"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-ink-3 transition-colors hover:bg-surface-sunken hover:text-ink"
+            >
+              <CloseIcon size="xs" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={requestClose}
+            aria-label="关闭命令面板"
+            className="flex min-h-7 shrink-0 items-center gap-1 rounded-sm px-1.5 text-ink-3 transition-colors hover:bg-surface-sunken hover:text-ink"
+          >
+            <Kbd>Esc</Kbd>
+          </button>
+        </div>
+
+        {/* 读屏结果计数播报 */}
+        <div aria-live="polite" aria-atomic="true" className="visually-hidden">
+          {filteredEntries.length > 0
+            ? `找到 ${filteredEntries.length} 个匹配项`
+            : '没有匹配结果'}
+        </div>
+
+        {/* 命令结果列表 */}
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="命令面板候选列表"
+          className="max-h-96 overflow-y-auto p-2"
+        >
+          {filteredEntries.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<HelpCircleIcon size="sm" />}
+              title="没有找到匹配的页面、真题或操作"
+              hint="尝试输入年份（如 2023）、级别（CET4 / CET6）或「主题」「设置」等关键词。"
+              className="my-2 border-0"
+            />
+          ) : (
+            <div className="space-y-3 py-1">
+              {groupedSections.map((section) => (
+                <div key={section.group}>
+                  <div
+                    role="presentation"
+                    className="px-3 pb-1 font-mono text-micro font-medium tracking-wider text-ink-3 uppercase"
+                  >
+                    {section.label}
+                  </div>
+                  <div className="space-y-0.5">
+                    {section.items.map(({ entry, flatIndex }) => {
+                      const selected = flatIndex === activeIndex
+                      return (
+                        <div
+                          key={entry.id}
+                          ref={(node) => {
+                            optionRefs.current[flatIndex] = node
+                          }}
+                          id={`${baseId}-opt-${flatIndex}`}
+                          role="option"
+                          aria-selected={selected}
+                          tabIndex={-1}
+                          onMouseEnter={() => setActiveIndex(flatIndex)}
+                          onClick={(e) => executeEntry(entry, e.shiftKey)}
+                          className={cn(
+                            'flex min-h-10 cursor-pointer items-center justify-between gap-3 rounded-ctl px-3 py-2 transition-colors',
+                            selected ? 'bg-accent-soft text-ink' : 'text-ink-2 hover:bg-surface-sunken'
+                          )}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={cn(
+                                'shrink-0',
+                                selected ? 'text-accent' : 'text-ink-3'
+                              )}
+                            >
+                              {entry.icon}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate text-fine font-medium text-ink">
+                                  {entry.title}
+                                </span>
+                                {entry.badge && (
+                                  <Badge tone="neutral" className="px-1.5 py-0 text-micro">
+                                    {entry.badge}
+                                  </Badge>
+                                )}
+                              </div>
+                              {entry.subtitle && (
+                                <p className="truncate text-caption text-ink-3">{entry.subtitle}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          {entry.shortcut && (
+                            <span className="hidden shrink-0 font-mono text-micro text-ink-3 sm:inline">
+                              {entry.shortcut}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 底部快捷键提示栏 */}
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-sunken px-4 py-2 text-caption text-ink-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="flex items-center gap-1">
+              <Kbd>↑</Kbd>
+              <Kbd>↓</Kbd> 选择
+            </span>
+            <span className="flex items-center gap-1">
+              <Kbd>Enter</Kbd> 确认 / 练习
+            </span>
+            {!isMockLocked && (
+              <span className="hidden items-center gap-1 sm:flex">
+                <Kbd>Shift</Kbd>
+                <span>+</span>
+                <Kbd>Enter</Kbd> 真题模考
+              </span>
+            )}
+          </div>
+          <span>{papers ? `已索引 ${papers.length} 套真题` : '正在索引真题…'}</span>
+        </footer>
+      </div>
+    </dialog>
+  )
+}

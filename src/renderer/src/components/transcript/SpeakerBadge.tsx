@@ -9,6 +9,7 @@ interface SpeakerBadgeProps {
 
 /**
  * 听力原文说话人角色（男声/女声/旁白）标签组件
+ * 消费语义 Token，适配 Light / Dark / Studio 三套表面。
  */
 export default function SpeakerBadge({
   speaker,
@@ -19,16 +20,16 @@ export default function SpeakerBadge({
   const { role, label } = speaker
 
   const roleStyles = {
-    male: 'bg-sky-50 text-sky-700 border-sky-200/90 shadow-[0_1px_2px_rgba(3,105,161,0.06)]',
-    female: 'bg-rose-50 text-rose-700 border-rose-200/90 shadow-[0_1px_2px_rgba(190,18,60,0.06)]',
-    narrator: 'bg-surface-sunken text-ink-3 border-line',
-    other: 'bg-slate-100 text-slate-700 border-slate-200'
+    male: 'border-line-strong bg-surface-sunken text-ink-2',
+    female: 'border-accent/40 bg-accent-soft/60 text-accent',
+    narrator: 'border-line bg-surface-sunken text-ink-3',
+    other: 'border-line-strong bg-surface text-ink-2'
   }[role]
 
   return (
     <span
       className={cn(
-        'mr-2 inline-flex shrink-0 items-center select-none rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium leading-none align-middle tracking-tight transition-colors',
+        'mr-2 inline-flex shrink-0 select-none items-center rounded-xs border px-1.5 py-0.5 align-middle font-mono text-caption font-medium leading-none tracking-tight transition-colors',
         roleStyles,
         className
       )}

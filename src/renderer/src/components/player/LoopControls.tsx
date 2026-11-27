@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
 import { formatClock } from '../../lib/format'
-import { Button } from '../ui'
+import { Button, Kbd, RepeatIcon } from '../ui'
 import { cn } from '../../lib/cn'
 
 /**
@@ -36,20 +36,25 @@ export default function LoopControls(): React.JSX.Element {
 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-      <span className="mr-1 text-[11px] text-ink-3">A-B 复读</span>
+      <span className="mr-1 inline-flex items-center gap-1.5 text-caption font-medium text-ink-2">
+        <RepeatIcon size="xs" className="text-ink-3" />
+        A-B 复读
+      </span>
 
-      <Button size="sm" variant="subtle" onClick={markA} title="设 A 点（快捷键 [）">
-        设 A<span className="font-mono text-[11px] text-ink-4">[</span>
+      <Button size="sm" variant="outline" onClick={markA} title="设 A 点（快捷键 [）">
+        <span>设 A</span>
+        <Kbd>[</Kbd>
       </Button>
 
       <Button
         size="sm"
-        variant="subtle"
+        variant="outline"
         onClick={markB}
         disabled={anchorMs === null}
         title={anchorMs === null ? '请先设 A 点' : '设 B 点（快捷键 ]）'}
       >
-        设 B<span className="font-mono text-[11px] text-ink-4">]</span>
+        <span>设 B</span>
+        <Kbd>]</Kbd>
       </Button>
 
       <Button
@@ -62,21 +67,33 @@ export default function LoopControls(): React.JSX.Element {
         清除
       </Button>
 
-      {hint && <span className="text-[11px] text-warn">{hint}</span>}
+      {hint && <span className="text-caption text-warn">{hint}</span>}
       {!loopRegion && anchorMs !== null && !hint && (
-        <span className="text-[11px] text-ink-4">A 点已打，播放到终点再设 B</span>
+        <span className="text-caption text-ink-3">A 点已打，播放到终点再设 B</span>
       )}
 
-      <span
+      <div
         className={cn(
-          'ml-auto shrink-0 text-[11px] tnum',
-          anchorMs === null ? 'text-ink-4' : 'text-ink-3'
+          'ml-auto flex shrink-0 items-center gap-2 font-mono text-caption tnum',
+          loopRegion ? 'font-semibold text-accent' : anchorMs === null ? 'text-ink-4' : 'text-ink-2'
         )}
       >
-        A {anchorMs === null ? '—' : formatClock(anchorMs)}
-        <span className="mx-1.5 text-ink-4">→</span>B{' '}
-        {loopRegion ? formatClock(loopRegion.endMs) : '—'}
-      </span>
+        {loopRegion && (
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 rounded-pill bg-accent"
+          />
+        )}
+        <span>
+          A {anchorMs === null ? '—' : formatClock(anchorMs)} → B{' '}
+          {loopRegion ? formatClock(loopRegion.endMs) : '—'}
+        </span>
+        {loopRegion && (
+          <span className="rounded-xs border border-accent/40 bg-accent-soft px-1.5 py-0.5 text-micro font-semibold text-accent">
+            LOOPING
+          </span>
+        )}
+      </div>
     </div>
   )
 }

@@ -2,15 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EChartsOption } from 'echarts'
 import type { StatsOverview, StatsRange } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
-import { Button, Card, EmptyState, Spinner } from '../components/ui'
-import { Segmented, type SegmentedOption } from '../components/wrongbook'
+import { useThemeScopeVersion } from '../lib/css-color'
+import { PageHeader, PageLoadingState } from '../components/layout'
+import {
+  Button,
+  EmptyState,
+  InfoIcon,
+  InlineAlert,
+  SectionLabel,
+  Segmented,
+  Spinner,
+  Surface,
+  type SegmentedOption
+} from '../components/ui'
 import {
   Chart,
+  activityOption,
+  buildStatsInsights,
   chartPalette,
-  trendOption,
   sectionOption,
-  typeOption,
-  activityOption
+  trendOption,
+  typeOption
 } from '../components/stats'
 
 interface StatsPageProps {
@@ -37,46 +49,78 @@ function studyTime(ms: number): string {
   return `${Math.floor(totalMin / 60)}h ${totalMin % 60}m`
 }
 
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (): void => setReduced(mq.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  return reduced
+}
+
 function StatCard({
+  index,
   label,
   value,
   suffix
 }: {
+  index: string
   label: string
   value: string | number
   suffix?: string
 }): React.JSX.Element {
   return (
-    <Card className="p-5">
-      <div className="tnum text-[32px] leading-none font-medium text-ink">
-        {value}
-        {suffix && <span className="ml-1 text-[15px] font-normal text-ink-3">{suffix}</span>}
+    <Surface elevation="raised" padding="md">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-mono text-micro tracking-wider text-ink-3 uppercase">
+          {index} · {label}
+        </span>
       </div>
-      <div className="mt-2 text-[11px] text-ink-3">{label}</div>
-    </Card>
+      <div className="tnum mt-2 font-display text-display leading-none text-ink">
+        {value}
+        {suffix && <span className="ml-1.5 font-sans text-title font-normal text-ink-3">{suffix}</span>}
+      </div>
+    </Surface>
   )
 }
 
 function ChartCard({
+  index,
   title,
+  insight,
   empty,
   option
 }: {
+  index: string
   title: string
+  insight: string
   empty: boolean
   option: EChartsOption | null
 }): React.JSX.Element {
   return (
-    <Card className="p-5">
-      <h3 className="mb-3 text-[13px] font-medium text-ink">{title}</h3>
+    <Surface elevation="raised" padding="md" className="flex flex-col">
+      <SectionLabel index={index} ruled className="mb-2">
+        {title}
+      </SectionLabel>
       {empty || !option ? (
-        <div className="flex h-[220px] items-center justify-center text-[12px] text-ink-3">
+        <div className="flex h-72 min-h-72 items-center justify-center text-fine text-ink-3">
           暂无足够数据
         </div>
       ) : (
-        <Chart option={option} className="h-[220px]" />
+        <Chart option={option} className="h-72 min-h-72" />
       )}
-    </Card>
+      <p className="mt-3 border-t border-line pt-2.5 text-fine leading-relaxed text-ink-2">
+        {insight}
+      </p>
+    </Surface>
   )
 }
 
@@ -87,6 +131,8 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<IpcError | null>(null)
+
+  const reduceMotion = useReducedMotion()
 
   /** 快速切换 range 或 mode 时，只接受最新一次请求的响应 */
   const loadSeq = useRef(0)
@@ -116,19 +162,23 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
     void load(range, modeFilter)
   }, [range, modeFilter, load])
 
-  const palette = useMemo(() => chartPalette(), [])
+  const themeVersion = useThemeScopeVersion()
+  const palette = useMemo(() => chartPalette(), [themeVersion])
+
   const options = useMemo(
     () =>
       data
         ? {
-            trend: trendOption(data, palette),
-            section: sectionOption(data, palette),
-            type: typeOption(data, palette),
-            activity: activityOption(data, palette)
+            trend: trendOption(data, palette, reduceMotion),
+            section: sectionOption(data, palette, reduceMotion),
+            type: typeOption(data, palette, reduceMotion),
+            activity: activityOption(data, palette, reduceMotion)
           }
         : null,
-    [data, palette]
+    [data, palette, reduceMotion]
   )
+
+  const insights = useMemo(() => (data ? buildStatsInsights(data) : null), [data])
 
   const trendEmpty = data ? data.accuracyTrend.length === 0 : true
   const sectionEmpty = data ? data.sectionAccuracy.every((s) => s.total === 0) : true
@@ -142,49 +192,67 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
       data.wrongByTag.length > 0)
 
   const maxTag = data ? Math.max(1, ...data.wrongByTag.map((t) => t.count)) : 1
+  const totalTagFreq = data ? data.wrongByTag.reduce((sum, t) => sum + t.count, 0) : 0
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-24 text-[13px] text-ink-3">
-        <Spinner />
-        正在读取统计数据…
-      </div>
-    )
+    return <PageLoadingState title="正在读取统计数据…" />
   }
 
   return (
     <div>
-      <div className="mb-5 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-[15px] font-medium text-ink">学习统计</h2>
-          <p className="mt-0.5 text-[11px] text-ink-3">作答与正确率概览</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {refreshing && <Spinner />}
-          <Segmented options={MODE_OPTIONS} value={modeFilter} onChange={setModeFilter} />
-          <Segmented options={RANGE_OPTIONS} value={range} onChange={setRange} />
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Analytics"
+        title="学习统计"
+        description="正确率、练习量与错题分布"
+        actions={
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {refreshing && <Spinner size="sm" />}
+            <Segmented
+              aria-label="练习模式筛选"
+              options={MODE_OPTIONS}
+              value={modeFilter}
+              onChange={setModeFilter}
+            />
+            <Segmented
+              aria-label="时间范围筛选"
+              options={RANGE_OPTIONS}
+              value={range}
+              onChange={setRange}
+            />
+          </div>
+        }
+      />
 
-      {error && (
-        <div className="mb-4 flex items-center gap-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] text-bad">
-          <span className="flex-1">加载失败：{error.message}</span>
-          <Button size="sm" variant="ghost" onClick={() => void load(range, modeFilter)}>
-            重试
-          </Button>
-        </div>
-      )}
+      <div className="space-y-6">
+        {error && (
+          <InlineAlert
+            tone="bad"
+            action={
+              <Button size="sm" variant="ghost" onClick={() => void load(range, modeFilter)}>
+                重试
+              </Button>
+            }
+          >
+            加载失败：{error.message}
+          </InlineAlert>
+        )}
 
-      {data && (
-        <div className="grid grid-cols-3 gap-3">
-          <StatCard label="总作答次数" value={data.totalAttempts} />
-          <StatCard label="总学习时长" value={studyTime(data.totalStudyMs)} />
-          <StatCard label="连续学习天数" value={data.streakDays} suffix="天" />
-        </div>
-      )}
+        {data && insights && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <StatCard index="01" label="总作答次数" value={data.totalAttempts} suffix="次" />
+              <StatCard index="02" label="总学习时长" value={studyTime(data.totalStudyMs)} />
+              <StatCard index="03" label="连续学习天数" value={data.streakDays} suffix="天" />
+            </div>
 
-      {data && !hasAny && (
-        <div className="mt-4">
+            <div className="flex items-start gap-2.5 rounded-ctl border border-line bg-surface px-4 py-3 text-fine leading-relaxed text-ink-2">
+              <InfoIcon size="sm" className="mt-0.5 shrink-0 text-accent" />
+              <p className="tnum">{insights.overview}</p>
+            </div>
+          </div>
+        )}
+
+        {data && !hasAny && (
           <EmptyState
             title="还没有足够的作答数据"
             hint="完成几套真题后，这里会呈现准确率趋势、分项正确率与学习活跃度。"
@@ -194,47 +262,80 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
               </Button>
             }
           />
-        </div>
-      )}
+        )}
 
-      {hasAny && options && (
-        <>
-          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
-            <ChartCard title="准确率趋势" empty={trendEmpty} option={options.trend} />
-            <ChartCard title="Section 正确率" empty={sectionEmpty} option={options.section} />
-            <ChartCard title="题型正确率" empty={typeEmpty} option={options.type} />
-            <ChartCard
-              title="学习活跃度（按日题数）"
-              empty={trendEmpty}
-              option={options.activity}
-            />
-          </div>
+        {hasAny && options && insights && (
+          <>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <ChartCard
+                index="01"
+                title="准确率趋势"
+                insight={insights.trend}
+                empty={trendEmpty}
+                option={options.trend}
+              />
+              <ChartCard
+                index="02"
+                title="Section 正确率"
+                insight={insights.section}
+                empty={sectionEmpty}
+                option={options.section}
+              />
+              <ChartCard
+                index="03"
+                title="题型正确率"
+                insight={insights.type}
+                empty={typeEmpty}
+                option={options.type}
+              />
+              <ChartCard
+                index="04"
+                title="学习活跃度（按日题数）"
+                insight={insights.activity}
+                empty={trendEmpty}
+                option={options.activity}
+              />
+            </div>
 
-          <Card className="mt-4 p-5">
-            <h3 className="mb-3 text-[13px] font-medium text-ink">错题标签分布</h3>
-            {tagEmpty ? (
-              <p className="text-[12px] text-ink-3">
-                暂无标签数据，给错题打上标签后这里会显示分布。
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {data!.wrongByTag.map((t) => (
-                  <div key={t.tag} className="flex items-center gap-3">
-                    <span className="w-20 shrink-0 truncate text-[12px] text-ink-2">{t.tag}</span>
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-sunken">
-                      <div
-                        className="h-full rounded-full bg-brand-500"
-                        style={{ width: `${(t.count / maxTag) * 100}%` }}
-                      />
-                    </div>
-                    <span className="tnum w-8 text-right text-[12px] text-ink-3">{t.count}</span>
+            <Surface elevation="raised" padding="md">
+              <SectionLabel index="05" ruled>
+                错题标签分布
+              </SectionLabel>
+              {tagEmpty ? (
+                <p className="text-fine text-ink-3">{insights.tag}</p>
+              ) : (
+                <>
+                  <div className="space-y-2.5">
+                    {data!.wrongByTag.map((t) => {
+                      const sharePct =
+                        totalTagFreq > 0 ? Math.round((t.count / totalTagFreq) * 100) : 0
+                      return (
+                        <div key={t.tag} className="flex items-center gap-3">
+                          <span className="w-24 shrink-0 truncate text-fine font-medium text-ink-2">
+                            {t.tag}
+                          </span>
+                          <div className="h-2 flex-1 overflow-hidden rounded-pill bg-surface-sunken">
+                            <div
+                              className="h-full rounded-pill bg-accent"
+                              style={{ width: `${(t.count / maxTag) * 100}%` }}
+                            />
+                          </div>
+                          <span className="tnum w-20 shrink-0 text-right font-mono text-caption text-ink-3">
+                            {t.count} 题 ({sharePct}%)
+                          </span>
+                        </div>
+                      )
+                    })}
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-        </>
-      )}
+                  <p className="mt-3 border-t border-line pt-2.5 text-fine leading-relaxed text-ink-2">
+                    {insights.tag}
+                  </p>
+                </>
+              )}
+            </Surface>
+          </>
+        )}
+      </div>
     </div>
   )
 }

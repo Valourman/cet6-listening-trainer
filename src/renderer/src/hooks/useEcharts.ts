@@ -6,13 +6,15 @@ import type { EChartsOption } from 'echarts'
  * 把一个 ECharts 实例挂到返回的 ref 上。
  *
  * 生命周期：挂载时 init → setOption → ResizeObserver 跟随容器尺寸；
- * option 变化时再次 setOption（notMerge）而不重建实例；
- * 卸载（切 tab / 组件销毁）时 disconnect + dispose，释放 canvas 与事件。
- *
- * 用法方只在数据非空时渲染 Chart，确保 init 时容器已存在且有尺寸。
+ * option 变化时原地 setOption（notMerge: true）而不重建实例（零闪烁）；
+ * 卸载时 disconnect + dispose，释放 canvas 与事件。
  */
-export function useEcharts(option: EChartsOption): React.RefObject<HTMLDivElement | null> {
-  const containerRef = useRef<HTMLDivElement | null>(null)
+export function useEcharts(
+  option: EChartsOption | null,
+  externalRef?: React.RefObject<HTMLDivElement | null>
+): React.RefObject<HTMLDivElement | null> {
+  const internalRef = useRef<HTMLDivElement | null>(null)
+  const containerRef = externalRef ?? internalRef
   const chartRef = useRef<ReturnType<typeof echarts.init> | null>(null)
 
   useEffect(() => {
@@ -30,10 +32,12 @@ export function useEcharts(option: EChartsOption): React.RefObject<HTMLDivElemen
       chart.dispose()
       chartRef.current = null
     }
-  }, [])
+  }, [containerRef])
 
   useEffect(() => {
-    chartRef.current?.setOption(option, true)
+    if (option) {
+      chartRef.current?.setOption(option, true)
+    }
   }, [option])
 
   return containerRef

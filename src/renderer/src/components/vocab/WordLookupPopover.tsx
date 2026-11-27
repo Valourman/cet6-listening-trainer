@@ -1,38 +1,122 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { VocabLookupResult } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
-import { Badge, Button, Spinner } from '../ui'
+import {
+  Badge,
+  Button,
+  CloseIcon,
+  IconButton,
+  Input,
+  Spinner,
+  toast,
+  VolumeIcon
+} from '../ui'
+
+export interface AnchorRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
 
 interface WordLookupPopoverProps {
   word: string
-  x: number
-  y: number
+  anchorRect?: AnchorRect
+  x?: number
+  y?: number
   onClose: () => void
   sourceQuestionId?: number | null
 }
 
+function supportsPositionArea(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.CSS?.supports?.('position-area: block-end'))
+}
+
 export default function WordLookupPopover({
   word,
-  x,
-  y,
+  anchorRect,
+  x = 0,
+  y = 0,
   onClose,
   sourceQuestionId
 }: WordLookupPopoverProps): React.JSX.Element {
+  const rawId = useId()
+  const anchorName = `--word-lookup-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const popoverRef = useRef<HTMLDivElement | null>(null)
+  const originRef = useRef<HTMLSpanElement | null>(null)
+  const anchorRef = useRef<HTMLSpanElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   const [loading, setLoading] = useState(true)
   const [result, setResult] = useState<VocabLookupResult | null>(null)
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(false)
   const [customDef, setCustomDef] = useState('')
-  const closeTimerRef = useRef<number | null>(null)
+  const [fixedOffset, setFixedOffset] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
+
+  const rect: AnchorRect = anchorRect ?? {
+    left: x,
+    top: y,
+    width: 1,
+    height: 1
+  }
+
+  // 若祖先容器（如动画/合成层）劫持了 position: fixed 包含块，校准至真实视口坐标
+  useLayoutEffect(() => {
+    const origin = originRef.current
+    const anchor = anchorRef.current
+    if (!origin) return
+    const originRect = origin.getBoundingClientRect()
+    const offsetLeft = Math.round(originRect.left * 100) / 100
+    const offsetTop = Math.round(originRect.top * 100) / 100
+    if (anchor) {
+      anchor.style.left = `${rect.left - offsetLeft}px`
+      anchor.style.top = `${rect.top - offsetTop}px`
+    }
+    setFixedOffset((prev) =>
+      prev.left === offsetLeft && prev.top === offsetTop ? prev : { left: offsetLeft, top: offsetTop }
+    )
+  }, [rect.left, rect.top])
 
   useEffect(() => {
-    return () => {
-      if (closeTimerRef.current !== null) {
-        window.clearTimeout(closeTimerRef.current)
-        closeTimerRef.current = null
+    const el = popoverRef.current as
+      | (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void })
+      | null
+    if (!el) return
+
+    const handleToggle = (event: Event): void => {
+      const toggleEv = event as Event & { newState?: string }
+      if (toggleEv.newState === 'closed') {
+        onCloseRef.current()
       }
     }
-  }, [])
+
+    el.addEventListener('toggle', handleToggle)
+    // 延迟至同手势尾随 click 派发后的宏任务再打开，避免 popover="auto" 被立即 Light-Dismiss
+    const openTimer = window.setTimeout(() => {
+      try {
+        if (el.isConnected && !el.matches(':popover-open')) {
+          el.showPopover?.()
+        }
+      } catch {
+        // 降级：若浏览器不支持 showPopover，保持挂载渲染
+      }
+    }, 20)
+
+    return () => {
+      window.clearTimeout(openTimer)
+      el.removeEventListener('toggle', handleToggle)
+      try {
+        if (el.matches(':popover-open')) {
+          el.hidePopover?.()
+        }
+      } catch {
+        // 忽略卸载时已关闭异常
+      }
+    }
+  }, [word, rect.left, rect.top])
 
   useEffect(() => {
     let active = true
@@ -55,6 +139,19 @@ export default function WordLookupPopover({
       active = false
     }
   }, [word])
+
+  const requestClose = useCallback(() => {
+    const el = popoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null
+    try {
+      if (el?.matches(':popover-open')) {
+        el.hidePopover?.()
+        return
+      }
+    } catch {
+      // ignore
+    }
+    onCloseRef.current()
+  }, [])
 
   const handlePronounce = (): void => {
     try {
@@ -79,81 +176,93 @@ export default function WordLookupPopover({
         })
       )
       setAdded(true)
-      if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = window.setTimeout(() => {
-        closeTimerRef.current = null
-        onClose()
-      }, 1200)
+      toast.success(`已将 "${word}" 加入生词本`)
     } catch (err) {
-      alert(`加入生词本失败：${err instanceof Error ? err.message : String(err)}`)
+      toast.error(`加入生词本失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setAdding(false)
     }
   }
 
+  const useNativeAnchor = supportsPositionArea()
+  const fallbackStyle: CSSProperties = useNativeAnchor
+    ? { ['positionAnchor' as string]: anchorName }
+    : {
+        position: 'fixed',
+        inset: 'auto',
+        margin: 0,
+        top: Math.max(12, Math.min(rect.top + rect.height + 8, window.innerHeight - 240)) - fixedOffset.top,
+        left: Math.max(16, Math.min(rect.left + rect.width / 2 - 144, window.innerWidth - 304)) - fixedOffset.left
+      }
+
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden" onClick={onClose}>
-      <div
-        className="absolute w-72 rounded-card border border-line bg-surface p-4 shadow-float animate-fade-in text-ink"
+    <>
+      <span
+        ref={originRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed top-0 left-0 h-0 w-0"
+      />
+      <span
+        ref={anchorRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed"
         style={{
-          top: Math.min(y + 12, window.innerHeight - 200),
-          left: Math.max(16, Math.min(x - 144, window.innerWidth - 300))
+          left: rect.left - fixedOffset.left,
+          top: rect.top - fixedOffset.top,
+          width: Math.max(rect.width, 1),
+          height: Math.max(rect.height, 1),
+          ['anchorName' as string]: anchorName
         }}
-        onClick={(e) => e.stopPropagation()}
+      />
+
+      <div
+        ref={popoverRef}
+        popover="auto"
+        data-placement="bottom-start"
+        role="region"
+        aria-label={`词汇释义：${word}`}
+        style={fallbackStyle}
+        className="ui-popover ui-popover-anchored my-1.5 w-72 rounded-card border border-line-strong bg-surface p-4 text-ink shadow-float"
       >
-        <div className="flex items-center justify-between border-b border-line pb-2.5">
-          <div className="flex items-center gap-2">
-            <span className="text-[16px] font-semibold tracking-tight text-ink">
-              {result?.word || word}
-            </span>
-            <button
-              type="button"
-              onClick={handlePronounce}
-              className="text-ink-3 hover:text-brand-600 transition-colors p-0.5"
-              title="朗读发音"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              </svg>
-            </button>
+        <div className="flex items-start justify-between gap-2 border-b border-line pb-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <strong lang="en" className="selectable font-display text-heading leading-none text-ink">
+                {result?.word || word}
+              </strong>
+              <IconButton label="朗读发音" size="sm" onClick={handlePronounce}>
+                <VolumeIcon size="sm" />
+              </IconButton>
+            </div>
+            {result?.phonetic && (
+              <p className="selectable mt-1 font-mono text-caption text-ink-3">{result.phonetic}</p>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="text-ink-4 hover:text-ink-2 p-1 text-[13px]"
-          >
-            ✕
-          </button>
+          <IconButton label="关闭查词" size="sm" onClick={requestClose} className="shrink-0">
+            <CloseIcon size="sm" />
+          </IconButton>
         </div>
 
-        <div className="mt-3 min-h-[48px]">
+        <div className="mt-3 min-h-12">
           {loading ? (
-            <div className="flex items-center justify-center py-3 text-[12px] text-ink-3 gap-1.5">
-              <Spinner />
-              正在查询六级词典…
+            <div className="flex items-center justify-center gap-1.5 py-3 text-fine text-ink-3">
+              <Spinner size="sm" />
+              正在查询词典…
             </div>
           ) : result?.found ? (
-            <div className="text-[13px] leading-relaxed text-ink-2 whitespace-pre-wrap">
+            <div className="selectable whitespace-pre-wrap text-body leading-relaxed text-ink-2">
               {result.definition}
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-[12px] text-ink-4">词典中暂未收录该词，可手动输入释义：</p>
-              <input
-                type="text"
+              <p className="text-fine text-ink-4">词典中暂未收录该词，可手动输入释义：</p>
+              <Input
+                size="sm"
                 value={customDef}
                 onChange={(e) => setCustomDef(e.target.value)}
                 placeholder="例如：n. 概念；想法"
-                className="w-full rounded-ctl border border-line bg-canvas px-2.5 py-1.5 text-[12px] text-ink focus:border-brand-500 focus:outline-none"
+                aria-label="自定义释义"
               />
             </div>
           )}
@@ -166,21 +275,16 @@ export default function WordLookupPopover({
             <Button
               variant="primary"
               size="sm"
-              onClick={handleAddToVocab}
+              onClick={() => void handleAddToVocab()}
               disabled={loading || adding}
+              loading={adding}
               className="w-full"
             >
-              {adding ? (
-                <span className="flex items-center gap-1.5">
-                  <Spinner /> 正在存入…
-                </span>
-              ) : (
-                '一键加入生词本'
-              )}
+              {adding ? '正在存入…' : '+ 加入生词本'}
             </Button>
           )}
         </div>
       </div>
-    </div>
+    </>
   )
 }

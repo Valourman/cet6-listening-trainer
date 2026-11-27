@@ -1,0 +1,602 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type ReactNode
+} from 'react'
+import { cn } from '../../lib/cn'
+import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CloseIcon,
+  InfoIcon
+} from './icons'
+import { IconButton } from './primitives'
+
+/* ============================================================================
+ * Top-layer 退场辅助（遵循 modern-web-guidance: animate-to-from-top-layer）
+ * ============================================================================ */
+
+let cachedCanTransitionDisplay: boolean | undefined
+
+function canTransitionDisplay(): boolean {
+  if (cachedCanTransitionDisplay !== undefined) return cachedCanTransitionDisplay
+  if (typeof window === 'undefined' || !document.body) return false
+  if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete')) {
+    cachedCanTransitionDisplay = false
+    return false
+  }
+  const probe = document.createElement('div')
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;'
+  document.body.appendChild(probe)
+  getComputedStyle(probe).display
+  probe.style.display = 'none'
+  cachedCanTransitionDisplay = getComputedStyle(probe).display === 'block'
+  probe.remove()
+  return cachedCanTransitionDisplay
+}
+
+function supportsTopLayerExit(): boolean {
+  if (typeof window === 'undefined') return false
+  return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay())
+}
+
+async function closeDialogWithAnimation(dialog: HTMLDialogElement): Promise<void> {
+  if (!dialog.open) return
+  if (!supportsTopLayerExit()) {
+    if (dialog.hasAttribute('data-closing')) return
+    dialog.setAttribute('data-closing', '')
+    const animations = dialog.getAnimations({ subtree: true })
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise<void>((resolve) => setTimeout(resolve, 600))
+      ])
+    }
+    if (!dialog.hasAttribute('data-closing')) return
+    dialog.removeAttribute('data-closing')
+  }
+  if (dialog.open) dialog.close()
+}
+
+/* ============================================================================
+ * Dialog（原生 <dialog> + showModal() + @starting-style + closedby 回退）
+ * ============================================================================ */
+
+const DIALOG_WIDTH = {
+  sm: 'max-w-md',
+  md: 'max-w-xl',
+  lg: 'max-w-2xl'
+}
+
+export interface DialogProps {
+  open: boolean
+  onClose: () => void
+  title: string
+  description?: string
+  size?: 'sm' | 'md' | 'lg'
+  /** 是否允许点击遮罩背景关闭（默认 true） */
+  lightDismiss?: boolean
+  footer?: ReactNode
+  children: ReactNode
+  className?: string
+  bodyClassName?: string
+}
+
+export function Dialog({
+  open,
+  onClose,
+  title,
+  description,
+  size = 'md',
+  lightDismiss = true,
+  footer,
+  children,
+  className,
+  bodyClassName
+}: DialogProps): React.JSX.Element {
+  const titleId = useId()
+  const descId = useId()
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const programmaticClosingRef = useRef(false)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  // 同步受控 open 状态到原生 showModal / close
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    if (open) {
+      programmaticClosingRef.current = false
+      dialog.removeAttribute('data-closing')
+      if (!dialog.open) {
+        dialog.showModal()
+      }
+    } else if (dialog.open) {
+      programmaticClosingRef.current = true
+      void closeDialogWithAnimation(dialog)
+    }
+  }, [open])
+
+  // 监听原生 close / cancel 事件及 closedby 不支持时的点击背景回退
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+
+    const handleCancel = (e: Event): void => {
+      e.preventDefault()
+      void closeDialogWithAnimation(dialog)
+    }
+
+    const handleClose = (): void => {
+      dialog.returnValue = ''
+      const wasProgrammatic = programmaticClosingRef.current
+      programmaticClosingRef.current = false
+      if (!wasProgrammatic) {
+        onCloseRef.current()
+      }
+    }
+
+    dialog.addEventListener('cancel', handleCancel)
+    dialog.addEventListener('close', handleClose)
+
+    let cleanupBackdrop: (() => void) | undefined
+    if (lightDismiss && !('closedBy' in HTMLDialogElement.prototype)) {
+      let pressedOutside = false
+      const isOutside = (e: PointerEvent): boolean => {
+        const r = dialog.getBoundingClientRect()
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
+      }
+      const onDown = (e: PointerEvent): void => {
+        pressedOutside = isOutside(e)
+      }
+      const onUp = (e: PointerEvent): void => {
+        if (pressedOutside && isOutside(e)) {
+          void closeDialogWithAnimation(dialog)
+        }
+        pressedOutside = false
+      }
+      dialog.addEventListener('pointerdown', onDown)
+      dialog.addEventListener('pointerup', onUp)
+      cleanupBackdrop = () => {
+        dialog.removeEventListener('pointerdown', onDown)
+        dialog.removeEventListener('pointerup', onUp)
+      }
+    }
+
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel)
+      dialog.removeEventListener('close', handleClose)
+      cleanupBackdrop?.()
+    }
+  }, [lightDismiss])
+
+  const requestClose = useCallback(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    void closeDialogWithAnimation(dialog)
+  }, [])
+
+  const closedByAttr = {
+    closedby: lightDismiss ? 'any' : 'closerequest'
+  } as HTMLAttributes<HTMLDialogElement>
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
+      className={cn(
+        'ui-dialog m-auto w-full rounded-lg border border-line bg-surface p-0 text-ink shadow-lg',
+        DIALOG_WIDTH[size],
+        className
+      )}
+      {...closedByAttr}
+    >
+      <div className="flex flex-col">
+        <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
+          <div className="min-w-0">
+            <h1 id={titleId} className="text-title font-semibold text-ink">
+              {title}
+            </h1>
+            {description && (
+              <p id={descId} className="mt-1 text-fine text-ink-3">
+                {description}
+              </p>
+            )}
+          </div>
+          <IconButton label="关闭弹窗" size="sm" onClick={requestClose} className="shrink-0">
+            <CloseIcon size="sm" />
+          </IconButton>
+        </header>
+
+        <div className={cn('overflow-y-auto px-6 text-body text-ink-2', bodyClassName ?? 'max-h-96 py-5')}>
+          {children}
+        </div>
+
+        {footer && (
+          <footer className="flex items-center justify-end gap-2 border-t border-line bg-surface-sunken px-6 py-3.5">
+            {footer}
+          </footer>
+        )}
+      </div>
+    </dialog>
+  )
+}
+
+/* ============================================================================
+ * Popover（Popover API + CSS Anchor Positioning + 边界自动翻转）
+ * ============================================================================ */
+
+export type PopoverPlacement = 'bottom-start' | 'bottom' | 'bottom-end' | 'top'
+
+export interface PopoverTriggerProps {
+  popoverTarget: string
+  style: React.CSSProperties
+}
+
+export interface PopoverProps {
+  renderTrigger: (props: PopoverTriggerProps) => ReactNode
+  children: ReactNode | ((helpers: { close: () => void }) => ReactNode)
+  placement?: PopoverPlacement
+  className?: string
+}
+
+function toCssAnchorIdent(rawId: string): string {
+  return `--anchor-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+}
+
+export function Popover({
+  renderTrigger,
+  children,
+  placement = 'bottom-start',
+  className
+}: PopoverProps): React.JSX.Element {
+  const rawId = useId()
+  const popoverId = `pop-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const anchorName = toCssAnchorIdent(rawId)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+
+  const close = useCallback(() => {
+    const el = panelRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null
+    el?.hidePopover?.()
+  }, [])
+
+  return (
+    <>
+      {renderTrigger({
+        popoverTarget: popoverId,
+        style: { ['anchorName' as string]: anchorName }
+      })}
+      <div
+        ref={panelRef}
+        id={popoverId}
+        popover="auto"
+        data-placement={placement}
+        style={{ ['positionAnchor' as string]: anchorName }}
+        className={cn(
+          'ui-popover ui-popover-anchored my-1.5 rounded-card border border-line-strong bg-surface p-3 text-body text-ink shadow-float',
+          className
+        )}
+      >
+        {typeof children === 'function' ? children({ close }) : children}
+      </div>
+    </>
+  )
+}
+
+/* ============================================================================
+ * Tooltip（Popover API hint/auto 回退 + WCAG 1.4.13 Hoverable/Dismissible）
+ * ============================================================================ */
+
+let cachedSupportsHint: boolean | undefined
+function supportsHintPopover(): boolean {
+  if (cachedSupportsHint !== undefined) return cachedSupportsHint
+  if (typeof document === 'undefined') return false
+  const probe = document.createElement('div') as HTMLDivElement & { popover?: string }
+  if (!('popover' in probe)) {
+    cachedSupportsHint = false
+    return false
+  }
+  probe.popover = 'hint'
+  cachedSupportsHint = probe.popover === 'hint'
+  return cachedSupportsHint
+}
+
+export interface TooltipProps {
+  content: ReactNode
+  placement?: PopoverPlacement
+  children: (triggerProps: {
+    'aria-describedby': string
+    onMouseEnter: () => void
+    onMouseLeave: () => void
+    onFocus: () => void
+    onBlur: () => void
+    style: React.CSSProperties
+  }) => ReactNode
+  className?: string
+}
+
+export function Tooltip({
+  content,
+  placement = 'top',
+  children,
+  className
+}: TooltipProps): React.JSX.Element {
+  const rawId = useId()
+  const tooltipId = `tip-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const anchorName = toCssAnchorIdent(rawId)
+  const tipRef = useRef<HTMLDivElement | null>(null)
+  const closeTimerRef = useRef<number | null>(null)
+
+  const clearTimer = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }, [])
+
+  const show = useCallback(() => {
+    clearTimer()
+    const el = tipRef.current as (HTMLDivElement & { showPopover?: () => void }) | null
+    if (!el) return
+    try {
+      if (!el.matches(':popover-open')) {
+        el.showPopover?.()
+      }
+    } catch {
+      // 忽略尚未挂载或重复触发
+    }
+  }, [clearTimer])
+
+  const scheduleHide = useCallback(() => {
+    clearTimer()
+    closeTimerRef.current = window.setTimeout(() => {
+      const el = tipRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null
+      if (!el) return
+      try {
+        if (el.matches(':popover-open')) {
+          el.hidePopover?.()
+        }
+      } catch {
+        // 忽略关闭竞争
+      }
+    }, 100)
+  }, [clearTimer])
+
+  useEffect(() => () => clearTimer(), [clearTimer])
+
+  const popoverMode = (supportsHintPopover() ? 'hint' : 'auto') as 'auto'
+
+  return (
+    <>
+      {children({
+        'aria-describedby': tooltipId,
+        onMouseEnter: show,
+        onMouseLeave: scheduleHide,
+        onFocus: show,
+        onBlur: scheduleHide,
+        style: { ['anchorName' as string]: anchorName }
+      })}
+      <div
+        ref={tipRef}
+        id={tooltipId}
+        role="tooltip"
+        popover={popoverMode}
+        data-placement={placement}
+        onMouseEnter={clearTimer}
+        onMouseLeave={scheduleHide}
+        style={{ ['positionAnchor' as string]: anchorName }}
+        className={cn(
+          'ui-popover ui-popover-anchored rounded-ctl border border-line-strong bg-surface px-2.5 py-1.5 text-caption text-ink shadow-md',
+          className
+        )}
+      >
+        {content}
+      </div>
+    </>
+  )
+}
+
+/* ============================================================================
+ * Toast 队列（popover="manual" 顶层容器 + aria-live + 悬停/聚焦防消失）
+ * ============================================================================ */
+
+export type ToastTone = 'info' | 'success' | 'warn' | 'error'
+
+export interface ToastOptions {
+  tone?: ToastTone
+  title?: string
+  durationMs?: number
+}
+
+interface ToastItem {
+  id: string
+  tone: ToastTone
+  title?: string
+  message: string
+  durationMs: number
+}
+
+type ToastListener = (items: ToastItem[]) => void
+
+const listeners = new Set<ToastListener>()
+let toastQueue: ToastItem[] = []
+let seq = 0
+
+function emit(): void {
+  const snapshot = [...toastQueue]
+  listeners.forEach((fn) => fn(snapshot))
+}
+
+function pushToast(message: string, options: ToastOptions = {}): string {
+  const id = `toast-${++seq}`
+  const item: ToastItem = {
+    id,
+    tone: options.tone ?? 'info',
+    title: options.title,
+    message,
+    durationMs: options.durationMs ?? 4000
+  }
+  toastQueue = [...toastQueue.slice(-4), item]
+  emit()
+  return id
+}
+
+function dismissToast(id?: string): void {
+  if (!id) {
+    toastQueue = []
+  } else {
+    toastQueue = toastQueue.filter((t) => t.id !== id)
+  }
+  emit()
+}
+
+export const toast = {
+  show: pushToast,
+  info: (message: string, opts?: Omit<ToastOptions, 'tone'>) =>
+    pushToast(message, { ...opts, tone: 'info' }),
+  success: (message: string, opts?: Omit<ToastOptions, 'tone'>) =>
+    pushToast(message, { ...opts, tone: 'success' }),
+  warn: (message: string, opts?: Omit<ToastOptions, 'tone'>) =>
+    pushToast(message, { ...opts, tone: 'warn' }),
+  error: (message: string, opts?: Omit<ToastOptions, 'tone'>) =>
+    pushToast(message, { ...opts, tone: 'error' }),
+  dismiss: dismissToast
+}
+
+const TOAST_TONE_STYLE: Record<ToastTone, string> = {
+  info: 'border-line-strong bg-surface text-ink',
+  success: 'border-ok/40 bg-surface text-ink',
+  warn: 'border-warn/40 bg-surface text-ink',
+  error: 'border-bad/40 bg-surface text-ink'
+}
+
+const TOAST_TONE_ICON: Record<ToastTone, ReactNode> = {
+  info: <InfoIcon size="sm" className="shrink-0 text-accent" />,
+  success: <CheckCircleIcon size="sm" className="shrink-0 text-ok" />,
+  warn: <AlertTriangleIcon size="sm" className="shrink-0 text-warn" />,
+  error: <AlertCircleIcon size="sm" className="shrink-0 text-bad" />
+}
+
+function ToastCard({ item }: { item: ToastItem }): React.JSX.Element {
+  const [paused, setPaused] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const closeTimerRef = useRef<number | null>(null)
+
+  const triggerClose = useCallback(() => {
+    if (closing) return
+    const reduced =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+    if (reduced) {
+      dismissToast(item.id)
+      return
+    }
+    setClosing(true)
+    closeTimerRef.current = window.setTimeout(() => {
+      dismissToast(item.id)
+    }, 150)
+  }, [closing, item.id])
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (paused || closing || item.durationMs <= 0) return
+    const timer = window.setTimeout(triggerClose, item.durationMs)
+    return () => window.clearTimeout(timer)
+  }, [item.durationMs, paused, closing, triggerClose])
+
+  return (
+    <div
+      data-closing={closing ? 'true' : undefined}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      className={cn(
+        'rise ui-toast pointer-events-auto flex w-80 items-start gap-2.5 rounded-card border p-3.5 shadow-float',
+        TOAST_TONE_STYLE[item.tone]
+      )}
+    >
+      <div className="mt-0.5">{TOAST_TONE_ICON[item.tone]}</div>
+      <div className="min-w-0 flex-1">
+        {item.title && <p className="text-fine font-semibold text-ink">{item.title}</p>}
+        <p className="text-fine leading-relaxed text-ink-2">{item.message}</p>
+      </div>
+      <IconButton
+        label="关闭通知"
+        size="sm"
+        onClick={triggerClose}
+        className="-mr-1 -mt-1 shrink-0"
+      >
+        <CloseIcon size="xs" />
+      </IconButton>
+    </div>
+  )
+}
+
+export function ToastProvider({ children }: { children: ReactNode }): React.JSX.Element {
+  const [items, setItems] = useState<ToastItem[]>(() => [...toastQueue])
+  const regionRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    listeners.add(setItems)
+    return () => {
+      listeners.delete(setItems)
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = regionRef.current as (HTMLDivElement & {
+      showPopover?: () => void
+      hidePopover?: () => void
+    }) | null
+    if (!el) return
+    try {
+      if (items.length > 0 && !el.matches(':popover-open')) {
+        el.showPopover?.()
+      } else if (items.length === 0 && el.matches(':popover-open')) {
+        el.hidePopover?.()
+      }
+    } catch {
+      // 忽略浏览器环境兼容异常
+    }
+  }, [items.length])
+
+  const latestAnnouncement = items[items.length - 1]
+    ? `${items[items.length - 1].title ? items[items.length - 1].title + '：' : ''}${items[items.length - 1].message}`
+    : ''
+
+  return (
+    <>
+      {children}
+      <p className="visually-hidden">通知播报</p>
+      <div aria-live="polite" aria-atomic="true" className="visually-hidden">
+        {latestAnnouncement}
+      </div>
+      <div
+        ref={regionRef}
+        popover="manual"
+        role="region"
+        aria-label="应用通知"
+        className="pointer-events-none fixed inset-auto bottom-5 right-5 m-0 flex flex-col gap-2 border-0 bg-transparent p-0"
+      >
+        {items.map((item) => (
+          <ToastCard key={item.id} item={item} />
+        ))}
+      </div>
+    </>
+  )
+}

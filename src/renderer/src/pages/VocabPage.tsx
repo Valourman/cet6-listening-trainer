@@ -1,8 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VocabItem, VocabQuery } from '@shared/types/domain'
 import { call } from '../lib/ipc'
-import { Badge, Button, Card, EmptyState, SectionLabel, Spinner } from '../components/ui'
 import { cn } from '../lib/cn'
+import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import { ContentContainer, PageHeader, PageLoadingState } from '../components/layout'
+import {
+  ArrowLeftIcon,
+  Badge,
+  BookOpenIcon,
+  Button,
+  CheckCircleIcon,
+  Dialog,
+  EmptyState,
+  IconButton,
+  Input,
+  Kbd,
+  SearchIcon,
+  Surface,
+  TrashIcon,
+  VolumeIcon,
+  toast
+} from '../components/ui'
 
 interface VocabPageProps {
   onGoLibrary?: () => void
@@ -22,34 +40,96 @@ const SM2_RATINGS = [
     rating: 0,
     label: '0分',
     desc: '完全遗忘',
-    color: 'bg-bad-soft text-bad hover:bg-bad hover:text-white'
+    cls: 'border-bad/30 bg-bad-soft text-bad hover:bg-bad hover:text-bad-ink'
   },
   {
     rating: 1,
     label: '1分',
     desc: '严重记错',
-    color: 'bg-bad-soft text-bad hover:bg-bad hover:text-white'
+    cls: 'border-bad/30 bg-bad-soft text-bad hover:bg-bad hover:text-bad-ink'
   },
   {
     rating: 2,
     label: '2分',
     desc: '勉强想起',
-    color: 'bg-amber-100 text-amber-800 hover:bg-amber-500 hover:text-white'
+    cls: 'border-warn/30 bg-warn-soft text-warn hover:bg-warn hover:text-warn-ink'
   },
-  { rating: 3, label: '3分', desc: '回忆费力', color: 'bg-surface-sunken text-ink hover:bg-line' },
+  {
+    rating: 3,
+    label: '3分',
+    desc: '回忆费力',
+    cls: 'border-line bg-surface-sunken text-ink hover:bg-line'
+  },
   {
     rating: 4,
     label: '4分',
     desc: '略有迟疑',
-    color: 'bg-brand-50 text-brand-600 hover:bg-brand-500 hover:text-white'
+    cls: 'border-accent/30 bg-accent-soft text-accent hover:bg-accent hover:text-accent-ink'
   },
   {
     rating: 5,
     label: '5分',
     desc: '完美秒答',
-    color: 'bg-ok-soft text-ok hover:bg-ok hover:text-white'
+    cls: 'border-ok/30 bg-ok-soft text-ok hover:bg-ok hover:text-ok-ink'
   }
-]
+] as const
+
+interface MasteryInfo {
+  level: number
+  label: string
+  pctClass: string
+  barClass: string
+  badgeTone: 'neutral' | 'warn' | 'brand' | 'ok'
+}
+
+function getMasteryInfo(item: VocabItem): MasteryInfo {
+  const reps = item.srsReps ?? 0
+  const days = item.srsIntervalDays ?? 0
+
+  if (reps === 0) {
+    return {
+      level: 0,
+      label: '新词待学',
+      pctClass: 'w-1/6',
+      barClass: 'bg-ink-3',
+      badgeTone: 'neutral'
+    }
+  }
+  if (days < 3) {
+    return {
+      level: 1,
+      label: '初识巩固',
+      pctClass: 'w-2/5',
+      barClass: 'bg-warn',
+      badgeTone: 'warn'
+    }
+  }
+  if (days < 7) {
+    return {
+      level: 2,
+      label: '稳步记忆',
+      pctClass: 'w-3/5',
+      barClass: 'bg-accent',
+      badgeTone: 'brand'
+    }
+  }
+  if (days < 21) {
+    return {
+      level: 3,
+      label: '熟悉掌握',
+      pctClass: 'w-4/5',
+      barClass: 'bg-ok',
+      badgeTone: 'ok'
+    }
+  }
+  return {
+    level: 4,
+    label: '长期精通',
+    pctClass: 'w-full',
+    barClass: 'bg-ok',
+    badgeTone: 'ok'
+  }
+}
 
 export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.Element {
   const [items, setItems] = useState<VocabItem[] | null>(null)
@@ -65,6 +145,10 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [reviewIndex, setReviewIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
   const [ratingSubmitting, setRatingSubmitting] = useState(false)
+
+  /** 删除确认原生 Dialog */
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<VocabItem | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   const loadSeqRef = useRef(0)
 
@@ -90,7 +174,9 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
         setDueItems(dueData)
       })
       .catch((e) => {
-        if (seq === loadSeqRef.current) console.error('加载生词失败', e)
+        if (seq === loadSeqRef.current) {
+          toast.error(`加载生词失败：${e instanceof Error ? e.message : String(e)}`)
+        }
       })
       .finally(() => {
         if (seq === loadSeqRef.current) setLoading(false)
@@ -101,13 +187,18 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     loadWords()
   }, [loadWords])
 
-  const handleDelete = async (id: number): Promise<void> => {
-    if (!confirm('确定要从生词本中移除该单词吗？')) return
+  const confirmDelete = async (): Promise<void> => {
+    if (!pendingDeleteItem || deleting) return
+    setDeleting(true)
     try {
-      await call(() => window.api.vocab.delete(id))
+      await call(() => window.api.vocab.delete(pendingDeleteItem.id))
+      toast.success(`已将「${pendingDeleteItem.word}」移出生词本`)
+      setPendingDeleteItem(null)
       loadWords()
     } catch (e) {
-      alert(`移出生词本失败：${e instanceof Error ? e.message : String(e)}`)
+      toast.error(`移出生词本失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -130,73 +221,97 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     setReviewing(true)
   }
 
-  const handleReviewRating = async (rating: number): Promise<void> => {
-    if (ratingSubmitting) return
-    const current = reviewQueue[reviewIndex]
-    if (!current) return
+  const handleReviewRating = useCallback(
+    async (rating: number): Promise<void> => {
+      if (ratingSubmitting) return
+      const current = reviewQueue[reviewIndex]
+      if (!current) return
 
-    setRatingSubmitting(true)
-    try {
-      await call(() => window.api.vocab.review({ id: current.id, rating }))
-      if (reviewIndex + 1 < reviewQueue.length) {
-        setReviewIndex(reviewIndex + 1)
-        setIsFlipped(false)
-      } else {
-        // 完成整轮复习
-        setReviewIndex(reviewQueue.length)
+      setRatingSubmitting(true)
+      try {
+        await call(() => window.api.vocab.review({ id: current.id, rating }))
+        if (reviewIndex + 1 < reviewQueue.length) {
+          setReviewIndex((idx) => idx + 1)
+          setIsFlipped(false)
+        } else {
+          setReviewIndex(reviewQueue.length)
+          toast.success('本轮生词复习已全部完成')
+        }
+      } catch (e) {
+        toast.error(`保存复习记录失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setRatingSubmitting(false)
       }
-    } catch (e) {
-      alert(`保存复习记录失败：${e instanceof Error ? e.message : String(e)}`)
-    } finally {
-      setRatingSubmitting(false)
+    },
+    [ratingSubmitting, reviewQueue, reviewIndex]
+  )
+
+  // 复习卡片快捷键：Space/Enter 翻面，0–5 数字键直接评分（加模态/弹层/输入态守卫）
+  useEffect(() => {
+    if (!reviewing) return
+    const isCompleted = reviewIndex >= reviewQueue.length
+    if (isCompleted) return
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (isImeComposing(e) || hasOpenModal() || hasOpenPopover() || isTextInputTarget(e.target)) {
+        return
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault()
+        setIsFlipped(true)
+        return
+      }
+
+      if (isFlipped && e.key >= '0' && e.key <= '5') {
+        e.preventDefault()
+        void handleReviewRating(Number(e.key))
+      }
     }
-  }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [reviewing, reviewIndex, reviewQueue.length, isFlipped, handleReviewRating])
 
   // --- 卡片复习模式界面 ---
   if (reviewing) {
     const isCompleted = reviewIndex >= reviewQueue.length
     const currentCard = reviewQueue[reviewIndex]
+    const mastery = currentCard ? getMasteryInfo(currentCard) : null
 
     return (
-      <div className="mx-auto max-w-2xl py-6 animate-fade-in">
-        <div className="flex items-center justify-between border-b border-line pb-4 mb-6">
-          <div className="flex items-center gap-3">
+      <ContentContainer width="read" className="rise">
+        <PageHeader
+          eyebrow="05 · SM-2 MEMORY REVIEW"
+          title="SuperMemo 记忆卡片"
+          aside={!isCompleted ? `${reviewIndex + 1} / ${reviewQueue.length}` : undefined}
+          actions={
             <Button
               variant="subtle"
               size="sm"
+              leftIcon={<ArrowLeftIcon size="sm" />}
               onClick={() => {
                 setReviewing(false)
                 loadWords()
               }}
             >
-              ← 退出复习
+              退出复习
             </Button>
-            <h2 className="text-[15px] font-medium text-ink">SuperMemo 记忆卡片模式</h2>
-          </div>
-
-          {!isCompleted && (
-            <span className="text-[13px] font-mono text-ink-3">
-              {reviewIndex + 1} / {reviewQueue.length}
-            </span>
-          )}
-        </div>
+          }
+        />
 
         {isCompleted ? (
-          <Card className="flex flex-col items-center py-12 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-ok-soft text-ok mb-4">
-              <svg
-                width="28"
-                height="28"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-              >
-                <path d="M20 6L9 17l-5-5" />
-              </svg>
+          <Surface
+            elevation="raised"
+            padding="lg"
+            className="flex min-h-96 flex-col items-center justify-center py-12 text-center"
+          >
+            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-pill border border-ok/30 bg-ok-soft text-ok">
+              <CheckCircleIcon size="lg" />
             </div>
-            <h3 className="text-[18px] font-medium text-ink">本轮复习已圆满完成！</h3>
-            <p className="mt-1 text-[13px] text-ink-3 max-w-sm">
+            <h2 className="text-heading font-semibold text-ink">本轮复习已圆满完成</h2>
+            <p className="mt-1.5 max-w-sm text-body text-ink-3">
               SM-2 算法已为您重新计算并更新了每个单词的复习周期，下次到期时将自动提醒。
             </p>
             <div className="mt-6 flex gap-3">
@@ -210,255 +325,337 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                 返回生词列表
               </Button>
             </div>
-          </Card>
+          </Surface>
         ) : (
-          <Card className="flex flex-col items-center py-10 px-8 text-center min-h-[360px] justify-between">
-            {/* 卡片正面 */}
-            <div className="w-full">
-              <div className="flex items-center justify-center gap-2">
-                <span className="text-[32px] font-bold tracking-tight text-ink font-serif">
-                  {currentCard.word}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handlePronounce(currentCard.word)}
-                  className="text-ink-4 hover:text-brand-600 p-1 transition-colors"
-                  title="发音"
-                >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  </svg>
-                </button>
-              </div>
+          currentCard &&
+          mastery && (
+            <Surface
+              key={currentCard.id}
+              elevation="raised"
+              padding="lg"
+              className="flex min-h-96 flex-col justify-between text-center"
+            >
+              {/* 卡片正面：词头、音标、熟练度可视化 */}
+              <div className="w-full space-y-3">
+                <div className="flex items-center justify-between gap-2 text-caption text-ink-3">
+                  <Badge tone={mastery.badgeTone}>{mastery.label}</Badge>
+                  <span className="tnum font-mono">
+                    {currentCard.srsReps} 轮 · 间隔 {currentCard.srsIntervalDays} 天
+                  </span>
+                </div>
 
-              {currentCard.phonetic && (
-                <p className="mt-1 font-mono text-[14px] text-ink-3">{currentCard.phonetic}</p>
-              )}
+                <div className="h-1.5 w-full overflow-hidden rounded-pill bg-surface-sunken">
+                  <div
+                    className={cn(
+                      'h-full rounded-pill transition-[width] duration-200',
+                      mastery.pctClass,
+                      mastery.barClass
+                    )}
+                  />
+                </div>
 
-              <div className="mt-3 flex items-center justify-center gap-2">
-                <Badge tone="neutral">已复习 {currentCard.srsReps} 轮</Badge>
-                <Badge tone="neutral">当前间隔 {currentCard.srsIntervalDays} 天</Badge>
-              </div>
-            </div>
-
-            {/* 卡片背面 */}
-            {isFlipped ? (
-              <div className="w-full my-6 p-5 rounded-card bg-surface-sunken border border-line text-left animate-fade-in">
-                <p className="text-[11px] font-medium text-ink-4 uppercase tracking-wider mb-1">
-                  中文释义
-                </p>
-                <p className="text-[15px] leading-relaxed text-ink font-medium whitespace-pre-wrap">
-                  {currentCard.definition}
-                </p>
-              </div>
-            ) : (
-              <div className="my-8">
-                <Button
-                  variant="subtle"
-                  size="md"
-                  onClick={() => setIsFlipped(true)}
-                  className="px-6 py-2.5 font-medium"
-                >
-                  点击翻面查看释义
-                </Button>
-              </div>
-            )}
-
-            {/* SM-2 评分操作栏 */}
-            {isFlipped && (
-              <div className="w-full border-t border-line pt-5 mt-auto">
-                <p className="text-[12px] text-ink-4 mb-3">请根据您刚才的回忆难度进行评分：</p>
-                <div className="grid grid-cols-6 gap-2">
-                  {SM2_RATINGS.map((r) => (
-                    <button
-                      key={r.rating}
-                      type="button"
-                      disabled={ratingSubmitting}
-                      onClick={() => handleReviewRating(r.rating)}
-                      className={cn(
-                        'flex flex-col items-center justify-center py-2 px-1 rounded-ctl border border-line/60 transition-colors disabled:opacity-50',
-                        r.color
-                      )}
+                <div className="pt-4">
+                  <div className="flex items-center justify-center gap-2">
+                    <span
+                      lang="en"
+                      className="selectable font-serif text-display font-semibold tracking-tight text-ink"
                     >
-                      <span className="text-[13px] font-bold">{r.label}</span>
-                      <span className="text-[10px] opacity-80 mt-0.5">{r.desc}</span>
-                    </button>
-                  ))}
+                      {currentCard.word}
+                    </span>
+                    <IconButton
+                      label="朗读发音"
+                      size="sm"
+                      onClick={() => handlePronounce(currentCard.word)}
+                    >
+                      <VolumeIcon size="sm" />
+                    </IconButton>
+                  </div>
+
+                  {currentCard.phonetic && (
+                    <p className="selectable mt-1 font-mono text-body text-ink-3">
+                      {currentCard.phonetic}
+                    </p>
+                  )}
                 </div>
               </div>
-            )}
-          </Card>
+
+              {/* 卡片背面：单层 Surface 内部细线分隔（严禁卡中卡） */}
+              {isFlipped ? (
+                <div className="rise my-6 w-full border-t border-line pt-6 text-left">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <p className="font-mono text-caption font-medium tracking-wider text-ink-3 uppercase">
+                      中文释义
+                    </p>
+                    <Button size="xs" variant="ghost" onClick={() => setIsFlipped(false)}>
+                      收起释义
+                    </Button>
+                  </div>
+                  <p className="selectable whitespace-pre-wrap text-title leading-relaxed font-medium text-ink">
+                    {currentCard.definition}
+                  </p>
+                </div>
+              ) : (
+                <div className="my-10 flex flex-col items-center gap-2.5">
+                  <Button
+                    variant="outline"
+                    size="lg"
+                    onClick={() => setIsFlipped(true)}
+                  >
+                    翻面查看释义
+                  </Button>
+                  <span className="flex items-center gap-1.5 text-caption text-ink-3">
+                    按 <Kbd>Space</Kbd> 或 <Kbd>Enter</Kbd> 快速翻面
+                  </span>
+                </div>
+              )}
+
+              {/* SM-2 评分操作栏 */}
+              {isFlipped && (
+                <div className="mt-auto w-full border-t border-line pt-5">
+                  <p className="mb-3 text-fine text-ink-3">
+                    请根据回忆难度评分（支持键盘 <Kbd>0</Kbd>–<Kbd>5</Kbd>）：
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+                    {SM2_RATINGS.map((r) => (
+                      <button
+                        key={r.rating}
+                        type="button"
+                        disabled={ratingSubmitting}
+                        onClick={() => void handleReviewRating(r.rating)}
+                        className={cn(
+                          'flex min-h-14 flex-col items-center justify-center rounded-ctl border px-1.5 py-2 transition-colors disabled:opacity-50',
+                          r.cls
+                        )}
+                      >
+                        <span className="tnum font-mono text-body font-bold">{r.label}</span>
+                        <span className="mt-0.5 text-micro">{r.desc}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Surface>
+          )
         )}
-      </div>
+      </ContentContainer>
     )
   }
 
+  const hasActiveFilter = filter !== 'all' || debouncedSearch.trim().length > 0
+
   // --- 列表浏览模式 ---
   return (
-    <div className="space-y-6">
-      {/* 顶部操作区 */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <SectionLabel aside={items ? `${items.length} 词` : undefined}>我的生词本</SectionLabel>
-          <p className="mt-0.5 text-[12px] text-ink-3">
-            在真题听力原文中选中任意单词即可快速查词与加词，系统采用 SM-2 算法科学安排复习。
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {items && items.length > 0 && (
+    <div>
+      <PageHeader
+        eyebrow="05 · VOCABULARY"
+        title="我的生词本"
+        description="在真题听力原文中选中任意单词即可快速查词与加词，系统采用 SM-2 算法科学安排复习。"
+        aside={items ? `${items.length} 词` : undefined}
+        actions={
+          items && items.length > 0 ? (
             <Button
               variant="primary"
               size="md"
+              leftIcon={<BookOpenIcon size="sm" />}
               onClick={() => startReview(dueItems.length > 0 ? dueItems : items)}
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-              </svg>
               {dueItems.length > 0 ? `复习今日到期单词 (${dueItems.length})` : '开始全量单词复习'}
             </Button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
-      {/* 筛选与搜索栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
-        <div className="flex items-center gap-1.5">
-          {FILTER_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={cn(
-                'rounded-ctl px-3 py-1.5 text-[12px] font-medium transition-colors',
-                filter === tab.id
-                  ? 'bg-ink text-surface'
-                  : 'text-ink-3 hover:bg-surface-sunken hover:text-ink'
-              )}
-            >
-              {tab.label}
-              {tab.id === 'due' && dueItems.length > 0 && (
-                <span className="ml-1.5 rounded-full bg-brand-500 px-1.5 py-0.2 text-[10px] text-white">
-                  {dueItems.length}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+      <div className="space-y-6">
+        {/* 筛选与搜索栏 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="生词状态筛选">
+            {FILTER_TABS.map((tab) => {
+              const active = filter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilter(tab.id)}
+                  className={cn(
+                    'inline-flex min-h-8 items-center gap-1.5 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
+                    active
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-transparent text-ink-3 hover:bg-surface-sunken hover:text-ink'
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {tab.id === 'due' && dueItems.length > 0 && (
+                    <Badge tone="brand" className="tnum px-1.5 py-0 text-micro leading-4">
+                      {dueItems.length}
+                    </Badge>
+                  )}
+                </button>
+              )
+            })}
+          </div>
 
-        <div className="w-56">
-          <input
-            type="text"
+          <Input
+            type="search"
+            size="sm"
+            aria-label="搜索生词或释义"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="搜索单词或释义…"
-            className="w-full rounded-ctl border border-line bg-surface px-3 py-1.5 text-[12px] text-ink placeholder:text-ink-4 focus:border-brand-500 focus:outline-none"
+            leftIcon={<SearchIcon size="sm" />}
+            containerClassName="w-60"
           />
         </div>
-      </div>
 
-      {/* 列表渲染 */}
-      {loading && (
-        <div className="flex items-center justify-center py-20 text-[13px] text-ink-3 gap-2">
-          <Spinner />
-          正在读取生词本…
-        </div>
-      )}
+        {/* 列表渲染 */}
+        {loading && <PageLoadingState title="正在读取生词本…" />}
 
-      {!loading && items !== null && items.length === 0 && (
-        <EmptyState
-          title="暂无相关单词"
-          hint="在真题听力原文中选中任意单词，点击「一键加入生词本」，即可在这里管理与复习。"
-          action={
-            onGoLibrary ? (
-              <Button variant="primary" onClick={onGoLibrary}>
-                前往真题库练习
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
+        {!loading && items !== null && items.length === 0 && (
+          hasActiveFilter ? (
+            <EmptyState
+              title="没有符合条件的生词"
+              hint="尝试清空搜索词或切换回全部生词查看。"
+              action={
+                <Button
+                  size="sm"
+                  variant="subtle"
+                  onClick={() => {
+                    setFilter('all')
+                    setSearch('')
+                  }}
+                >
+                  查看全部生词
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title="生词本还是空的"
+              hint="在真题听力原文中选中任意单词，点击「一键加入生词本」，即可在这里管理与复习。"
+              action={
+                onGoLibrary ? (
+                  <Button variant="primary" onClick={onGoLibrary}>
+                    前往真题库练习
+                  </Button>
+                ) : undefined
+              }
+            />
+          )
+        )}
 
-      {!loading && items !== null && items.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {items.map((item) => {
-            const isDue = item.srsDueAt && new Date(item.srsDueAt).getTime() <= Date.now()
-            return (
-              <Card key={item.id} className="flex flex-col justify-between p-4">
-                <div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[17px] font-bold text-ink tracking-tight font-serif">
-                        {item.word}
-                      </span>
-                      {item.phonetic && (
-                        <span className="text-[12px] text-ink-4 font-mono">{item.phonetic}</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handlePronounce(item.word)}
-                        className="text-ink-4 hover:text-brand-600 transition-colors p-0.5"
-                        title="朗读发音"
-                      >
-                        <svg
-                          width="13"
-                          height="13"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
+        {!loading && items !== null && items.length > 0 && (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {items.map((item) => {
+              const isDue = item.srsDueAt && new Date(item.srsDueAt).getTime() <= Date.now()
+              const mastery = getMasteryInfo(item)
+              return (
+                <Surface
+                  key={item.id}
+                  elevation="raised"
+                  padding="md"
+                  className="flex min-h-32 flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                        <span
+                          lang="en"
+                          className="selectable font-serif text-title font-semibold tracking-tight text-ink"
                         >
-                          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                        </svg>
-                      </button>
+                          {item.word}
+                        </span>
+                        {item.phonetic && (
+                          <span className="selectable font-mono text-fine text-ink-3">
+                            {item.phonetic}
+                          </span>
+                        )}
+                        <IconButton
+                          label={`朗读 ${item.word}`}
+                          size="sm"
+                          onClick={() => handlePronounce(item.word)}
+                        >
+                          <VolumeIcon size="xs" />
+                        </IconButton>
+                      </div>
+
+                      <div className="shrink-0">
+                        {isDue ? (
+                          <Badge tone="bad">今日待复习</Badge>
+                        ) : (
+                          <Badge tone={mastery.badgeTone}>{mastery.label}</Badge>
+                        )}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      {isDue ? (
-                        <Badge tone="bad">今日待复习</Badge>
-                      ) : (
-                        <Badge tone="neutral">间隔 {item.srsIntervalDays} 天</Badge>
-                      )}
-                    </div>
+                    <p className="selectable mt-2 whitespace-pre-wrap text-body leading-relaxed text-ink-2">
+                      {item.definition}
+                    </p>
                   </div>
 
-                  <p className="mt-2.5 text-[13px] leading-relaxed text-ink-2 whitespace-pre-wrap">
-                    {item.definition}
-                  </p>
-                </div>
+                  <div className="mt-4 space-y-2 border-t border-line pt-2.5">
+                    <div className="h-1 w-full overflow-hidden rounded-pill bg-surface-sunken">
+                      <div className={cn('h-full rounded-pill', mastery.pctClass, mastery.barClass)} />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-caption text-ink-3">
+                      <span className="tnum font-mono">
+                        {item.srsReps} 轮 · 间隔 {item.srsIntervalDays} 天
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        leftIcon={<TrashIcon size="xs" />}
+                        onClick={() => setPendingDeleteItem(item)}
+                        className="text-ink-3 hover:bg-bad-soft hover:text-bad"
+                      >
+                        移出
+                      </Button>
+                    </div>
+                  </div>
+                </Surface>
+              )
+            })}
+          </div>
+        )}
+      </div>
 
-                <div className="mt-4 flex items-center justify-between border-t border-line/60 pt-2.5 text-[11px] text-ink-4">
-                  <span>已完成 {item.srsReps} 轮复习</span>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(item.id)}
-                    className="text-ink-4 hover:text-bad transition-colors"
-                  >
-                    移出生词本
-                  </button>
-                </div>
-              </Card>
-            )
-          })}
-        </div>
-      )}
+      {/* 原生 <dialog> 移出确认弹窗 */}
+      <Dialog
+        open={pendingDeleteItem !== null}
+        onClose={() => {
+          if (!deleting) setPendingDeleteItem(null)
+        }}
+        title="移出生词本"
+        description="移出后该单词的 SM-2 记忆曲线记录也会同步清除。"
+        size="sm"
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={deleting}
+              onClick={() => setPendingDeleteItem(null)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              loading={deleting}
+              onClick={() => void confirmDelete()}
+            >
+              确认移出
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body leading-relaxed text-ink-2">
+          确定要将单词{' '}
+          <strong lang="en" className="font-serif font-semibold text-ink">
+            {pendingDeleteItem?.word}
+          </strong>{' '}
+          从生词本中移出吗？
+        </p>
+      </Dialog>
     </div>
   )
 }
