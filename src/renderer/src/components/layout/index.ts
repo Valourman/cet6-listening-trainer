@@ -19,3 +19,4 @@ export {
   type PageLoadingStateProps
 } from './PageStateTemplates'
 export { ShortcutsHelpDialog, type ShortcutsHelpDialogProps } from './ShortcutsHelpDialog'
+export { ThemeQuickSwitcher, type ThemeQuickSwitcherProps } from './ThemeQuickSwitcher'

@@ -92,7 +92,11 @@ export interface AppShellProps<T extends string = string> {
   onOpenShortcuts?: () => void
   sidebarCollapsed?: boolean
   onToggleSidebar?: () => void
+  /** 新版顶栏主题速选插槽，传入后替代旧版单点循环按钮 */
+  themeSwitcher?: ReactNode
+  /** @deprecated 兼容旧调用方，任务 6 接入 themeSwitcher 后移除 */
   theme?: ThemePreference
+  /** @deprecated 兼容旧调用方，任务 6 接入 themeSwitcher 后移除 */
   onCycleTheme?: (event?: MouseEvent<HTMLElement>) => void
   onGoHome?: () => void
   width?: ContentWidth
@@ -111,6 +115,7 @@ export function AppShell<T extends string = string>({
   onOpenShortcuts,
   sidebarCollapsed = false,
   onToggleSidebar,
+  themeSwitcher,
   theme = 'system',
   onCycleTheme,
   onGoHome,
@@ -180,26 +185,27 @@ export function AppShell<T extends string = string>({
             </button>
           )}
 
-          {onCycleTheme && (
-            <Tooltip
-              content={`当前：${themeMeta.fullLabel}（点击切换至 ${themeMeta.nextLabel}）`}
-              placement="bottom"
-            >
-              {(triggerProps) => (
-                <Button
-                  {...triggerProps}
-                  variant="ghost"
-                  size="sm"
-                  onClick={onCycleTheme}
-                  aria-label={`切换主题，当前为${themeMeta.fullLabel}`}
-                  leftIcon={renderThemeIcon(theme)}
-                  className="min-h-8 px-2.5"
-                >
-                  <span className="hidden min-[1140px]:inline">{themeMeta.shortLabel}</span>
-                </Button>
-              )}
-            </Tooltip>
-          )}
+          {themeSwitcher ??
+            (onCycleTheme && (
+              <Tooltip
+                content={`当前：${themeMeta.fullLabel}（点击切换至 ${themeMeta.nextLabel}）`}
+                placement="bottom"
+              >
+                {(triggerProps) => (
+                  <Button
+                    {...triggerProps}
+                    variant="ghost"
+                    size="sm"
+                    onClick={onCycleTheme}
+                    aria-label={`切换主题，当前为${themeMeta.fullLabel}`}
+                    leftIcon={renderThemeIcon(theme)}
+                    className="min-h-8 px-2.5"
+                  >
+                    <span className="hidden min-[1140px]:inline">{themeMeta.shortLabel}</span>
+                  </Button>
+                )}
+              </Tooltip>
+            ))}
 
           {onOpenShortcuts && (
             <Tooltip content="键盘快捷键指南 (?)" placement="bottom">
