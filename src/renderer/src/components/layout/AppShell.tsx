@@ -1,15 +1,11 @@
-import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { cn } from '../../lib/cn'
-import type { ThemePreference } from '../../stores/settings.store'
 import { Button, IconButton, Kbd, Tooltip } from '../ui'
 import {
   HelpCircleIcon,
-  MonitorIcon,
-  MoonIcon,
   SearchIcon,
   SettingsIcon,
-  SidebarToggleIcon,
-  SunIcon
+  SidebarToggleIcon
 } from '../ui/icons'
 import { ErrorBoundary } from './ErrorBoundary'
 
@@ -68,21 +64,6 @@ function BrandMark(): React.JSX.Element {
   )
 }
 
-const THEME_META: Record<
-  ThemePreference,
-  { shortLabel: string; fullLabel: string; nextLabel: string }
-> = {
-  light: { shortLabel: '浅色', fullLabel: '浅色 Paper', nextLabel: '深色 Ink' },
-  dark: { shortLabel: '深色', fullLabel: '深色 Ink', nextLabel: '跟随系统' },
-  system: { shortLabel: '系统', fullLabel: '跟随系统', nextLabel: '浅色 Paper' }
-}
-
-function renderThemeIcon(theme: ThemePreference): ReactNode {
-  if (theme === 'light') return <SunIcon size="sm" />
-  if (theme === 'dark') return <MoonIcon size="sm" />
-  return <MonitorIcon size="sm" />
-}
-
 export interface AppShellProps<T extends string = string> {
   tabs: AppShellTab<T>[]
   active: T
@@ -92,12 +73,8 @@ export interface AppShellProps<T extends string = string> {
   onOpenShortcuts?: () => void
   sidebarCollapsed?: boolean
   onToggleSidebar?: () => void
-  /** 新版顶栏主题速选插槽，传入后替代旧版单点循环按钮 */
+  /** 顶栏主题速选插槽 */
   themeSwitcher?: ReactNode
-  /** @deprecated 兼容旧调用方，任务 6 接入 themeSwitcher 后移除 */
-  theme?: ThemePreference
-  /** @deprecated 兼容旧调用方，任务 6 接入 themeSwitcher 后移除 */
-  onCycleTheme?: (event?: MouseEvent<HTMLElement>) => void
   onGoHome?: () => void
   width?: ContentWidth
   /** 仅开发环境使用的附加顶栏入口，生产构建不传入 */
@@ -116,15 +93,12 @@ export function AppShell<T extends string = string>({
   sidebarCollapsed = false,
   onToggleSidebar,
   themeSwitcher,
-  theme = 'system',
-  onCycleTheme,
   onGoHome,
   width = 'default',
   devActions,
   children
 }: AppShellProps<T>): React.JSX.Element {
   const activeTabMeta = tabs.find((item) => item.id === active)
-  const themeMeta = THEME_META[theme]
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
@@ -185,27 +159,7 @@ export function AppShell<T extends string = string>({
             </button>
           )}
 
-          {themeSwitcher ??
-            (onCycleTheme && (
-              <Tooltip
-                content={`当前：${themeMeta.fullLabel}（点击切换至 ${themeMeta.nextLabel}）`}
-                placement="bottom"
-              >
-                {(triggerProps) => (
-                  <Button
-                    {...triggerProps}
-                    variant="ghost"
-                    size="sm"
-                    onClick={onCycleTheme}
-                    aria-label={`切换主题，当前为${themeMeta.fullLabel}`}
-                    leftIcon={renderThemeIcon(theme)}
-                    className="min-h-8 px-2.5"
-                  >
-                    <span className="hidden min-[1140px]:inline">{themeMeta.shortLabel}</span>
-                  </Button>
-                )}
-              </Tooltip>
-            ))}
+          {themeSwitcher}
 
           {onOpenShortcuts && (
             <Tooltip content="键盘快捷键指南 (?)" placement="bottom">

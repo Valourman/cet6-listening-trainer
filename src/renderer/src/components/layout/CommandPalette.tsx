@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import type { AttemptMode, PaperSummary } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
+import type { ResolvedThemeEntry } from '../../lib/theme-presets'
 import { Badge, EmptyState, Kbd } from '../ui'
 import {
   CloseIcon,
@@ -8,9 +9,11 @@ import {
   HelpCircleIcon,
   KeyboardIcon,
   LibraryIcon,
+  MoonIcon,
   SearchIcon,
   SettingsIcon,
   SidebarToggleIcon,
+  SlidersIcon,
   SparklesIcon,
   SunIcon
 } from '../ui/icons'
@@ -34,8 +37,12 @@ export interface CommandPaletteProps {
   activeSessionMode?: AttemptMode
   onNavigateTab: (tabId: string) => void
   onStartPaper: (paperId: number, mode: AttemptMode) => void
-  onCycleTheme: () => void
-  themeLabel: string
+  onCycleThemeMode: () => void
+  themeModeLabel: string
+  themes: readonly ResolvedThemeEntry[]
+  activeThemeId: string
+  onSelectTheme: (id: string) => void
+  onOpenAppearanceSettings: () => void
   onToggleSidebar: () => void
   sidebarCollapsed: boolean
   onOpenSettings: () => void
@@ -124,8 +131,12 @@ export function CommandPalette({
   activeSessionMode,
   onNavigateTab,
   onStartPaper,
-  onCycleTheme,
-  themeLabel,
+  onCycleThemeMode,
+  themeModeLabel,
+  themes,
+  activeThemeId,
+  onSelectTheme,
+  onOpenAppearanceSettings,
   onToggleSidebar,
   sidebarCollapsed,
   onOpenSettings,
@@ -198,16 +209,42 @@ export function CommandPalette({
           .filter((item) => matchesQuery(item.searchText, q))
           .slice(0, q ? 24 : 8)
 
+    const themeEntries: PaletteEntry[] = themes.map((t) => {
+      const baseKw = t.recipe.base === 'light' ? '浅色 light 日间 护眼' : '深色 dark 暗色 夜间'
+      const customKw = t.isCustom ? 'custom 自定义 我的主题' : 'preset 内置 预设'
+      const isCurrent = t.id === activeThemeId
+      return {
+        id: `theme-${t.id}`,
+        group: 'actions' as const,
+        title: `切换主题：${t.name}`,
+        subtitle: t.description,
+        badge: isCurrent ? '当前启用' : t.isCustom ? '自定义' : undefined,
+        icon: t.recipe.base === 'light' ? <SunIcon size="sm" /> : <MoonIcon size="sm" />,
+        searchText: `theme 主题 切换 ${t.name} ${t.shortName} ${t.id} ${t.description} ${baseKw} ${customKw}`,
+        run: () => onSelectTheme(t.id)
+      }
+    })
+
     const actionEntries: PaletteEntry[] = [
       {
         id: 'action-theme',
         group: 'actions' as const,
-        title: `切换界面主题（当前：${themeLabel}）`,
-        subtitle: '在浅色 Paper / 深色 Ink / 跟随系统之间循环切换',
+        title: `切换外观模式（当前：${themeModeLabel}）`,
+        subtitle: '在浅色 / 深色 / 跟随系统之间循环切换（沿用已选亮暗主题）',
         icon: <SunIcon size="sm" />,
-        searchText: `theme 主题 浅色 深色 暗色 跟随系统 paper ink light dark system ${themeLabel}`,
-        run: () => onCycleTheme()
+        searchText: `theme 主题 模式 浅色 深色 暗色 跟随系统 paper ink light dark system ${themeModeLabel}`,
+        run: () => onCycleThemeMode()
       },
+      {
+        id: 'action-appearance-settings',
+        group: 'actions' as const,
+        title: '打开外观与主题设置',
+        subtitle: '浏览预设主题库、配置双轨首选或创建轻度自定义配色',
+        icon: <SlidersIcon size="sm" />,
+        searchText: 'appearance theme 主题 外观 自定义 配色 护眼 预设',
+        run: () => onOpenAppearanceSettings()
+      },
+      ...themeEntries,
       ...(!inPlayer
         ? [
             {
@@ -264,11 +301,15 @@ export function CommandPalette({
     inPlayer,
     activeTab,
     papers,
-    themeLabel,
+    themeModeLabel,
+    themes,
+    activeThemeId,
     sidebarCollapsed,
     onNavigateTab,
     onStartPaper,
-    onCycleTheme,
+    onCycleThemeMode,
+    onSelectTheme,
+    onOpenAppearanceSettings,
     onToggleSidebar,
     onOpenSettings,
     onOpenShortcuts,

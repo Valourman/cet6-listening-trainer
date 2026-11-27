@@ -18,11 +18,6 @@ export const DEFAULT_DARK_THEME_ID = 'editorial-ink'
 export const MAX_CUSTOM_THEMES = 12
 export const MAX_THEME_NAME_LENGTH = 24
 
-/** @deprecated 临时兼容旧调用方，任务 6 收口移除 */
-export type ThemePreference = ThemeMode
-/** @deprecated 临时兼容旧调用方，任务 6 收口移除 */
-export type ResolvedTheme = ThemeBase
-
 export interface LastPracticeRecord {
   paperId: number
   mode: AttemptMode
@@ -40,8 +35,6 @@ export interface SettingsState {
   clickWordLookup: boolean
   /** 外观模式偏好（浅色 / 深色 / 跟随系统） */
   themeMode: ThemeMode
-  /** @deprecated 临时兼容别名，任务 6 移除 */
-  theme: ThemeMode
   /** 浅色模式及跟随系统浅色时使用的主题 ID */
   preferredLightThemeId: string
   /** 深色模式及跟随系统深色时使用的主题 ID */
@@ -57,8 +50,6 @@ export interface SettingsState {
   setHighlightOptionFocus: (enabled: boolean) => void
   setClickWordLookup: (enabled: boolean) => void
   setThemeMode: (mode: ThemeMode) => void
-  /** @deprecated 临时兼容别名，任务 6 移除 */
-  setTheme: (theme: ThemeMode) => void
   selectTheme: (themeId: string) => void
   createCustomTheme: (input: {
     name: string
@@ -234,7 +225,6 @@ export function mergeSettingsState(
     clickWordLookup:
       typeof raw.clickWordLookup === 'boolean' ? raw.clickWordLookup : currentState.clickWordLookup,
     themeMode,
-    theme: themeMode,
     preferredLightThemeId,
     preferredDarkThemeId,
     customThemes,
@@ -254,7 +244,6 @@ export const useSettingsStore = create<SettingsState>()(
       highlightOptionFocus: true,
       clickWordLookup: true,
       themeMode: 'system',
-      theme: 'system',
       preferredLightThemeId: DEFAULT_LIGHT_THEME_ID,
       preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
       customThemes: [],
@@ -264,8 +253,7 @@ export const useSettingsStore = create<SettingsState>()(
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
       setClickWordLookup: (clickWordLookup) => set({ clickWordLookup }),
-      setThemeMode: (themeMode) => set({ themeMode, theme: themeMode }),
-      setTheme: (theme) => set({ themeMode: theme, theme }),
+      setThemeMode: (themeMode) => set({ themeMode }),
       selectTheme: (themeId) => {
         const state = get()
         const entry = findThemeById(themeId, state.customThemes)
@@ -273,13 +261,11 @@ export const useSettingsStore = create<SettingsState>()(
         if (entry.recipe.base === 'light') {
           set({
             themeMode: 'light',
-            theme: 'light',
             preferredLightThemeId: entry.id
           })
         } else {
           set({
             themeMode: 'dark',
-            theme: 'dark',
             preferredDarkThemeId: entry.id
           })
         }
@@ -303,7 +289,6 @@ export const useSettingsStore = create<SettingsState>()(
           set({
             customThemes: nextCustomThemes,
             themeMode: cleanRecipe.base,
-            theme: cleanRecipe.base,
             ...(cleanRecipe.base === 'light'
               ? { preferredLightThemeId: item.id }
               : { preferredDarkThemeId: item.id })
@@ -351,8 +336,7 @@ export const useSettingsStore = create<SettingsState>()(
           customThemes: nextCustomThemes,
           preferredLightThemeId,
           preferredDarkThemeId,
-          themeMode,
-          theme: themeMode
+          themeMode
         })
         return updated
       },

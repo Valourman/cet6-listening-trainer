@@ -31,11 +31,6 @@ export function resolveThemeBase(
   return systemIsDark ? 'dark' : 'light'
 }
 
-/** @deprecated 临时兼容旧调用方，任务 6 移除 */
-export function resolveTheme(pref: ThemeMode): ThemeBase {
-  return resolveThemeBase(pref)
-}
-
 export type ThemeSelectionSlice = Pick<
   SettingsState,
   'themeMode' | 'preferredLightThemeId' | 'preferredDarkThemeId' | 'customThemes'
@@ -67,17 +62,9 @@ export function resolveActiveTheme(
 }
 
 export function applyThemeToDocument(
-  target: ResolvedThemeEntry | ThemeMode,
+  entry: ResolvedThemeEntry,
   previewRecipe?: ThemeRecipe | null
 ): ThemeBase {
-  const entry: ResolvedThemeEntry =
-    typeof target === 'string'
-      ? resolveActiveTheme({
-          ...useSettingsStore.getState(),
-          themeMode: target
-        })
-      : target
-
   const activeRecipe = previewRecipe ?? entry.recipe
   const resolvedBase: ThemeBase = activeRecipe.base
 

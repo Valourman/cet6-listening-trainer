@@ -14,7 +14,6 @@ function resetStore(): void {
     highlightOptionFocus: true,
     clickWordLookup: true,
     themeMode: 'system',
-    theme: 'system',
     preferredLightThemeId: DEFAULT_LIGHT_THEME_ID,
     preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
     customThemes: [],

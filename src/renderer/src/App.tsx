@@ -1,8 +1,19 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent
+} from 'react'
 import type { AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { hasOpenModal, hasOtherOpenModal, isImeComposing, isTextInputTarget } from './lib/shortcuts'
-import { applyThemeToDocument, resolveTheme } from './lib/theme'
+import { applyCurrentStoreTheme, getSystemDarkMode, resolveActiveTheme } from './lib/theme'
+import type { ThemeMode } from './lib/theme-engine'
+import { getAllThemes } from './lib/theme-presets'
 import {
   bindVtNode,
   releaseVtNodes,
@@ -10,13 +21,14 @@ import {
   runCircularThemeTransition,
   runViewTransition
 } from './lib/view-transition'
-import { useSettingsStore, type ThemePreference } from './stores/settings.store'
+import { useSettingsStore } from './stores/settings.store'
 import {
   AppShell,
   CommandPalette,
   ErrorBoundary,
   PageLoadingState,
   ShortcutsHelpDialog,
+  ThemeQuickSwitcher,
   type CommandPaletteTabItem,
   type ContentWidth
 } from './components/layout'
@@ -43,7 +55,7 @@ import VocabPage from './pages/VocabPage'
 import StatsPage from './pages/StatsPage'
 import ResourcesPage from './pages/ResourcesPage'
 import WritingTranslationPage from './pages/WritingTranslationPage'
-import SettingsModal from './components/settings/SettingsModal'
+import SettingsModal, { type SettingsGroup } from './components/settings/SettingsModal'
 
 const DesignGalleryPage = import.meta.env.DEV
   ? lazy(() => import('./pages/DesignGalleryPage'))
@@ -94,9 +106,9 @@ const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
   },
   {
     id: 'vocab',
-    label: '生词本',
+    label: '词汇中心',
     shortcut: '5',
-    keywords: 'vocab vocabulary shengciben 生词 单词',
+    keywords: 'vocab vocabulary shengciben 生词 单词 词书 背诵',
     icon: <BookOpenIcon size="sm" />
   },
   {
@@ -125,10 +137,10 @@ const TAB_WIDTH: Record<Tab, ContentWidth> = {
   resources: 'default'
 }
 
-const THEME_CYCLE: readonly ThemePreference[] = ['light', 'dark', 'system']
-const THEME_LABEL: Record<ThemePreference, string> = {
-  light: '浅色 Paper',
-  dark: '深色 Ink',
+const THEME_MODE_CYCLE: readonly ThemeMode[] = ['light', 'dark', 'system']
+const THEME_MODE_LABEL: Record<ThemeMode, string> = {
+  light: '浅色模式',
+  dark: '深色模式',
   system: '跟随系统'
 }
 
@@ -156,16 +168,22 @@ export default function App(): React.JSX.Element {
   const [statsOverview, setStatsOverview] = useState<StatsOverview | null>(null)
   const [wtWorkspaceActive, setWtWorkspaceActive] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup>('preferences')
   const [isCommandOpen, setIsCommandOpen] = useState(false)
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false)
+  const [systemIsDark, setSystemIsDark] = useState<boolean>(() => getSystemDarkMode())
   const [devGalleryOpen, setDevGalleryOpen] = useState(
     () =>
       import.meta.env.DEV &&
       new URLSearchParams(window.location.search).get('dev') === 'gallery'
   )
 
-  const theme = useSettingsStore((s) => s.theme)
-  const setTheme = useSettingsStore((s) => s.setTheme)
+  const themeMode = useSettingsStore((s) => s.themeMode)
+  const preferredLightThemeId = useSettingsStore((s) => s.preferredLightThemeId)
+  const preferredDarkThemeId = useSettingsStore((s) => s.preferredDarkThemeId)
+  const customThemes = useSettingsStore((s) => s.customThemes)
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode)
+  const selectTheme = useSettingsStore((s) => s.selectTheme)
   const sidebarCollapsed = useSettingsStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useSettingsStore((s) => s.toggleSidebar)
   const lastPractice = useSettingsStore((s) => s.lastPractice)
@@ -210,29 +228,84 @@ export default function App(): React.JSX.Element {
     loadStatsOverview()
   }, [loadPapers, loadStatsOverview])
 
-  const cycleTheme = useCallback(
-    (event?: MouseEvent<HTMLElement>) => {
-      const current = useSettingsStore.getState().theme
-      const idx = THEME_CYCLE.indexOf(current)
-      const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]
-      const resolvedCurrent = resolveTheme(current)
-      const resolvedNext = resolveTheme(next)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent): void => {
+      setSystemIsDark(e.matches)
+    }
+    setSystemIsDark(mql.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
 
-      if (resolvedCurrent === resolvedNext) {
-        setTheme(next)
+  const allThemes = useMemo(() => getAllThemes(customThemes), [customThemes])
+
+  const activeTheme = useMemo(
+    () =>
+      resolveActiveTheme(
+        { themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes },
+        systemIsDark
+      ),
+    [themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes, systemIsDark]
+  )
+
+  const themeModeLabel = `${THEME_MODE_LABEL[themeMode]} · ${activeTheme.shortName}`
+
+  const openSettings = useCallback((group: SettingsGroup = 'preferences') => {
+    setSettingsInitialGroup(group)
+    setIsSettingsOpen(true)
+  }, [])
+
+  const handleSelectThemeMode = useCallback(
+    (nextMode: ThemeMode, event?: MouseEvent<HTMLElement>) => {
+      const state = useSettingsStore.getState()
+      const dark = getSystemDarkMode()
+      const currentEntry = resolveActiveTheme(state, dark)
+      const nextEntry = resolveActiveTheme({ ...state, themeMode: nextMode }, dark)
+
+      if (currentEntry.id === nextEntry.id) {
+        setThemeMode(nextMode)
         return
       }
 
       runCircularThemeTransition({
         event,
         update: () => {
-          setTheme(next)
-          applyThemeToDocument(next)
+          setThemeMode(nextMode)
+          applyCurrentStoreTheme()
         }
       })
     },
-    [setTheme]
+    [setThemeMode]
   )
+
+  const handleSelectTheme = useCallback(
+    (themeId: string, event?: MouseEvent<HTMLElement>) => {
+      const state = useSettingsStore.getState()
+      const currentEntry = resolveActiveTheme(state, getSystemDarkMode())
+      if (currentEntry.id === themeId) {
+        selectTheme(themeId)
+        return
+      }
+
+      runCircularThemeTransition({
+        event,
+        update: () => {
+          selectTheme(themeId)
+          applyCurrentStoreTheme()
+        }
+      })
+    },
+    [selectTheme]
+  )
+
+  const cycleThemeMode = useCallback(() => {
+    const current = useSettingsStore.getState().themeMode
+    const idx = THEME_MODE_CYCLE.indexOf(current)
+    const next = THEME_MODE_CYCLE[(idx + 1) % THEME_MODE_CYCLE.length]
+    handleSelectThemeMode(next)
+  }, [handleSelectThemeMode])
 
   /** 基于 View Transitions API 的方向性平滑页签切换（自动处理 reduced-motion 降级与 wtWorkspaceActive 复位） */
   const navigateTab = useCallback(
@@ -428,7 +501,7 @@ export default function App(): React.JSX.Element {
               initialPaper={papers?.find((p) => p.id === activeSession.paperId) ?? null}
               onBack={backToList}
               onGoWrongBook={() => navigateTab('wrongbook')}
-              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSettings={() => openSettings('preferences')}
               onSubmitted={() => setSessionSubmitted(true)}
             />
           </ErrorBoundary>
@@ -436,6 +509,7 @@ export default function App(): React.JSX.Element {
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
             lockPreferences={activeSession.mode === 'mock' && !sessionSubmitted}
+            initialGroup={settingsInitialGroup}
           />
         </>
       )
@@ -447,13 +521,23 @@ export default function App(): React.JSX.Element {
           tabs={TABS}
           active={tab}
           onTabChange={navigateTab}
-          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenSettings={() => openSettings('preferences')}
           onOpenCommandPalette={() => setIsCommandOpen(true)}
           onOpenShortcuts={() => setIsShortcutsOpen(true)}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
-          theme={theme}
-          onCycleTheme={cycleTheme}
+          themeSwitcher={
+            <ThemeQuickSwitcher
+              themeMode={themeMode}
+              activeTheme={activeTheme}
+              preferredLightThemeId={preferredLightThemeId}
+              preferredDarkThemeId={preferredDarkThemeId}
+              customThemes={customThemes}
+              onSelectMode={handleSelectThemeMode}
+              onSelectTheme={handleSelectTheme}
+              onOpenAppearanceSettings={() => openSettings('appearance')}
+            />
+          }
           onGoHome={() => navigateTab('library')}
           width={tab === 'writing-translation' && wtWorkspaceActive ? 'default' : TAB_WIDTH[tab]}
           devActions={
@@ -487,18 +571,18 @@ export default function App(): React.JSX.Element {
             />
           )}
           {tab === 'topic' && (
-            <TopicDrillPage onOpenSettings={() => setIsSettingsOpen(true)} />
+            <TopicDrillPage onOpenSettings={() => openSettings('preferences')} />
           )}
           {tab === 'writing-translation' && (
             <WritingTranslationPage
-              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSettings={() => openSettings('preferences')}
               onWorkspaceActiveChange={setWtWorkspaceActive}
             />
           )}
           {tab === 'wrongbook' && (
             <WrongBookPage
               onGoLibrary={() => navigateTab('library')}
-              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSettings={() => openSettings('preferences')}
             />
           )}
           {tab === 'vocab' && <VocabPage onGoLibrary={() => navigateTab('library')} />}
@@ -510,6 +594,7 @@ export default function App(): React.JSX.Element {
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
           lockPreferences={false}
+          initialGroup={settingsInitialGroup}
         />
       </>
     )
@@ -534,11 +619,15 @@ export default function App(): React.JSX.Element {
               if (isTabId(nextId)) navigateTab(nextId)
             }}
             onStartPaper={startPaperSession}
-            onCycleTheme={cycleTheme}
-            themeLabel={THEME_LABEL[theme]}
+            onCycleThemeMode={cycleThemeMode}
+            themeModeLabel={themeModeLabel}
+            themes={allThemes}
+            activeThemeId={activeTheme.id}
+            onSelectTheme={(id) => handleSelectTheme(id)}
+            onOpenAppearanceSettings={() => openSettings('appearance')}
             onToggleSidebar={toggleSidebar}
             sidebarCollapsed={sidebarCollapsed}
-            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenSettings={() => openSettings('preferences')}
             onOpenShortcuts={() => setIsShortcutsOpen(true)}
             onOpenDevGallery={
               import.meta.env.DEV ? () => setDevGalleryOpen(true) : undefined
