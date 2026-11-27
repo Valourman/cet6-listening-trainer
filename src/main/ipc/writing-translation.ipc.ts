@@ -13,7 +13,7 @@ import {
   startLanUploadSession,
   stopLanUploadSession
 } from '../services/handwriting/lan-upload.service'
-import { IpcFailure, guard, ipcFail } from '../utils/errors'
+import { IpcFailure, guard, guardAsync, ipcFail } from '../utils/errors'
 import type {
   AiStreamChunk,
   AiStreamDone,
@@ -237,7 +237,7 @@ export function registerWritingTranslationIpc(): void {
   })
 
   ipcMain.handle(IPC.WT_START_LAN_UPLOAD, (event): Promise<WtLanUploadSession> =>
-    guard(() =>
+    guardAsync(() =>
       startLanUploadSession((payload: WtLanImagePayload) => {
         if (!event.sender.isDestroyed()) {
           event.sender.send(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, payload)

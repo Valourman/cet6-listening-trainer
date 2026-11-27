@@ -282,16 +282,20 @@ export function createReadingRepository(
           ? passageRows
           : passageRows.filter((p) => p.section_code === scope)
 
+      type ReadingQuestionPublicRow = Omit<
+        ReadingQuestionRow,
+        'answer_label' | 'locate_para' | 'explanation'
+      >
       const questionRows = db
-        .prepare<[number], ReadingQuestionRow>(
-          `SELECT id, paper_id, passage_id, q_no, stem, stem_zh, options_json, answer_label, locate_para, explanation
+        .prepare<[number], ReadingQuestionPublicRow>(
+          `SELECT id, paper_id, passage_id, q_no, stem, stem_zh, options_json
              FROM reading_questions
             WHERE paper_id = ?
             ORDER BY q_no ASC`
         )
         .all(paperId)
 
-      const qsByPassage = new Map<number, ReadingQuestionRow[]>()
+      const qsByPassage = new Map<number, ReadingQuestionPublicRow[]>()
       for (const q of questionRows) {
         const list = qsByPassage.get(q.passage_id) ?? []
         list.push(q)

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AppHealth, AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
 import type { LastPracticeRecord } from '../stores/settings.store'
 import { cn } from '../lib/cn'
+import { call } from '../lib/ipc'
 import { runViewTransition } from '../lib/view-transition'
 import { PageErrorState } from '../components/layout'
 import {
@@ -14,6 +15,7 @@ import {
   Select,
   Skeleton,
   Surface,
+  toast,
   type SegmentedOption,
   type SelectOption
 } from '../components/ui'
@@ -624,7 +626,11 @@ export default function PaperLibraryPage({
                   variant="primary"
                   size="md"
                   onClick={() => {
-                    window.api.app?.openAssetsFolder?.().catch(() => {})
+                    void call(() => window.api.app.openAssetsFolder()).catch((e) => {
+                      toast.error(
+                        `无法打开素材目录：${e instanceof Error ? e.message : String(e)}`
+                      )
+                    })
                   }}
                 >
                   打开本地素材目录

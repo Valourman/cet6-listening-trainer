@@ -428,29 +428,31 @@ export function createMockExamRepository(
       const nowIso = nowFn().toISOString()
       const initDraft = emptyDraft()
 
-      // 若此前有未完成的旧模考且用户主动开启新模考，将其标记为 abandoned
-      db.prepare(
-        `UPDATE mock_exam_sessions SET status = 'abandoned', draft_json = NULL WHERE status = 'in_progress'`
-      ).run()
+      // 若此前有未完成的旧模考且用户主动开启新模考，在单事务中将其标记为 abandoned 并创建新会话
+      db.transaction(() => {
+        db.prepare(
+          `UPDATE mock_exam_sessions SET status = 'abandoned', draft_json = NULL WHERE status = 'in_progress'`
+        ).run()
 
-      db.prepare(
-        `INSERT INTO mock_exam_sessions (
-           id, level, mode, source_type, title, status, current_stage,
-           listening_paper_id, reading_paper_id, wt_set_key, draft_json, started_at
-         )
-         VALUES (?, ?, ?, ?, ?, 'in_progress', 'writing', ?, ?, ?, ?, ?)`
-      ).run(
-        sessionId,
-        input.level,
-        input.mode,
-        input.sourceType,
-        title,
-        listeningPaperId,
-        readingPaperId,
-        wtSetKey,
-        JSON.stringify(initDraft),
-        nowIso
-      )
+        db.prepare(
+          `INSERT INTO mock_exam_sessions (
+             id, level, mode, source_type, title, status, current_stage,
+             listening_paper_id, reading_paper_id, wt_set_key, draft_json, started_at
+           )
+           VALUES (?, ?, ?, ?, ?, 'in_progress', 'writing', ?, ?, ?, ?, ?)`
+        ).run(
+          sessionId,
+          input.level,
+          input.mode,
+          input.sourceType,
+          title,
+          listeningPaperId,
+          readingPaperId,
+          wtSetKey,
+          JSON.stringify(initDraft),
+          nowIso
+        )
+      })()
 
       const created = getSessionOrThrow(sessionId)
       return buildPayloadFromSession(created, sharedListeningAudio)

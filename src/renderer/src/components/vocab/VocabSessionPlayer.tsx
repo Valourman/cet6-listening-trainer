@@ -82,8 +82,21 @@ export default function VocabSessionPlayer({
   const [stats, setStats] = useState({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
 
   const cardStartedAtRef = useRef<number>(Date.now())
+  const choiceTimerRef = useRef<number | null>(null)
+
+  const clearChoiceTimer = useCallback(() => {
+    if (choiceTimerRef.current !== null) {
+      window.clearTimeout(choiceTimerRef.current)
+      choiceTimerRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
+    return () => clearChoiceTimer()
+  }, [clearChoiceTimer])
+
+  useEffect(() => {
+    clearChoiceTimer()
     setQueue(initialSession.queue)
     setIndex(0)
     setIsFlipped(false)
@@ -91,7 +104,7 @@ export default function VocabSessionPlayer({
     setSubmitting(false)
     setStats({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
     cardStartedAtRef.current = Date.now()
-  }, [initialSession])
+  }, [initialSession, clearChoiceTimer])
 
   const currentCard = queue[index]
   const isCompleted = index >= queue.length
@@ -184,13 +197,15 @@ export default function VocabSessionPlayer({
   const handlePickChoice = useCallback(
     (chosenWord: string) => {
       if (!currentCard || selectedChoice !== null || submitting) return
+      clearChoiceTimer()
       setSelectedChoice(chosenWord)
       const isRight = chosenWord === currentCard.word
-      window.setTimeout(() => {
+      choiceTimerRef.current = window.setTimeout(() => {
+        choiceTimerRef.current = null
         void submitReview(isRight ? 4 : 1, !isRight)
       }, isRight ? 420 : 950)
     },
-    [currentCard, selectedChoice, submitting, submitReview]
+    [currentCard, selectedChoice, submitting, submitReview, clearChoiceTimer]
   )
 
   // 键盘快捷键支持

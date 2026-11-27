@@ -1,5 +1,6 @@
 import { getDb } from '../../db'
 import { aiAnalysisRepo } from '../../db/repositories/ai-analysis.repository'
+import { paperRepo } from '../../db/repositories/paper.repository'
 import { settingsRepo } from '../../db/repositories/settings.repository'
 import type { SectionCode } from '../../../shared/types/domain'
 import { streamChat, type ChatMessage } from './openai.provider'
@@ -246,38 +247,17 @@ ${transcriptText || '（暂无对应听力文本）'}`
       throw new Error('[NO_API_KEY] 尚未配置 API Key，请点击右上角「设置」配置大模型凭证')
     }
 
-    const db = getDb()
-    const paper = db
-      .prepare(`SELECT title, level FROM papers WHERE id = ?`)
-      .get(paperId) as { title: string; level: string } | undefined
+    const paper = paperRepo.getSectionPreviewSource(paperId, section)
     if (!paper) {
       throw new Error(`[NOT_FOUND] 试卷 ${paperId} 不存在`)
     }
 
-    // 零剧透铁律：绝不查 answer_label 和 transcripts
-    const qRows = db
-      .prepare(
-        `SELECT id, q_no AS qNo, type, stem FROM questions
-          WHERE paper_id = ? AND section = ?
-          ORDER BY q_no`
-      )
-      .all(paperId, section) as Array<{
-      id: number
-      qNo: number
-      type: string
-      stem: string | null
-    }>
-
-    if (qRows.length === 0) {
+    if (paper.questions.length === 0) {
       throw new Error(`[NOT_FOUND] 试卷 ${paperId} Section ${section} 没有题目`)
     }
 
-    const optStmt = db.prepare(
-      `SELECT label, content FROM options WHERE question_id = ? ORDER BY label`
-    )
-    const blocks = qRows.map((q) => {
-      const opts = optStmt.all(q.id) as OptionMeta[]
-      const optLines = opts.map((o) => `  ${o.label}. ${o.content}`).join('\n')
+    const blocks = paper.questions.map((q) => {
+      const optLines = q.options.map((o) => `  ${o.label}. ${o.content}`).join('\n')
       return `第 ${q.qNo} 题（题型：${q.type}${q.stem ? ` | 题干：${q.stem}` : ''}）\n${optLines}`
     })
 

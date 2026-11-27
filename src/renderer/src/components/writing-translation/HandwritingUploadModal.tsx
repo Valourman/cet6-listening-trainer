@@ -162,6 +162,8 @@ export default function HandwritingUploadModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const activeSessionIdRef = useRef<string | null>(null)
+  const openRef = useRef(open)
+  openRef.current = open
 
   const stopLanIfActive = useCallback(() => {
     const sid = activeSessionIdRef.current
@@ -252,15 +254,22 @@ export default function HandwritingUploadModal({
   }
 
   const handleStartLan = async (): Promise<void> => {
+    stopLanIfActive()
     setLanLoading(true)
     setLanError(null)
     try {
       const session = await call(() => window.api.writingTranslation.startLanUpload())
+      if (!openRef.current) {
+        void window.api.writingTranslation.stopLanUpload(session.sessionId).catch(() => {})
+        return
+      }
       activeSessionIdRef.current = session.sessionId
       setLanSession(session)
       setSelectedUrlIdx(0)
     } catch (e) {
-      setLanError(e instanceof Error ? e.message : String(e))
+      if (openRef.current) {
+        setLanError(e instanceof Error ? e.message : String(e))
+      }
     } finally {
       setLanLoading(false)
     }

@@ -35,6 +35,7 @@ export interface CommandPaletteProps {
   papers: PaperSummary[] | null
   inPlayer: boolean
   activeSessionMode?: AttemptMode
+  mockLocked?: boolean
   onNavigateTab: (tabId: string) => void
   onStartPaper: (paperId: number, mode: AttemptMode) => void
   onCycleThemeMode: () => void
@@ -129,6 +130,7 @@ export function CommandPalette({
   papers,
   inPlayer,
   activeSessionMode,
+  mockLocked,
   onNavigateTab,
   onStartPaper,
   onCycleThemeMode,
@@ -163,7 +165,7 @@ export function CommandPalette({
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
 
-  const isMockLocked = inPlayer && activeSessionMode === 'mock'
+  const isMockLocked = Boolean(mockLocked) || (inPlayer && activeSessionMode === 'mock')
 
   // 构建可搜索条目
   const filteredEntries = useMemo<PaletteEntry[]>(() => {

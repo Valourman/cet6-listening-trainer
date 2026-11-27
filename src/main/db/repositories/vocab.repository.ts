@@ -17,6 +17,7 @@ export interface VocabRepository {
   review(input: VocabReviewInput): VocabItem
   delete(id: number): void
   findById(id: number): VocabItem | null
+  getMasteryMap(): Map<string, { mastered: boolean }>
 }
 
 interface VocabRow {
@@ -244,5 +245,19 @@ export const vocabRepo: VocabRepository = {
     `
     const row = db.prepare(sql).get(id) as VocabRow | undefined
     return row ? mapRow(row) : null
+  },
+
+  getMasteryMap(): Map<string, { mastered: boolean }> {
+    const db = getDb()
+    const rows = db
+      .prepare(`SELECT word, srs_reps, srs_interval_days FROM vocab`)
+      .all() as Array<{ word: string; srs_reps: number; srs_interval_days: number }>
+    const map = new Map<string, { mastered: boolean }>()
+    for (const v of rows) {
+      map.set(v.word.toLowerCase(), {
+        mastered: v.srs_reps >= 4 || v.srs_interval_days >= 21
+      })
+    }
+    return map
   }
 }

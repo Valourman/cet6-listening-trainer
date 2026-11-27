@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject
+} from 'react'
 import type {
   MockDraftPayload,
   MockExamPayload,
@@ -38,6 +47,13 @@ const STAGE3_CARD2_SEC = 70 * 60
 
 type Card2Tab = ReadingSectionCode | 'translation'
 
+interface MockExamTimerHandle {
+  getSnapshot: () => {
+    stageElapsedMs: MockDraftPayload['stageElapsedMs']
+    listeningBufferRemainingSec: number
+  }
+}
+
 function formatClock(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
   const m = Math.floor(s / 60)
@@ -50,6 +66,212 @@ function countEnglishWords(text: string): number {
   return t ? t.split(/\s+/).filter(Boolean).length : 0
 }
 
+/** 独立叶计时器：隔离每秒刷新，避免整个考场与 30 题阅读区每秒重渲染，且不在 state updater 中触发副作用 */
+function MockExamTimer({
+  stage,
+  isStrict,
+  initialStageElapsedMs,
+  initialBufferRemainingSec,
+  audioEnded,
+  audioDurationSec,
+  audioRef,
+  submittingRef,
+  onStageTimeout,
+  onBufferTimeout,
+  onCard2Timeout,
+  ref
+}: {
+  stage: MockExamStage
+  isStrict: boolean
+  initialStageElapsedMs: MockDraftPayload['stageElapsedMs']
+  initialBufferRemainingSec: number
+  audioEnded: boolean
+  audioDurationSec: number
+  audioRef: RefObject<HTMLAudioElement | null>
+  submittingRef: RefObject<boolean>
+  onStageTimeout: (nextStage: MockExamStage) => void
+  onBufferTimeout: () => void
+  onCard2Timeout: () => void
+  ref?: Ref<MockExamTimerHandle>
+}): React.JSX.Element {
+  const [elapsedMs, setElapsedMs] = useState(initialStageElapsedMs)
+  const [bufferRemainingSec, setBufferRemainingSec] = useState(initialBufferRemainingSec)
+  const [audioSec, setAudioSec] = useState(0)
+
+  const elapsedMsRef = useRef(initialStageElapsedMs)
+  const bufferRemainingRef = useRef(initialBufferRemainingSec)
+  const firedRef = useRef({
+    writing: false,
+    buffer: false,
+    reading_translation: false
+  })
+
+  const onStageTimeoutRef = useRef(onStageTimeout)
+  onStageTimeoutRef.current = onStageTimeout
+  const onBufferTimeoutRef = useRef(onBufferTimeout)
+  onBufferTimeoutRef.current = onBufferTimeout
+  const onCard2TimeoutRef = useRef(onCard2Timeout)
+  onCard2TimeoutRef.current = onCard2Timeout
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getSnapshot: () => ({
+        stageElapsedMs: { ...elapsedMsRef.current },
+        listeningBufferRemainingSec: bufferRemainingRef.current
+      })
+    }),
+    []
+  )
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (submittingRef.current) return
+
+      if (stage === 'writing') {
+        const nextW = elapsedMsRef.current.writing + 1000
+        elapsedMsRef.current = { ...elapsedMsRef.current, writing: nextW }
+        setElapsedMs(elapsedMsRef.current)
+
+        if (isStrict && nextW >= STAGE1_WRITING_SEC * 1000 && !firedRef.current.writing) {
+          firedRef.current.writing = true
+          onStageTimeoutRef.current('listening')
+        }
+      } else if (stage === 'listening') {
+        const nextL = elapsedMsRef.current.listening + 1000
+        elapsedMsRef.current = { ...elapsedMsRef.current, listening: nextL }
+        setElapsedMs(elapsedMsRef.current)
+
+        if (audioEnded) {
+          const nextBuf = Math.max(0, bufferRemainingRef.current - 1)
+          bufferRemainingRef.current = nextBuf
+          setBufferRemainingSec(nextBuf)
+
+          if (isStrict && nextBuf === 0 && !firedRef.current.buffer) {
+            firedRef.current.buffer = true
+            onBufferTimeoutRef.current()
+          }
+        } else {
+          const cur = Math.floor(audioRef.current?.currentTime ?? 0)
+          setAudioSec(cur)
+        }
+      } else if (stage === 'reading_translation') {
+        const nextRt = elapsedMsRef.current.reading_translation + 1000
+        elapsedMsRef.current = { ...elapsedMsRef.current, reading_translation: nextRt }
+        setElapsedMs(elapsedMsRef.current)
+
+        if (
+          isStrict &&
+          nextRt >= STAGE3_CARD2_SEC * 1000 &&
+          !firedRef.current.reading_translation
+        ) {
+          firedRef.current.reading_translation = true
+          onCard2TimeoutRef.current()
+        }
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [stage, isStrict, audioEnded, audioRef, submittingRef])
+
+  let label: string
+  let clock: string
+  let urgent = false
+
+  if (stage === 'writing') {
+    const elapsedSec = Math.floor(elapsedMs.writing / 1000)
+    const rem = Math.max(0, STAGE1_WRITING_SEC - elapsedSec)
+    label = isStrict ? '写作倒计时' : '写作用时'
+    clock = isStrict ? formatClock(rem) : formatClock(elapsedSec)
+    urgent = isStrict && rem <= 300
+  } else if (stage === 'listening') {
+    if (audioEnded) {
+      label = '涂卡收卡倒计时'
+      clock = formatClock(bufferRemainingSec)
+      urgent = bufferRemainingSec <= 30
+    } else {
+      const remAudio = Math.max(0, audioDurationSec - audioSec)
+      label = '听力剩余播音'
+      clock = formatClock(remAudio)
+      urgent = false
+    }
+  } else {
+    const elapsedSec = Math.floor(elapsedMs.reading_translation / 1000)
+    const rem = Math.max(0, STAGE3_CARD2_SEC - elapsedSec)
+    label = isStrict ? '答题卡 2 倒计时' : '卡 2 用时'
+    clock = isStrict ? formatClock(rem) : formatClock(elapsedSec)
+    urgent = isStrict && rem <= 300
+  }
+
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center gap-2 rounded-ctl border px-3 py-1 font-mono text-fine font-semibold tnum',
+        urgent ? 'border-bad bg-bad-soft text-bad' : 'border-line bg-surface-sunken text-ink'
+      )}
+    >
+      {urgent ? (
+        <AlertTriangleIcon size="xs" className="text-bad" />
+      ) : (
+        <ClockIcon size="xs" className="text-ink-3" />
+      )}
+      <span className="text-caption font-normal text-ink-3">{label}</span>
+      <span>{clock}</span>
+    </div>
+  )
+}
+
+/** 独立音频进度叶组件：仅在时间推进时局部重绘进度条，不触发考场重渲染 */
+function MockAudioProgressDisplay({
+  audioRef,
+  audioDurationSec,
+  initialTimeSec,
+  answeredCount,
+  totalCount
+}: {
+  audioRef: RefObject<HTMLAudioElement | null>
+  audioDurationSec: number
+  initialTimeSec: number
+  answeredCount: number
+  totalCount: number
+}): React.JSX.Element {
+  const [timeSec, setTimeSec] = useState(initialTimeSec)
+
+  useEffect(() => {
+    const el = audioRef.current
+    if (!el) return
+    const sync = (): void => {
+      setTimeSec(Math.floor(el.currentTime || 0))
+    }
+    el.addEventListener('timeupdate', sync)
+    el.addEventListener('seeked', sync)
+    return () => {
+      el.removeEventListener('timeupdate', sync)
+      el.removeEventListener('seeked', sync)
+    }
+  }, [audioRef])
+
+  const pct =
+    audioDurationSec > 0 ? Math.min(100, Math.round((timeSec / audioDurationSec) * 100)) : 0
+
+  return (
+    <>
+      <div className="h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
+        <div
+          className="h-full rounded-pill bg-accent transition-[width] duration-300"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div className="flex justify-between font-mono text-caption text-ink-3 tnum">
+        <span>{formatClock(timeSec)}</span>
+        <span>
+          已选 {answeredCount} / {totalCount} 题
+        </span>
+        <span>{formatClock(audioDurationSec)}</span>
+      </div>
+    </>
+  )
+}
+
 export default function MockExamArena({
   payload,
   onExitArena,
@@ -57,6 +279,12 @@ export default function MockExamArena({
   onOpenSettings
 }: MockExamArenaProps): React.JSX.Element {
   const isStrict = payload.mode === 'strict'
+  const initialBufferSec = payload.draft.listeningBufferRemainingSec ?? LISTENING_BUFFER_SEC
+  const initialAudioEnded =
+    Boolean(payload.draft.listeningAudioEnded) || initialBufferSec < LISTENING_BUFFER_SEC
+  const initialAudioTimeSec = initialAudioEnded
+    ? 0
+    : Math.max(0, payload.draft.listeningAudioTimeSec ?? 0)
 
   const [stage, setStage] = useState<MockExamStage>(
     payload.draft.currentStage === 'done' ? 'writing' : payload.draft.currentStage
@@ -72,17 +300,12 @@ export default function MockExamArena({
   const [flagged, setFlagged] = useState<Record<string, boolean>>(
     payload.draft.flaggedQuestions ?? {}
   )
-  const [stageElapsedMs, setStageElapsedMs] = useState(payload.draft.stageElapsedMs)
 
   // Stage 2 音频播放与 120s 涂卡缓冲状态
-  const [audioEnded, setAudioEnded] = useState(false)
+  const [audioEnded, setAudioEnded] = useState(initialAudioEnded)
   const [audioPlaying, setAudioPlaying] = useState(false)
-  const [audioTimeSec, setAudioTimeSec] = useState(0)
   const [audioDurationSec, setAudioDurationSec] = useState(
     Math.round((payload.listening.audio?.durationMs ?? 1500000) / 1000)
-  )
-  const [bufferRemainingSec, setBufferRemainingSec] = useState(
-    payload.draft.listeningBufferRemainingSec ?? LISTENING_BUFFER_SEC
   )
 
   const [card2Tab, setCard2Tab] = useState<Card2Tab>('A')
@@ -93,24 +316,38 @@ export default function MockExamArena({
   const [handwritingTarget, setHandwritingTarget] = useState<'writing' | 'translation' | null>(null)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const timerRef = useRef<MockExamTimerHandle | null>(null)
   const dirtyRef = useRef(false)
   const submittingRef = useRef(false)
+  const exitedRef = useRef(false)
+  const maxReachedAudioTimeRef = useRef(initialAudioTimeSec)
+  const restoredSeekRef = useRef(false)
+  const mountedRef = useRef(true)
 
-  const buildCurrentDraft = useCallback(
-    (overrideStage?: MockExamStage): MockDraftPayload => ({
-      currentStage: overrideStage ?? stage,
-      stageElapsedMs,
-      listeningBufferRemainingSec: bufferRemainingSec,
-      writingText,
-      translationText,
-      listeningAnswers,
-      readingAnswers,
-      flaggedQuestions: flagged
-    }),
+  const getCurrentDraft = useCallback(
+    (overrideStage?: MockExamStage): MockDraftPayload => {
+      const snap = timerRef.current?.getSnapshot() ?? {
+        stageElapsedMs: payload.draft.stageElapsedMs,
+        listeningBufferRemainingSec: initialBufferSec
+      }
+      return {
+        currentStage: overrideStage ?? stage,
+        stageElapsedMs: snap.stageElapsedMs,
+        listeningBufferRemainingSec: snap.listeningBufferRemainingSec,
+        listeningAudioTimeSec: Math.floor(maxReachedAudioTimeRef.current),
+        listeningAudioEnded: audioEnded,
+        writingText,
+        translationText,
+        listeningAnswers,
+        readingAnswers,
+        flaggedQuestions: flagged
+      }
+    },
     [
+      payload.draft.stageElapsedMs,
+      initialBufferSec,
       stage,
-      stageElapsedMs,
-      bufferRemainingSec,
+      audioEnded,
       writingText,
       translationText,
       listeningAnswers,
@@ -119,21 +356,22 @@ export default function MockExamArena({
     ]
   )
 
-  const draftRef = useRef<MockDraftPayload>(buildCurrentDraft())
+  const getCurrentDraftRef = useRef(getCurrentDraft)
+  getCurrentDraftRef.current = getCurrentDraft
+
   useEffect(() => {
-    draftRef.current = buildCurrentDraft()
     dirtyRef.current = true
-  }, [buildCurrentDraft])
+  }, [stage, audioEnded, writingText, translationText, listeningAnswers, readingAnswers, flagged])
 
   const persistCheckpoint = useCallback(
     async (overrideStage?: MockExamStage) => {
       try {
-        const snapshot = overrideStage
-          ? { ...draftRef.current, currentStage: overrideStage }
-          : draftRef.current
+        const snapshot = getCurrentDraftRef.current(overrideStage)
         await call(() => window.api.mock.saveCheckpoint(payload.sessionId, snapshot))
         dirtyRef.current = false
-        setLastSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
+        if (mountedRef.current) {
+          setLastSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
+        }
       } catch {
         // 断点保存静默重试，不打断作答
       }
@@ -141,14 +379,31 @@ export default function MockExamArena({
     [payload.sessionId]
   )
 
-  // 每 15 秒自动断点防丢保存
+  // 每 15 秒自动断点防丢保存 + beforeunload/unmount 兜底
   useEffect(() => {
+    mountedRef.current = true
     const timer = window.setInterval(() => {
-      if (dirtyRef.current && !submittingRef.current) {
+      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
         void persistCheckpoint()
       }
     }, 15_000)
-    return () => window.clearInterval(timer)
+
+    const onBeforeUnload = (): void => {
+      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
+        void persistCheckpoint()
+      }
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+
+    return () => {
+      mountedRef.current = false
+      window.clearInterval(timer)
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      audioRef.current?.pause()
+      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
+        void persistCheckpoint()
+      }
+    }
   }, [persistCheckpoint])
 
   const handleFinalSubmit = useCallback(async () => {
@@ -156,25 +411,30 @@ export default function MockExamArena({
     submittingRef.current = true
     setSubmitting(true)
     setConfirmAction(null)
+    audioRef.current?.pause()
     try {
       const report = await call(() =>
         window.api.mock.submit({
           sessionId: payload.sessionId,
-          draft: draftRef.current
+          draft: getCurrentDraftRef.current()
         })
       )
+      dirtyRef.current = false
       toast.success('全真模考交卷成功！已生成 710 分成绩单与四维诊断')
       onSubmitted(report)
     } catch (e) {
       submittingRef.current = false
       toast.error(`交卷失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) setSubmitting(false)
     }
   }, [payload.sessionId, onSubmitted])
 
   const transitionToStage = useCallback(
     (nextStage: MockExamStage) => {
+      if (nextStage !== 'listening') {
+        audioRef.current?.pause()
+      }
       setConfirmAction(null)
       setStage(nextStage)
       void persistCheckpoint(nextStage)
@@ -182,54 +442,9 @@ export default function MockExamArena({
     [persistCheckpoint]
   )
 
-  // 阶段时钟心跳（每 1 秒累加当前阶段耗时，并在严格模式下触发自动推进/收卡/交卷）
+  // Stage 2 自动播放官方音频并锁定 1.0x（已播完进入涂卡缓冲则不再重播）
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (submittingRef.current) return
-      if (stage === 'writing') {
-        setStageElapsedMs((prev) => {
-          const nextW = prev.writing + 1000
-          if (isStrict && nextW >= STAGE1_WRITING_SEC * 1000) {
-            queueMicrotask(() => {
-              toast.info('Part I 写作 30 分钟时间到，已自动切换至 Part II 听力')
-              transitionToStage('listening')
-            })
-          }
-          return { ...prev, writing: nextW }
-        })
-      } else if (stage === 'listening') {
-        setStageElapsedMs((prev) => ({ ...prev, listening: prev.listening + 1000 }))
-        if (audioEnded) {
-          setBufferRemainingSec((prev) => {
-            const next = Math.max(0, prev - 1)
-            if (isStrict && next === 0) {
-              queueMicrotask(() => {
-                toast.info('涂卡缓冲结束！已强制收缴答题卡 1，进入答题卡 2（阅读与翻译）')
-                transitionToStage('reading_translation')
-              })
-            }
-            return next
-          })
-        }
-      } else if (stage === 'reading_translation') {
-        setStageElapsedMs((prev) => {
-          const nextRt = prev.reading_translation + 1000
-          if (isStrict && nextRt >= STAGE3_CARD2_SEC * 1000) {
-            queueMicrotask(() => {
-              toast.info('答题卡 2（70 分钟）时间到，系统正在自动收卷…')
-              void handleFinalSubmit()
-            })
-          }
-          return { ...prev, reading_translation: nextRt }
-        })
-      }
-    }, 1000)
-    return () => window.clearInterval(timer)
-  }, [stage, isStrict, audioEnded, transitionToStage, handleFinalSubmit])
-
-  // Stage 2 自动播放官方音频并锁定 1.0x
-  useEffect(() => {
-    if (stage !== 'listening') return
+    if (stage !== 'listening' || audioEnded) return
     const el = audioRef.current
     if (!el) return
     el.playbackRate = 1.0
@@ -237,7 +452,7 @@ export default function MockExamArena({
       () => setAudioPlaying(true),
       () => setAudioPlaying(false)
     )
-  }, [stage])
+  }, [stage, audioEnded])
 
   const allListeningQuestions = useMemo(
     () => payload.listening.sections.flatMap((s) => s.questions),
@@ -255,44 +470,17 @@ export default function MockExamArena({
     () => allReadingQuestions.filter((q) => Boolean(readingAnswers[q.id])).length,
     [allReadingQuestions, readingAnswers]
   )
+  const readingFlaggedMap = useMemo(
+    () =>
+      Object.fromEntries(
+        allReadingQuestions.map((q) => [q.id, Boolean(flagged[`R-${q.id}`])])
+      ),
+    [allReadingQuestions, flagged]
+  )
 
   const audioUrl = payload.listening.audio
     ? buildAudioUrl(payload.listening.audio.absolutePath)
     : null
-
-  const stageTimerDisplay = useMemo(() => {
-    if (stage === 'writing') {
-      const elapsedSec = Math.floor(stageElapsedMs.writing / 1000)
-      const rem = Math.max(0, STAGE1_WRITING_SEC - elapsedSec)
-      return {
-        label: isStrict ? '写作倒计时' : '写作用时',
-        clock: isStrict ? formatClock(rem) : formatClock(elapsedSec),
-        urgent: isStrict && rem <= 300
-      }
-    }
-    if (stage === 'listening') {
-      if (audioEnded) {
-        return {
-          label: '涂卡收卡倒计时',
-          clock: formatClock(bufferRemainingSec),
-          urgent: bufferRemainingSec <= 30
-        }
-      }
-      const remAudio = Math.max(0, audioDurationSec - audioTimeSec)
-      return {
-        label: '听力剩余播音',
-        clock: formatClock(remAudio),
-        urgent: false
-      }
-    }
-    const elapsedSec = Math.floor(stageElapsedMs.reading_translation / 1000)
-    const rem = Math.max(0, STAGE3_CARD2_SEC - elapsedSec)
-    return {
-      label: isStrict ? '答题卡 2 倒计时' : '卡 2 用时',
-      clock: isStrict ? formatClock(rem) : formatClock(elapsedSec),
-      urgent: isStrict && rem <= 300
-    }
-  }, [stage, stageElapsedMs, isStrict, audioEnded, bufferRemainingSec, audioDurationSec, audioTimeSec])
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
@@ -330,24 +518,29 @@ export default function MockExamArena({
         </div>
 
         <div className="app-no-drag flex flex-wrap items-center gap-2">
-          <div
-            className={cn(
-              'inline-flex items-center gap-2 rounded-ctl border px-3 py-1 font-mono text-fine font-semibold tnum',
-              stageTimerDisplay.urgent
-                ? 'border-bad bg-bad-soft text-bad'
-                : 'border-line bg-surface-sunken text-ink'
-            )}
-          >
-            {stageTimerDisplay.urgent ? (
-              <AlertTriangleIcon size="xs" className="text-bad" />
-            ) : (
-              <ClockIcon size="xs" className="text-ink-3" />
-            )}
-            <span className="text-caption font-normal text-ink-3">
-              {stageTimerDisplay.label}
-            </span>
-            <span>{stageTimerDisplay.clock}</span>
-          </div>
+          <MockExamTimer
+            ref={timerRef}
+            stage={stage}
+            isStrict={isStrict}
+            initialStageElapsedMs={payload.draft.stageElapsedMs}
+            initialBufferRemainingSec={initialBufferSec}
+            audioEnded={audioEnded}
+            audioDurationSec={audioDurationSec}
+            audioRef={audioRef}
+            submittingRef={submittingRef}
+            onStageTimeout={(nextStage) => {
+              toast.info('Part I 写作 30 分钟时间到，已自动切换至 Part II 听力')
+              transitionToStage(nextStage)
+            }}
+            onBufferTimeout={() => {
+              toast.info('涂卡缓冲结束！已强制收缴答题卡 1，进入答题卡 2（阅读与翻译）')
+              transitionToStage('reading_translation')
+            }}
+            onCard2Timeout={() => {
+              toast.info('答题卡 2（70 分钟）时间到，系统正在自动收卷…')
+              void handleFinalSubmit()
+            }}
+          />
 
           <Button size="sm" variant="outline" onClick={() => setDrawerOpen(true)}>
             答题卡总览
@@ -453,7 +646,7 @@ export default function MockExamArena({
                     <Badge tone="brand">Part II Listening Comprehension（25 题）</Badge>
                     <Badge tone={audioEnded ? 'warn' : 'ok'}>
                       {audioEnded
-                        ? `音频已结束 · 涂卡倒计时 ${formatClock(bufferRemainingSec)}`
+                        ? '音频已结束 · 涂卡缓冲中（见右上角倒计时）'
                         : audioPlaying
                           ? '正在 1.0x 播音中'
                           : '点击播放音频'}
@@ -507,17 +700,49 @@ export default function MockExamArena({
                       ref={audioRef}
                       src={audioUrl}
                       onLoadedMetadata={(e) => {
-                        const dur = Math.round(e.currentTarget.duration || 0)
+                        const el = e.currentTarget
+                        const dur = Math.round(el.duration || 0)
                         if (dur > 0) setAudioDurationSec(dur)
+                        if (!audioEnded && !restoredSeekRef.current && initialAudioTimeSec > 0) {
+                          restoredSeekRef.current = true
+                          if (dur > 0 && initialAudioTimeSec >= dur - 1) {
+                            setAudioPlaying(false)
+                            setAudioEnded(true)
+                          } else {
+                            el.currentTime = initialAudioTimeSec
+                            maxReachedAudioTimeRef.current = initialAudioTimeSec
+                          }
+                        }
                       }}
                       onTimeUpdate={(e) => {
-                        setAudioTimeSec(Math.floor(e.currentTarget.currentTime || 0))
+                        const el = e.currentTarget
+                        const cur = el.currentTime || 0
+                        if (isStrict) {
+                          if (cur >= maxReachedAudioTimeRef.current) {
+                            maxReachedAudioTimeRef.current = cur
+                          }
+                          if (Math.abs(el.playbackRate - 1) > 0.01) {
+                            el.playbackRate = 1.0
+                          }
+                        } else {
+                          maxReachedAudioTimeRef.current = cur
+                        }
+                      }}
+                      onRateChange={(e) => {
                         if (isStrict && Math.abs(e.currentTarget.playbackRate - 1) > 0.01) {
                           e.currentTarget.playbackRate = 1.0
                         }
                       }}
+                      onSeeking={(e) => {
+                        if (isStrict && stage === 'listening' && !audioEnded) {
+                          const target = maxReachedAudioTimeRef.current
+                          if (Math.abs(e.currentTarget.currentTime - target) > 1.5) {
+                            e.currentTarget.currentTime = target
+                          }
+                        }
+                      }}
                       onPause={(e) => {
-                        if (isStrict && !e.currentTarget.ended && stage === 'listening') {
+                        if (isStrict && !e.currentTarget.ended && stage === 'listening' && !audioEnded) {
                           void e.currentTarget.play().catch(() => {})
                         }
                       }}
@@ -527,25 +752,13 @@ export default function MockExamArena({
                         toast.info('听力录音播放完毕，请在 120 秒内完成答题卡 1 检查！')
                       }}
                     />
-                    <div className="h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
-                      <div
-                        className="h-full rounded-pill bg-accent transition-[width] duration-300"
-                        style={{
-                          width: `${
-                            audioDurationSec > 0
-                              ? Math.min(100, Math.round((audioTimeSec / audioDurationSec) * 100))
-                              : 0
-                          }%`
-                        }}
-                      />
-                    </div>
-                    <div className="flex justify-between font-mono text-caption text-ink-3 tnum">
-                      <span>{formatClock(audioTimeSec)}</span>
-                      <span>
-                        已选 {listeningAnsweredCount} / {allListeningQuestions.length} 题
-                      </span>
-                      <span>{formatClock(audioDurationSec)}</span>
-                    </div>
+                    <MockAudioProgressDisplay
+                      audioRef={audioRef}
+                      audioDurationSec={audioDurationSec}
+                      initialTimeSec={initialAudioTimeSec}
+                      answeredCount={listeningAnsweredCount}
+                      totalCount={allListeningQuestions.length}
+                    />
                   </div>
                 ) : (
                   <InlineAlert tone="bad">未找到本套听力音频文件，请先检查本地素材。</InlineAlert>
@@ -717,9 +930,7 @@ export default function MockExamArena({
                   examStrictMode={isStrict}
                   showPosHints={!isStrict}
                   highlightOptionFocus={!isStrict}
-                  flaggedQuestions={Object.fromEntries(
-                    allReadingQuestions.map((q) => [q.id, Boolean(flagged[`R-${q.id}`])])
-                  )}
+                  flaggedQuestions={readingFlaggedMap}
                   onToggleFlag={(qId) =>
                     setFlagged((prev) => ({ ...prev, [`R-${qId}`]: !prev[`R-${qId}`] }))
                   }
@@ -856,6 +1067,8 @@ export default function MockExamArena({
                 else if (confirmAction === 'to-card2') transitionToStage('reading_translation')
                 else if (confirmAction === 'submit') void handleFinalSubmit()
                 else if (confirmAction === 'exit') {
+                  exitedRef.current = true
+                  audioRef.current?.pause()
                   void persistCheckpoint().finally(onExitArena)
                 }
               }}

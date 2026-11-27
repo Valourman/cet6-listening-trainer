@@ -203,7 +203,7 @@ export function createWordbookRepository(
       )
 
       const entryByWord = new Map<string, WordbookRawEntry>()
-      for (const e of entries) entryByWord.set(e.word, e)
+      for (const e of entries) entryByWord.set(e.word.toLowerCase(), e)
 
       const maxSession = Math.max(1, Math.min(100, input.limit ?? Math.max(25, dailyNewLimit)))
       const queue: WordbookWordCard[] = []
@@ -216,7 +216,7 @@ export function createWordbookRepository(
 
       for (const r of dueRows) {
         if (queue.length >= maxSession) break
-        const entry = entryByWord.get(r.word)
+        const entry = entryByWord.get(r.word.toLowerCase())
         if (!entry) continue
         queue.push(toWordCard(input.bookId, entry, r, includeChoices, entries))
       }
@@ -230,7 +230,7 @@ export function createWordbookRepository(
       if (newQuota > 0) {
         for (const entry of entries) {
           if (addedNew >= newQuota || queue.length >= maxSession) break
-          if (progressMap.has(entry.word)) continue
+          if (progressMap.has(entry.word.toLowerCase())) continue
           queue.push(toWordCard(input.bookId, entry, undefined, includeChoices, entries))
           addedNew += 1
         }

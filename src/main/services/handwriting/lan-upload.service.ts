@@ -14,6 +14,7 @@ interface ActiveLanSession {
   port: number
   server: Server
   timer: ReturnType<typeof setTimeout>
+  consumed: boolean
   onImage: (payload: WtLanImagePayload) => void
 }
 
@@ -244,6 +245,7 @@ export function stopLanUploadSession(sessionId?: string): void {
   activeSession = null
   clearTimeout(current.timer)
   try {
+    current.server.closeAllConnections?.()
     current.server.close()
   } catch {
     // ignore close errors
@@ -280,6 +282,10 @@ export async function startLanUploadSession(
       }
 
       if (req.method === 'POST') {
+        if (!activeSession || activeSession.sessionId !== sessionId || activeSession.consumed) {
+          sendJson(res, 409, { ok: false, error: '当前扫码传图会话已接收图片或已关闭，请重新生成二维码' })
+          return
+        }
         const raw = await readRequestBody(req, MAX_UPLOAD_BYTES)
         const contentType = (req.headers['content-type'] || '').toLowerCase()
         let imageDataUrl = ''
@@ -320,6 +326,12 @@ export async function startLanUploadSession(
           sendJson(res, 415, { ok: false, error: '不支持的请求类型' })
           return
         }
+
+        if (!activeSession || activeSession.sessionId !== sessionId || activeSession.consumed) {
+          sendJson(res, 409, { ok: false, error: '当前扫码传图会话已接收图片或已关闭，请重新生成二维码' })
+          return
+        }
+        activeSession.consumed = true
 
         const payload: WtLanImagePayload = {
           sessionId,
@@ -376,6 +388,7 @@ export async function startLanUploadSession(
     port,
     server,
     timer,
+    consumed: false,
     onImage
   }
 

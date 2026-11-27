@@ -524,7 +524,15 @@ export default function App(): React.JSX.Element {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [devGalleryOpen, isCommandOpen, isShortcutsOpen, activeSession, sessionSubmitted, navigateTab])
+  }, [
+    devGalleryOpen,
+    isCommandOpen,
+    isShortcutsOpen,
+    activeSession,
+    sessionSubmitted,
+    mockArenaActive,
+    navigateTab
+  ])
 
   const renderMainContent = (): React.JSX.Element => {
     if (DesignGalleryPage && devGalleryOpen) {
@@ -689,7 +697,7 @@ export default function App(): React.JSX.Element {
           )}
           {tab === 'reading' && (
             <ReadingLibraryPage
-              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSettings={() => openSettings('ai')}
               onWorkspaceActiveChange={setReadingWorkspaceActive}
             />
           )}
@@ -738,6 +746,7 @@ export default function App(): React.JSX.Element {
             papers={papers}
             inPlayer={activeSession !== null}
             activeSessionMode={sessionSubmitted ? undefined : activeSession?.mode}
+            mockLocked={(activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive}
             onNavigateTab={(nextId) => {
               if (isTabId(nextId)) navigateTab(nextId)
             }}

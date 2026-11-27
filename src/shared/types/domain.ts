@@ -516,6 +516,8 @@ export interface MockDraftPayload {
     reading_translation: number
   }
   listeningBufferRemainingSec?: number
+  listeningAudioTimeSec?: number
+  listeningAudioEnded?: boolean
   writingText: string
   translationText: string
   listeningAnswers: Record<number, string | null>

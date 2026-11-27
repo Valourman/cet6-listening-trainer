@@ -1,4 +1,5 @@
-import { getDb } from '../../db'
+import { paperRepo } from '../../db/repositories/paper.repository'
+import { vocabRepo } from '../../db/repositories/vocab.repository'
 import { ipcFail } from '../../utils/errors'
 import type {
   OptionScanWord,
@@ -53,46 +54,18 @@ function tokenizeWords(text: string): string[] {
 }
 
 export function scanPaperOptions(paperId: number): PaperOptionScanResult {
-  const db = getDb()
-
-  const paperRow = db.prepare(`SELECT id FROM papers WHERE id = ?`).get(paperId) as
-    | { id: number }
-    | undefined
-  if (!paperRow) {
+  const source = paperRepo.getOptionsScanSource(paperId)
+  if (!source) {
     ipcFail('NOT_FOUND', `试卷 ${paperId} 不存在`)
   }
 
-  // 安全铁律：只查 id, q_no, section，绝不查 answer_label
-  const questionRows = db
-    .prepare(`SELECT id, q_no, section FROM questions WHERE paper_id = ? ORDER BY q_no`)
-    .all(paperId) as Array<{ id: number; q_no: number; section: string }>
-
-  const optionRows = db
-    .prepare(
-      `SELECT o.question_id, o.label, o.content
-         FROM options o
-         JOIN questions q ON q.id = o.question_id
-        WHERE q.paper_id = ?
-        ORDER BY q.q_no, o.label`
-    )
-    .all(paperId) as Array<{ question_id: number; label: string; content: string }>
-
-  const vocabRows = db
-    .prepare(`SELECT word, srs_reps, srs_interval_days FROM vocab`)
-    .all() as Array<{ word: string; srs_reps: number; srs_interval_days: number }>
-
-  const vocabStatus = new Map<string, { mastered: boolean }>()
-  for (const v of vocabRows) {
-    const mastered = v.srs_reps >= 4 || v.srs_interval_days >= 21
-    vocabStatus.set(v.word.toLowerCase(), { mastered })
-  }
-
-  const optionsByQ = new Map<number, Array<{ label: string; content: string }>>()
-  for (const opt of optionRows) {
-    const arr = optionsByQ.get(opt.question_id)
-    if (arr) arr.push({ label: opt.label, content: opt.content })
-    else optionsByQ.set(opt.question_id, [{ label: opt.label, content: opt.content }])
-  }
+  const vocabStatus = vocabRepo.getMasteryMap()
+  const questionRows = source.questions.map((q) => ({
+    id: q.id,
+    q_no: q.qNo,
+    section: q.section
+  }))
+  const optionsByQ = source.optionsByQuestion
 
   const dict = getDictData()
   const focusByQuestion: Record<number, QuestionOptionFocus> = {}

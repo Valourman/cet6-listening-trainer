@@ -32,6 +32,8 @@ const draftSchema = z.object({
     reading_translation: z.number().finite().min(0).max(86_400_000)
   }),
   listeningBufferRemainingSec: z.number().finite().min(0).max(600).optional(),
+  listeningAudioTimeSec: z.number().finite().min(0).max(10_800).optional(),
+  listeningAudioEnded: z.boolean().optional(),
   writingText: z.string().max(30000),
   translationText: z.string().max(30000),
   listeningAnswers: z.record(z.string(), z.string().nullable()),

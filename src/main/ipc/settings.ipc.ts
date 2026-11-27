@@ -83,10 +83,17 @@ export function registerSettingsIpc(): void {
     })
   )
 
-  ipcMain.handle(IPC.SETTINGS_SET, (_e, { key, value }: { key: string; value: string }) =>
+  ipcMain.handle(IPC.SETTINGS_SET, (_e, raw: unknown) =>
     guard(() => {
+      if (!raw || typeof raw !== 'object') {
+        ipcFail('VALIDATION', 'settings:set 需要包含 key 与 value 的对象')
+      }
+      const { key, value } = raw as { key?: unknown; value?: unknown }
+      if (typeof key !== 'string') {
+        ipcFail('VALIDATION', 'settings:set 需要非空字符串 key')
+      }
       assertWritableSetting(key, value)
-      settingsRepo.set(key, value)
+      settingsRepo.set(key, value as string)
     })
   )
 
