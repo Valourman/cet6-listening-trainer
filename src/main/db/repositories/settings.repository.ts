@@ -15,6 +15,13 @@ export interface SettingsRepository {
     model: string
     temperature: number
   }
+  getVisionAiCredentials(): {
+    baseUrl: string
+    apiKey: string
+    model: string
+    temperature: number
+    usesDedicatedVision: boolean
+  }
 }
 
 const DEFAULT_BASE_URL = 'https://api.deepseek.com/v1'
@@ -49,12 +56,23 @@ export function createSettingsRepository(db: Database.Database): SettingsReposit
       const hasKey = apiKey.trim().length > 0
       const maskedKey = hasKey ? maskApiKey(apiKey) : ''
 
+      const visionModel = this.get('ai.visionModel') || ''
+      const visionBaseUrl = this.get('ai.visionBaseUrl') || ''
+      const rawVisionCipher = this.get('ai.visionApiKey')
+      const visionApiKey = rawVisionCipher ? decryptSecret(rawVisionCipher) : ''
+      const hasVisionKey = visionApiKey.trim().length > 0
+      const maskedVisionKey = hasVisionKey ? maskApiKey(visionApiKey) : ''
+
       return {
         baseUrl,
         hasKey,
         maskedKey,
         model,
-        temperature: isNaN(temperature) ? DEFAULT_TEMP : temperature
+        temperature: isNaN(temperature) ? DEFAULT_TEMP : temperature,
+        visionModel,
+        visionBaseUrl,
+        hasVisionKey,
+        maskedVisionKey
       }
     },
 
@@ -74,6 +92,30 @@ export function createSettingsRepository(db: Database.Database): SettingsReposit
           this.set('ai.apiKey', encryptSecret(sanitized))
         } else {
           db.prepare('DELETE FROM settings WHERE key = ?').run('ai.apiKey')
+        }
+      }
+      if (input.visionModel !== undefined) {
+        const trimmed = input.visionModel.trim()
+        if (trimmed) {
+          this.set('ai.visionModel', trimmed)
+        } else {
+          db.prepare('DELETE FROM settings WHERE key = ?').run('ai.visionModel')
+        }
+      }
+      if (input.visionBaseUrl !== undefined) {
+        const trimmed = input.visionBaseUrl.trim().replace(/\/+$/, '')
+        if (trimmed) {
+          this.set('ai.visionBaseUrl', trimmed)
+        } else {
+          db.prepare('DELETE FROM settings WHERE key = ?').run('ai.visionBaseUrl')
+        }
+      }
+      if (input.visionApiKey !== undefined) {
+        const sanitized = cleanApiKey(input.visionApiKey)
+        if (sanitized.length > 0) {
+          this.set('ai.visionApiKey', encryptSecret(sanitized))
+        } else {
+          db.prepare('DELETE FROM settings WHERE key = ?').run('ai.visionApiKey')
         }
       }
     },
@@ -98,6 +140,29 @@ export function createSettingsRepository(db: Database.Database): SettingsReposit
         model,
         temperature: isNaN(temperature) ? DEFAULT_TEMP : temperature
       }
+    },
+
+    getVisionAiCredentials(): {
+      baseUrl: string
+      apiKey: string
+      model: string
+      temperature: number
+      usesDedicatedVision: boolean
+    } {
+      const base = this.getAiCredentials()
+      const visionModel = (this.get('ai.visionModel') || '').trim()
+      const visionBaseUrl = (this.get('ai.visionBaseUrl') || '').trim()
+      const rawVisionCipher = this.get('ai.visionApiKey')
+      const visionApiKey = rawVisionCipher ? decryptSecret(rawVisionCipher).trim() : ''
+
+      const usesDedicatedVision = Boolean(visionModel || visionBaseUrl || visionApiKey)
+      return {
+        baseUrl: visionBaseUrl || base.baseUrl,
+        apiKey: visionApiKey || base.apiKey,
+        model: visionModel || base.model,
+        temperature: base.temperature,
+        usesDedicatedVision
+      }
     }
   }
 }
@@ -114,5 +179,6 @@ export const settingsRepo: SettingsRepository = {
   set: (k, v) => repo().set(k, v),
   getPublicAiConfig: () => repo().getPublicAiConfig(),
   setAiConfig: (i) => repo().setAiConfig(i),
-  getAiCredentials: () => repo().getAiCredentials()
+  getAiCredentials: () => repo().getAiCredentials(),
+  getVisionAiCredentials: () => repo().getVisionAiCredentials()
 }

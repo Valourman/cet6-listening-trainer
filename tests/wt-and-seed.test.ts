@@ -150,15 +150,100 @@ describe('写作翻译级别隔离与种子库增量同步测试', () => {
     expect(r2.addedPapers).toBe(0)
   })
 
+  it('syncFromSeedDatabase 在 seed 断句更新（句数减少）时同步更新原文并无损重映射听写记录', () => {
+    const tmp2 = mkdtempSync(join(tmpdir(), 'cet-seed-reseg-'))
+    const migDir = resolve('src/main/db/migrations')
+    const uPath = join(tmp2, 'user.db')
+    const sPath = join(tmp2, 'seed.db')
+    const udb = openDatabase(uPath)
+    const sdb = openDatabase(sPath)
+    try {
+      runMigrations(udb, migDir)
+      runMigrations(sdb, migDir)
+      const now = new Date().toISOString()
+
+      for (const db of [udb, sdb]) {
+        db.prepare(
+          `INSERT INTO papers (id, year, month, set_no, title, level, total_questions, imported_at)
+           VALUES (1, 2017, 12, 1, '2017年12月 CET-4 听力', 'CET4', 1, ?)`
+        ).run(now)
+      }
+
+      // 旧用户库：2 句碎片
+      udb
+        .prepare(
+          `INSERT INTO transcripts (id, paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned)
+           VALUES (101, 1, 'A', 1, NULL, 'Addison probably', '艾迪生可能', 1000, 2000, 1),
+                  (102, 1, 'A', 2, NULL, 'overheard a conversation.', '无意中听到对话。', 2000, 4000, 1)`
+        )
+        .run()
+      udb
+        .prepare(
+          `INSERT INTO dictation_results (transcript_id, paper_id, section, input_text, score, passed, created_at)
+           VALUES (101, 1, 'A', 'Addison probably', 0.8, 1, ?)`
+        )
+        .run(now)
+
+      // 新种子库：已合并成 1 条完整句
+      sdb
+        .prepare(
+          `INSERT INTO transcripts (paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned)
+           VALUES (1, 'A', 1, NULL, 'Addison probably overheard a conversation.', '艾迪生可能无意中听到对话。', 1000, 4000, 1)`
+        )
+        .run()
+      sdb.close()
+
+      const res = syncFromSeedDatabase(udb, sPath)
+      expect(res.filledTranscripts).toBe(1)
+
+      const afterTranscripts = udb
+        .prepare(`SELECT id, seq, text_en FROM transcripts WHERE paper_id = 1 ORDER BY seq`)
+        .all() as Array<{ id: number; seq: number; text_en: string }>
+      expect(afterTranscripts).toHaveLength(1)
+      expect(afterTranscripts[0].text_en).toBe('Addison probably overheard a conversation.')
+
+      const afterDict = udb
+        .prepare(`SELECT transcript_id, input_text, score FROM dictation_results WHERE paper_id = 1`)
+        .all() as Array<{ transcript_id: number; input_text: string; score: number }>
+      expect(afterDict).toHaveLength(1)
+      expect(afterDict[0].transcript_id).toBe(afterTranscripts[0].id)
+      expect(afterDict[0].input_text).toBe('Addison probably')
+    } finally {
+      udb.close()
+      rmSync(tmp2, { recursive: true, force: true })
+    }
+  })
+
   it('真实 resources 数据集覆盖 2016-2026 全部 CET4/CET6 听力、作文与翻译', () => {
     const wtPath = resolve('resources/cet6-writing-translation.json')
     expect(existsSync(wtPath)).toBe(true)
     const wt = JSON.parse(readFileSync(wtPath, 'utf8')) as {
       totalSets: number
       sets: Array<{ id: string; level?: string; year: number }>
+      strategyGuide: {
+        writingRules: string[]
+        translationSteps: string[]
+        cet4WritingRules?: string[]
+        cet4TranslationSteps?: string[]
+      }
+      vocabGuide: {
+        writingReplacements: { verbs: unknown[]; adjectives: unknown[]; nouns: unknown[] }
+        connectors: unknown[]
+        templates: unknown[]
+        translationThemes: unknown[]
+      }
     }
     expect(wt.totalSets).toBe(140)
     expect(wt.sets).toHaveLength(140)
+    expect(wt.strategyGuide.writingRules.length).toBeGreaterThanOrEqual(5)
+    expect(wt.strategyGuide.cet4WritingRules?.length).toBeGreaterThanOrEqual(5)
+    expect(wt.strategyGuide.cet4TranslationSteps?.length).toBeGreaterThanOrEqual(5)
+    expect(wt.vocabGuide.writingReplacements.verbs.length).toBeGreaterThanOrEqual(20)
+    expect(wt.vocabGuide.writingReplacements.adjectives.length).toBeGreaterThanOrEqual(18)
+    expect(wt.vocabGuide.writingReplacements.nouns.length).toBeGreaterThanOrEqual(15)
+    expect(wt.vocabGuide.connectors.length).toBeGreaterThanOrEqual(5)
+    expect(wt.vocabGuide.templates.length).toBeGreaterThanOrEqual(10)
+    expect(wt.vocabGuide.translationThemes.length).toBeGreaterThanOrEqual(8)
     const cet4Wt = wt.sets.filter((s) => s.level === 'CET4' || s.id.startsWith('cet4-'))
     const cet6Wt = wt.sets.filter((s) => s.level === 'CET6' || !s.id.startsWith('cet4-'))
     expect(cet4Wt).toHaveLength(70)

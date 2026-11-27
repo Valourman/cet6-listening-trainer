@@ -4,7 +4,7 @@ import { app } from 'electron'
 import type Database from 'better-sqlite3'
 import { openDatabase } from './client'
 import { runMigrations } from './migrator'
-import { syncFromSeedDatabase } from './seed-sync'
+import { syncFromSeedDatabase, syncReadingFromBank } from './seed-sync'
 
 /**
  * 主进程侧的数据库单例入口。这里才允许 import electron。
@@ -13,18 +13,22 @@ import { syncFromSeedDatabase } from './seed-sync'
 
 let db: Database.Database | null = null
 
-function resolveSeedDbPath(): string | null {
+function resolveResourcePath(filename: string): string | null {
   const candidates: string[] = []
   if (app.isPackaged) {
-    candidates.push(join(process.resourcesPath, 'resources', 'seed.db'))
+    candidates.push(join(process.resourcesPath, 'resources', filename))
   } else {
-    candidates.push(join(app.getAppPath(), 'resources', 'seed.db'))
-    candidates.push(join(process.cwd(), 'resources', 'seed.db'))
+    candidates.push(join(app.getAppPath(), 'resources', filename))
+    candidates.push(join(process.cwd(), 'resources', filename))
   }
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate
   }
   return null
+}
+
+function resolveSeedDbPath(): string | null {
+  return resolveResourcePath('seed.db')
 }
 
 function seedDatabaseIfNeeded(targetPath: string): void {
@@ -68,6 +72,15 @@ export function getDb(): Database.Database {
         if (syncRes.addedPapers > 0 || syncRes.filledTranscripts > 0 || syncRes.updatedQuestions > 0) {
           console.info(
             `[db] 增量同步种子库完成：新增 ${syncRes.addedPapers} 套试卷、补全 ${syncRes.updatedQuestions} 题、${syncRes.filledTranscripts} 句原文`
+          )
+        }
+      }
+      const readingBankPath = resolveResourcePath('reading-bank.json')
+      if (readingBankPath) {
+        const readRes = syncReadingFromBank(connection, readingBankPath)
+        if (readRes.addedPapers > 0 || readRes.updatedQuestions > 0) {
+          console.info(
+            `[db] 同步阅读题库完成：新增 ${readRes.addedPapers} 套阅读、补全 ${readRes.updatedQuestions} 题`
           )
         }
       }

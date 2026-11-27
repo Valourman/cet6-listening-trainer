@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import Database from 'better-sqlite3'
 
 export interface SeedSyncResult {
@@ -8,7 +8,14 @@ export interface SeedSyncResult {
   skippedBySignature: boolean
 }
 
+export interface ReadingSyncResult {
+  addedPapers: number
+  updatedQuestions: number
+  skippedBySignature: boolean
+}
+
 const SYNC_SIG_KEY = 'seed.syncSignature'
+const READING_SYNC_SIG_KEY = 'reading.syncSignature'
 
 interface SeedPaperRow {
   id: number
@@ -299,14 +306,30 @@ export function syncFromSeedDatabase(
           if (res.changes > 0) updatedQuestions += res.changes
         }
 
-        // 3. 原文补齐：目标库无原文，或目标库无听写记录且原文句数明显少于 seed（如修复 2021-12-set1）
+        // 3. 原文补齐与断句同步：当目标库无原文，或 seed 原文结构/断句/时间轴与目标库不一致时无损同步
         if (seedTranscripts.length > 0) {
-          const tStat = targetDb
-            .prepare(`SELECT COUNT(*) AS cnt FROM transcripts WHERE paper_id = ?`)
-            .get(targetPaperId) as { cnt: number }
-          const dictStat = targetDb
-            .prepare(`SELECT COUNT(*) AS cnt FROM dictation_results WHERE paper_id = ?`)
-            .get(targetPaperId) as { cnt: number }
+          const targetTranscripts = targetDb
+            .prepare(
+              `SELECT id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned
+                 FROM transcripts
+                WHERE paper_id = ?
+                ORDER BY seq`
+            )
+            .all(targetPaperId) as Array<SeedTranscriptRow & { id: number }>
+
+          const needsRebuild =
+            targetTranscripts.length !== seedTranscripts.length ||
+            targetTranscripts.some((row, idx) => {
+              const s = seedTranscripts[idx]
+              return (
+                row.seq !== s.seq ||
+                row.section !== s.section ||
+                row.text_en !== s.text_en ||
+                row.start_ms !== s.start_ms ||
+                row.end_ms !== s.end_ms ||
+                row.aligned !== s.aligned
+              )
+            })
 
           const targetQMap = new Map<number, number>()
           for (const row of targetDb
@@ -317,17 +340,45 @@ export function syncFromSeedDatabase(
           const seedQNoById = new Map<number, number>()
           for (const sq of seedQuestions) seedQNoById.set(sq.id, sq.q_no)
 
-          if (
-            tStat.cnt === 0 ||
-            (dictStat.cnt === 0 && seedTranscripts.length > tStat.cnt + 20)
-          ) {
-            if (tStat.cnt > 0) {
+          if (needsRebuild) {
+            // 若该卷已有用户听写记录，先备份到内存并在插入新断句后按文本/时间区间重映射回新 transcript_id
+            const savedDictations = targetDb
+              .prepare(
+                `SELECT d.transcript_id, d.section, d.input_text, d.score, d.passed, d.created_at,
+                        t.text_en AS old_text_en, t.start_ms AS old_start_ms, t.end_ms AS old_end_ms
+                   FROM dictation_results d
+                   JOIN transcripts t ON t.id = d.transcript_id
+                  WHERE d.paper_id = ?
+                  ORDER BY d.id`
+              )
+              .all(targetPaperId) as Array<{
+              transcript_id: number
+              section: string
+              input_text: string
+              score: number
+              passed: number
+              created_at: string
+              old_text_en: string
+              old_start_ms: number
+              old_end_ms: number
+            }>
+
+            if (targetTranscripts.length > 0) {
               targetDb.prepare(`DELETE FROM transcripts WHERE paper_id = ?`).run(targetPaperId)
             }
+
+            const insertedRows: Array<{
+              id: number
+              section: string
+              text_en: string
+              start_ms: number
+              end_ms: number
+            }> = []
+
             for (const t of seedTranscripts) {
               const qNo = t.question_id !== null ? seedQNoById.get(t.question_id) : undefined
               const mappedQId = qNo !== undefined ? (targetQMap.get(qNo) ?? null) : null
-              insertTranscript.run(
+              const info = insertTranscript.run(
                 targetPaperId,
                 t.section,
                 t.seq,
@@ -339,7 +390,48 @@ export function syncFromSeedDatabase(
                 t.aligned,
                 mappedQId
               )
+              insertedRows.push({
+                id: Number(info.lastInsertRowid),
+                section: t.section,
+                text_en: t.text_en,
+                start_ms: t.start_ms,
+                end_ms: t.end_ms
+              })
               filledTranscripts += 1
+            }
+
+            if (savedDictations.length > 0 && insertedRows.length > 0) {
+              const insertDictation = targetDb.prepare(
+                `INSERT INTO dictation_results
+                   (transcript_id, paper_id, section, input_text, score, passed, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`
+              )
+              const norm = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
+              for (const d of savedDictations) {
+                const targetNorm = norm(d.old_text_en)
+                let match = insertedRows.find((r) => norm(r.text_en) === targetNorm)
+                if (!match) {
+                  let bestOverlap = -1
+                  for (const r of insertedRows) {
+                    const overlap =
+                      Math.min(r.end_ms, d.old_end_ms) - Math.max(r.start_ms, d.old_start_ms)
+                    if (overlap > bestOverlap) {
+                      bestOverlap = overlap
+                      match = r
+                    }
+                  }
+                }
+                if (!match) match = insertedRows[0]
+                insertDictation.run(
+                  match.id,
+                  targetPaperId,
+                  match.section,
+                  d.input_text,
+                  d.score,
+                  d.passed,
+                  d.created_at
+                )
+              }
             }
           } else {
             // 仅补全已有句子缺失的 text_zh / speaker
@@ -372,4 +464,159 @@ export function syncFromSeedDatabase(
   } finally {
     seedDb.close()
   }
+}
+
+interface ReadingBankFile {
+  papers?: Array<{
+    level: 'CET4' | 'CET6'
+    year: number
+    month: number
+    setNo: number
+    title: string
+    passages: Array<{
+      sectionCode: string
+      passageType: string
+      title?: string
+      paragraphs: unknown[]
+      wordBank?: unknown[]
+      questions: Array<{
+        qNo: number
+        stem: string
+        stemZh?: string
+        options?: unknown[]
+        answerLabel: string
+        locatePara?: string
+        explanation?: string
+      }>
+    }>
+  }>
+}
+
+/**
+ * 从随包分发的 resources/reading-bank.json 幂等增量同步四六级阅读真题库。
+ * 绝不覆盖用户已有的 reading_attempts 与答题记录。
+ */
+export function syncReadingFromBank(
+  targetDb: Database.Database,
+  readingBankPath: string
+): ReadingSyncResult {
+  if (!readingBankPath || !existsSync(readingBankPath)) {
+    return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: false }
+  }
+
+  const st = statSync(readingBankPath)
+  const signature = `${st.size}:${Math.trunc(st.mtimeMs)}`
+
+  const prevRow = targetDb
+    .prepare(`SELECT value FROM settings WHERE key = ?`)
+    .get(READING_SYNC_SIG_KEY) as { value: string } | undefined
+
+  if (prevRow?.value === signature) {
+    return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: true }
+  }
+
+  const parsed = JSON.parse(readFileSync(readingBankPath, 'utf8')) as ReadingBankFile
+  const papers = parsed.papers ?? []
+  if (papers.length === 0) {
+    return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: false }
+  }
+
+  const findPaper = targetDb.prepare<[number, number, number, string], { id: number }>(
+    `SELECT id FROM reading_papers WHERE year = ? AND month = ? AND set_no = ? AND level = ?`
+  )
+  const insertPaper = targetDb.prepare(
+    `INSERT INTO reading_papers (level, year, month, set_no, title, question_count, imported_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  )
+  const insertPassage = targetDb.prepare(
+    `INSERT INTO reading_passages (paper_id, section_code, passage_type, title, paragraphs_json, word_bank_json)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  )
+  const insertQuestion = targetDb.prepare(
+    `INSERT INTO reading_questions
+       (paper_id, passage_id, q_no, stem, stem_zh, options_json, answer_label, locate_para, explanation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  const updateQuestionFill = targetDb.prepare(
+    `UPDATE reading_questions
+        SET stem_zh = COALESCE(NULLIF(stem_zh, ''), ?),
+            locate_para = COALESCE(NULLIF(locate_para, ''), ?),
+            explanation = COALESCE(NULLIF(explanation, ''), ?)
+      WHERE paper_id = ? AND q_no = ?`
+  )
+
+  let addedPapers = 0
+  let updatedQuestions = 0
+  const nowIso = new Date().toISOString()
+
+  const tx = targetDb.transaction(() => {
+    for (const p of papers) {
+      const existing = findPaper.get(p.year, p.month, p.setNo, p.level)
+      if (!existing) {
+        const totalQs = p.passages.reduce((sum, sec) => sum + sec.questions.length, 0)
+        const pInfo = insertPaper.run(
+          p.level,
+          p.year,
+          p.month,
+          p.setNo,
+          p.title,
+          totalQs,
+          nowIso
+        )
+        const paperId = Number(pInfo.lastInsertRowid)
+        addedPapers += 1
+
+        for (const sec of p.passages) {
+          const secInfo = insertPassage.run(
+            paperId,
+            sec.sectionCode,
+            sec.passageType,
+            sec.title ?? null,
+            JSON.stringify(sec.paragraphs),
+            sec.wordBank ? JSON.stringify(sec.wordBank) : null
+          )
+          const passageId = Number(secInfo.lastInsertRowid)
+
+          for (const q of sec.questions) {
+            insertQuestion.run(
+              paperId,
+              passageId,
+              q.qNo,
+              q.stem ?? '',
+              q.stemZh ?? null,
+              q.options ? JSON.stringify(q.options) : null,
+              q.answerLabel,
+              q.locatePara ?? null,
+              q.explanation ?? null
+            )
+          }
+        }
+      } else {
+        // 已存在套卷仅无损补空解释/译文/定位段
+        for (const sec of p.passages) {
+          for (const q of sec.questions) {
+            const res = updateQuestionFill.run(
+              q.stemZh ?? null,
+              q.locatePara ?? null,
+              q.explanation ?? null,
+              existing.id,
+              q.qNo
+            )
+            if (res.changes > 0) updatedQuestions += res.changes
+          }
+        }
+      }
+    }
+
+    targetDb
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run(READING_SYNC_SIG_KEY, signature, nowIso)
+  })
+
+  tx()
+  return { addedPapers, updatedQuestions, skippedBySignature: false }
 }

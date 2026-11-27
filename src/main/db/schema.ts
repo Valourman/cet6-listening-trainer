@@ -328,6 +328,164 @@ export const writingTranslationSubmissions = sqliteTable(
   ]
 )
 
+/** 2.17 wordbook_progress — 考纲词书背诵进度（SM-2 调度，独立于个人生词本） */
+export const wordbookProgress = sqliteTable(
+  'wordbook_progress',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    bookId: text('book_id').notNull(),
+    word: text('word').notNull(),
+    status: text('status').notNull().default('learning'),
+    srsEase: real('srs_ease').notNull().default(2.5),
+    srsIntervalDays: integer('srs_interval_days').notNull().default(0),
+    srsReps: integer('srs_reps').notNull().default(0),
+    srsDueAt: text('srs_due_at'),
+    lastReviewedAt: text('last_reviewed_at')
+  },
+  (t) => [
+    unique('wb_progress_book_word_unique').on(t.bookId, t.word),
+    index('idx_wb_due').on(t.bookId, t.srsDueAt)
+  ]
+)
+
+/** 2.18 reading_papers — 四六级阅读真题套卷 */
+export const readingPapers = sqliteTable(
+  'reading_papers',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    level: text('level').notNull(),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    setNo: integer('set_no').notNull().default(1),
+    title: text('title').notNull(),
+    questionCount: integer('question_count').notNull().default(30),
+    importedAt: text('imported_at').notNull()
+  },
+  (t) => [
+    unique('reading_papers_year_month_set_level_unique').on(t.year, t.month, t.setNo, t.level)
+  ]
+)
+
+/** 2.19 reading_passages — 阅读篇章（A 选词填空 / B 长篇匹配 / C1 / C2） */
+export const readingPassages = sqliteTable(
+  'reading_passages',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    paperId: integer('paper_id')
+      .notNull()
+      .references(() => readingPapers.id, { onDelete: 'cascade' }),
+    sectionCode: text('section_code').notNull(),
+    passageType: text('passage_type').notNull(),
+    title: text('title'),
+    paragraphsJson: text('paragraphs_json').notNull(),
+    wordBankJson: text('word_bank_json')
+  },
+  (t) => [
+    unique('reading_passages_paper_section_unique').on(t.paperId, t.sectionCode),
+    index('idx_reading_passages_paper').on(t.paperId)
+  ]
+)
+
+/** 2.20 reading_questions — 阅读题目（qNo 26–55） */
+export const readingQuestions = sqliteTable(
+  'reading_questions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    paperId: integer('paper_id')
+      .notNull()
+      .references(() => readingPapers.id, { onDelete: 'cascade' }),
+    passageId: integer('passage_id')
+      .notNull()
+      .references(() => readingPassages.id, { onDelete: 'cascade' }),
+    qNo: integer('q_no').notNull(),
+    stem: text('stem').notNull().default(''),
+    stemZh: text('stem_zh'),
+    optionsJson: text('options_json'),
+    answerLabel: text('answer_label').notNull(),
+    locatePara: text('locate_para'),
+    explanation: text('explanation')
+  },
+  (t) => [
+    unique('reading_questions_paper_qno_unique').on(t.paperId, t.qNo),
+    index('idx_reading_questions_passage').on(t.passageId)
+  ]
+)
+
+/** 2.21 reading_attempts — 阅读作答记录 */
+export const readingAttempts = sqliteTable(
+  'reading_attempts',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    paperId: integer('paper_id')
+      .notNull()
+      .references(() => readingPapers.id, { onDelete: 'cascade' }),
+    scope: text('scope').notNull().default('full'),
+    mode: text('mode').notNull().default('practice'),
+    durationMs: integer('duration_ms').notNull().default(0),
+    totalCount: integer('total_count').notNull(),
+    correctCount: integer('correct_count').notNull().default(0),
+    scaledScore: real('scaled_score').notNull().default(0),
+    startedAt: text('started_at').notNull(),
+    finishedAt: text('finished_at').notNull()
+  },
+  (t) => [index('idx_reading_attempts_paper').on(t.paperId, t.startedAt)]
+)
+
+/** 2.22 reading_attempt_answers — 阅读逐题作答明细 */
+export const readingAttemptAnswers = sqliteTable(
+  'reading_attempt_answers',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    attemptId: integer('attempt_id')
+      .notNull()
+      .references(() => readingAttempts.id, { onDelete: 'cascade' }),
+    questionId: integer('question_id')
+      .notNull()
+      .references(() => readingQuestions.id, { onDelete: 'cascade' }),
+    selectedLabel: text('selected_label'),
+    isCorrect: integer('is_correct').notNull().default(0)
+  },
+  (t) => [
+    unique('reading_attempt_answers_unique').on(t.attemptId, t.questionId),
+    index('idx_reading_attempt_answers_attempt').on(t.attemptId)
+  ]
+)
+
+/** 2.23 mock_exam_sessions — 710 分全真整卷模考会话编排表 */
+export const mockExamSessions = sqliteTable(
+  'mock_exam_sessions',
+  {
+    id: text('id').primaryKey(),
+    level: text('level').notNull(),
+    mode: text('mode').notNull().default('strict'),
+    sourceType: text('source_type').notNull().default('official'),
+    title: text('title').notNull(),
+    status: text('status').notNull().default('in_progress'),
+    currentStage: text('current_stage').notNull().default('writing'),
+    listeningPaperId: integer('listening_paper_id')
+      .notNull()
+      .references(() => papers.id),
+    readingPaperId: integer('reading_paper_id')
+      .notNull()
+      .references(() => readingPapers.id),
+    wtSetKey: text('wt_set_key').notNull(),
+    draftJson: text('draft_json'),
+    listeningAttemptId: integer('listening_attempt_id'),
+    readingAttemptId: integer('reading_attempt_id'),
+    writingSubmissionId: integer('writing_submission_id'),
+    translationSubmissionId: integer('translation_submission_id'),
+    listeningScore: real('listening_score'),
+    readingScore: real('reading_score'),
+    writingScore: real('writing_score'),
+    translationScore: real('translation_score'),
+    totalScore: real('total_score'),
+    startedAt: text('started_at').notNull(),
+    finishedAt: text('finished_at'),
+    totalDurationMs: integer('total_duration_ms')
+  },
+  (t) => [index('idx_mock_sessions_status_started').on(t.status, t.startedAt)]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -360,3 +518,11 @@ export type DrillAnswer = typeof drillAnswers.$inferSelect
 export type NewDrillAnswer = typeof drillAnswers.$inferInsert
 export type WritingTranslationSubmission = typeof writingTranslationSubmissions.$inferSelect
 export type NewWritingTranslationSubmission = typeof writingTranslationSubmissions.$inferInsert
+export type WordbookProgressRecord = typeof wordbookProgress.$inferSelect
+export type NewWordbookProgressRecord = typeof wordbookProgress.$inferInsert
+export type ReadingPaperRecord = typeof readingPapers.$inferSelect
+export type ReadingPassageRecord = typeof readingPassages.$inferSelect
+export type ReadingQuestionRecord = typeof readingQuestions.$inferSelect
+export type ReadingAttemptRecord = typeof readingAttempts.$inferSelect
+export type ReadingAttemptAnswerRecord = typeof readingAttemptAnswers.$inferSelect
+export type MockExamSessionRecord = typeof mockExamSessions.$inferSelect

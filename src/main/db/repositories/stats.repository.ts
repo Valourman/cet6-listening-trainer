@@ -3,6 +3,7 @@ import { getDb } from '../index'
 import type {
   AttemptMode,
   QuestionType,
+  ReadingSectionCode,
   SectionCode,
   StatsOverview,
   StatsRange
@@ -70,6 +71,32 @@ interface TagRow {
   tag: string
   count: number
 }
+interface WtStatsRow {
+  total_submissions: number
+  writing_count: number
+  translation_count: number
+  avg_writing_score: number | null
+  avg_translation_score: number | null
+  total_study_ms: number
+}
+interface ReadingTotalsRow {
+  total_attempts: number
+  avg_score: number | null
+  best_score: number | null
+  total_study_ms: number
+}
+interface ReadingSecRow {
+  section_code: string
+  total: number
+  correct: number
+}
+interface MockStatsRow {
+  total_sessions: number
+  best_total: number | null
+  avg_total: number | null
+  avg_listening: number | null
+  avg_reading: number | null
+}
 
 /** 可注入时钟，便于单测把「今天」固定下来，保证 streak / range 边界可预测 */
 export function createStatsRepository(
@@ -127,6 +154,45 @@ export function createStatsRepository(
       GROUP BY j.value
       ORDER BY count DESC, j.value ASC`
   )
+  const wtStmt = db.prepare(
+    `SELECT COUNT(*) AS total_submissions,
+            COALESCE(SUM(CASE WHEN task_type = 'writing' THEN 1 ELSE 0 END), 0) AS writing_count,
+            COALESCE(SUM(CASE WHEN task_type = 'translation' THEN 1 ELSE 0 END), 0) AS translation_count,
+            AVG(CASE WHEN task_type = 'writing' AND ai_score IS NOT NULL THEN ai_score END) AS avg_writing_score,
+            AVG(CASE WHEN task_type = 'translation' AND ai_score IS NOT NULL THEN ai_score END) AS avg_translation_score,
+            COALESCE(SUM(duration_ms), 0) AS total_study_ms
+       FROM writing_translation_submissions
+      WHERE updated_at >= ?`
+  )
+  const readingTotalsStmt = db.prepare(
+    `SELECT COUNT(*) AS total_attempts,
+            AVG(scaled_score) AS avg_score,
+            MAX(scaled_score) AS best_score,
+            COALESCE(SUM(duration_ms), 0) AS total_study_ms
+       FROM reading_attempts
+      WHERE started_at >= ? AND (? IS NULL OR mode = ?)`
+  )
+  const readingSecStmt = db.prepare(
+    `SELECT rp.section_code,
+            COUNT(raa.id) AS total,
+            COALESCE(SUM(CASE WHEN raa.is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct
+       FROM reading_attempts ra
+       JOIN reading_attempt_answers raa ON raa.attempt_id = ra.id
+       JOIN reading_questions rq ON rq.id = raa.question_id
+       JOIN reading_passages rp ON rp.id = rq.passage_id
+      WHERE ra.started_at >= ? AND (? IS NULL OR ra.mode = ?)
+      GROUP BY rp.section_code
+      ORDER BY rp.section_code ASC`
+  )
+  const mockStatsStmt = db.prepare(
+    `SELECT COUNT(*) AS total_sessions,
+            MAX(total_score) AS best_total,
+            AVG(total_score) AS avg_total,
+            AVG(listening_score) AS avg_listening,
+            AVG(reading_score) AS avg_reading
+       FROM mock_exam_sessions
+      WHERE status = 'submitted' AND started_at >= ?`
+  )
 
   /**
    * 连续学习天数：按 date(started_at) 去重，从今天往前数。
@@ -176,6 +242,12 @@ export function createStatsRepository(
         tag: r.tag,
         count: r.count
       }))
+      const wtRow = wtStmt.get(start) as WtStatsRow
+      const readingTotals = readingTotalsStmt.get(start, modeParam, modeParam) as ReadingTotalsRow
+      const readingSecRows = readingSecStmt.all(start, modeParam, modeParam) as ReadingSecRow[]
+      const mockRow = mockStatsStmt.get(start) as MockStatsRow
+      const toReadingSec = (raw: string): ReadingSectionCode =>
+        raw === 'A' || raw === 'B' || raw === 'C1' || raw === 'C2' ? raw : 'C1'
 
       return {
         totalAttempts: totals.total_attempts,
@@ -184,7 +256,63 @@ export function createStatsRepository(
         accuracyTrend,
         sectionAccuracy,
         typeAccuracy,
-        wrongByTag
+        wrongByTag,
+        ...(wtRow.total_submissions > 0
+          ? {
+              writingTranslation: {
+                totalSubmissions: wtRow.total_submissions,
+                writingCount: wtRow.writing_count,
+                translationCount: wtRow.translation_count,
+                avgWritingScore:
+                  wtRow.avg_writing_score !== null
+                    ? Math.round(wtRow.avg_writing_score * 10) / 10
+                    : null,
+                avgTranslationScore:
+                  wtRow.avg_translation_score !== null
+                    ? Math.round(wtRow.avg_translation_score * 10) / 10
+                    : null,
+                totalStudyMs: wtRow.total_study_ms
+              }
+            }
+          : {}),
+        ...(readingTotals.total_attempts > 0
+          ? {
+              reading: {
+                totalAttempts: readingTotals.total_attempts,
+                avgScaledScore:
+                  readingTotals.avg_score !== null
+                    ? Math.round(readingTotals.avg_score * 10) / 10
+                    : null,
+                bestScaledScore:
+                  readingTotals.best_score !== null
+                    ? Math.round(readingTotals.best_score * 10) / 10
+                    : null,
+                totalStudyMs: readingTotals.total_study_ms,
+                sectionAccuracy: readingSecRows.map((r) => ({
+                  code: toReadingSec(r.section_code),
+                  accuracy: accuracy(r.correct, r.total),
+                  total: r.total
+                }))
+              }
+            }
+          : {}),
+        ...(mockRow.total_sessions > 0
+          ? {
+              mockExam: {
+                totalSessions: mockRow.total_sessions,
+                bestTotalScore:
+                  mockRow.best_total !== null ? Math.round(mockRow.best_total * 10) / 10 : null,
+                avgTotalScore:
+                  mockRow.avg_total !== null ? Math.round(mockRow.avg_total * 10) / 10 : null,
+                avgListeningScore:
+                  mockRow.avg_listening !== null
+                    ? Math.round(mockRow.avg_listening * 10) / 10
+                    : null,
+                avgReadingScore:
+                  mockRow.avg_reading !== null ? Math.round(mockRow.avg_reading * 10) / 10 : null
+              }
+            }
+          : {})
       }
     }
   }

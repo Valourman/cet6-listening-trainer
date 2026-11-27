@@ -43,6 +43,34 @@
       "when": 1795613438682,
       "tag": "0005_smart_blackheart",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1795614000000,
+      "tag": "0006_option_learning_aid",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795789420102,
+      "tag": "0007_vocab_wordbooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795789973577,
+      "tag": "0008_reading_module",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795790499702,
+      "tag": "0009_mock_exam",
+      "breakpoints": true
     }
   ]
 }
