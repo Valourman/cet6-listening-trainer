@@ -3,6 +3,7 @@ import { getDb } from '../index'
 
 export interface AiAnalysisRepository {
   find(targetType: string, targetId: number, promptVersion: string, model: string): string | null
+  findAnyModel(targetType: string, targetId: number, promptVersion: string): string | null
   save(
     targetType: string,
     targetId: number,
@@ -27,6 +28,18 @@ export function createAiAnalysisRepository(db: Database.Database): AiAnalysisRep
          WHERE target_type = ? AND target_id = ? AND prompt_version = ? AND model = ?`
         )
         .get(targetType, targetId, promptVersion, model) as { content: string } | undefined
+
+      return row ? row.content : null
+    },
+
+    findAnyModel(targetType: string, targetId: number, promptVersion: string): string | null {
+      const row = db
+        .prepare(
+          `SELECT content FROM ai_analyses
+         WHERE target_type = ? AND target_id = ? AND prompt_version = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`
+        )
+        .get(targetType, targetId, promptVersion) as { content: string } | undefined
 
       return row ? row.content : null
     },
@@ -65,6 +78,7 @@ function repo(): AiAnalysisRepository {
 
 export const aiAnalysisRepo: AiAnalysisRepository = {
   find: (tt, ti, pv, m) => repo().find(tt, ti, pv, m),
+  findAnyModel: (tt, ti, pv) => repo().findAnyModel(tt, ti, pv),
   save: (tt, ti, pv, m, c) => repo().save(tt, ti, pv, m, c),
   clearForTarget: (tt, ti) => repo().clearForTarget(tt, ti)
 }

@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
+import { TOPIC_CODES } from '../../shared/topics'
 import { drillRepo } from '../db/repositories/drill.repository'
 import { guard, ipcFail } from '../utils/errors'
 
@@ -9,6 +10,8 @@ const composeInputSchema = z.object({
   sections: z.array(z.enum(['A', 'B', 'C'])).optional(),
   types: z.array(z.enum(['news', 'long_conversation', 'passage', 'lecture'])).optional(),
   mastered: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
+  topic: z.enum(TOPIC_CODES).optional(),
+  source: z.enum(['wrongbook', 'bank']).optional(),
   count: z.number().int().positive().max(100)
 })
 
@@ -67,4 +70,6 @@ export function registerDrillIpc(): void {
       return drillRepo.listHistory(limit)
     })
   )
+
+  ipcMain.handle(IPC.DRILL_TOPICS, () => guard(() => drillRepo.topicStats()))
 }

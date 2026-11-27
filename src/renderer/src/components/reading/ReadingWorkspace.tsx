@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
+import type {
+  ReadingAttemptResult,
+  ReadingPaperDetail,
+  ReadingPassageDetail,
+  ReadingQuestionDetail,
+  ReadingScope,
+  ReadingSectionCode
+} from '@shared/types/domain'
+import { call } from '../../lib/ipc'
+import { cn } from '../../lib/cn'
+import { PageErrorState, PageLoadingState } from '../layout'
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  Badge,
+  Button,
+  ClockIcon,
+  Surface,
+  toast
+} from '../ui'
+import ReadingAiPanel, { type ReadingAiTrigger } from './ReadingAiPanel'
+import ReadingExamPane from './ReadingExamPane'
+
+interface ReadingWorkspaceProps {
+  paperId: number
+  scope: ReadingScope
+  mode: 'mock' | 'practice'
+  initialAttemptId?: number
+  onBack: () => void
+  onOpenSettings?: () => void
+}
+
+const MOCK_FULL_SEC = 40 * 60
+const SUGGESTED_PACE_LABEL: Record<ReadingScope, string> = {
+  full: '整卷建议 40 分钟（选词 7m · 匹配 13m · 精读 20m）',
+  A: '选词填空建议 7 分钟',
+  B: '长篇匹配建议 13 分钟',
+  C1: '仔细阅读建议 10 分钟',
+  C2: '仔细阅读建议 10 分钟'
+}
+
+interface ReadingTimerHandle {
+  getElapsedMs: () => number
+}
+
+function formatSec(sec: number): string {
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** 独立叶计时器：隔离每秒刷新，避免大篇幅阅读组件重渲染 */
+function ReadingSessionTimer({
+  mode,
+  paused,
+  onTimeout,
+  ref
+}: {
+  mode: 'mock' | 'practice'
+  paused: boolean
+  onTimeout?: () => void
+  ref?: Ref<ReadingTimerHandle>
+}): React.JSX.Element {
+  const [elapsedSec, setElapsedSec] = useState(0)
+  const timeoutFiredRef = useRef(false)
+  const onTimeoutRef = useRef(onTimeout)
+  onTimeoutRef.current = onTimeout
+
+  useEffect(() => {
+    setElapsedSec(0)
+    timeoutFiredRef.current = false
+  }, [mode])
+
+  useEffect(() => {
+    if (paused) return
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => {
+        const next = prev + 1
+        if (mode === 'mock' && next >= MOCK_FULL_SEC && !timeoutFiredRef.current) {
+          timeoutFiredRef.current = true
+          queueMicrotask(() => onTimeoutRef.current?.())
+        }
+        return next
+      })
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [mode, paused])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getElapsedMs: () => elapsedSec * 1000
+    }),
+    [elapsedSec]
+  )
+
+  const remainingSec = Math.max(0, MOCK_FULL_SEC - elapsedSec)
+  const isUrgent = mode === 'mock' && remainingSec <= 300
+
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center gap-2 rounded-ctl border px-3 py-1 font-mono text-fine font-semibold tnum',
+        isUrgent
+          ? 'border-bad/45 bg-bad-soft text-bad'
+          : 'border-line bg-surface-sunken text-ink'
+      )}
+    >
+      {isUrgent ? (
+        <AlertTriangleIcon size="xs" className="text-bad" />
+      ) : (
+        <ClockIcon size="xs" className="text-ink-3" />
+      )}
+      <span className="text-caption font-normal text-ink-3">
+        {mode === 'mock' ? '模考倒计时' : '已用时'}
+      </span>
+      <span>{mode === 'mock' ? formatSec(remainingSec) : formatSec(elapsedSec)}</span>
+    </div>
+  )
+}
+
+export default function ReadingWorkspace({
+  paperId,
+  scope,
+  mode,
+  initialAttemptId,
+  onBack,
+  onOpenSettings
+}: ReadingWorkspaceProps): React.JSX.Element {
+  const [detail, setDetail] = useState<ReadingPaperDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [activeSection, setActiveSection] = useState<ReadingSectionCode>(
+    scope === 'full' ? 'A' : scope
+  )
+  const [answers, setAnswers] = useState<Record<number, string | null>>({})
+  const [flagged, setFlagged] = useState<Record<number, boolean>>({})
+  const [showPosHints, setShowPosHints] = useState(mode === 'practice')
+  const [highlightFocus, setHighlightFocus] = useState(mode === 'practice')
+  const [submitting, setSubmitting] = useState(false)
+  const [result, setResult] = useState<ReadingAttemptResult | null>(null)
+
+  const [aiTrigger, setAiTrigger] = useState<ReadingAiTrigger | null>(null)
+  const aiSeqRef = useRef(0)
+  const timerRef = useRef<ReadingTimerHandle | null>(null)
+  const startedAtRef = useRef<string>(new Date().toISOString())
+
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const paperDetail = await call(() => window.api.reading.getPaper(paperId, scope))
+      setDetail(paperDetail)
+      const firstSec = paperDetail.passages[0]?.sectionCode ?? (scope === 'full' ? 'A' : scope)
+      setActiveSection(firstSec)
+
+      if (initialAttemptId !== undefined) {
+        const res = await call(() => window.api.reading.result(initialAttemptId))
+        setResult(res)
+        const prefilled: Record<number, string | null> = {}
+        for (const it of res.items) prefilled[it.questionId] = it.selectedLabel
+        setAnswers(prefilled)
+      } else {
+        setResult(null)
+        setAnswers({})
+        startedAtRef.current = new Date().toISOString()
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [paperId, scope, initialAttemptId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const allQuestions = useMemo(
+    () => detail?.passages.flatMap((p) => p.questions) ?? [],
+    [detail]
+  )
+  const answeredCount = useMemo(
+    () => allQuestions.filter((q) => Boolean(answers[q.id])).length,
+    [allQuestions, answers]
+  )
+
+  const handleSubmit = useCallback(async () => {
+    if (!detail || submitting || result) return
+    setSubmitting(true)
+    try {
+      const elapsedMs = timerRef.current?.getElapsedMs() ?? 0
+      const submitted = await call(() =>
+        window.api.reading.submit({
+          paperId: detail.paper.id,
+          scope,
+          mode,
+          durationMs: elapsedMs,
+          startedAt: startedAtRef.current,
+          answers: allQuestions.map((q) => ({
+            questionId: q.id,
+            selectedLabel: answers[q.id] ?? null
+          }))
+        })
+      )
+      setResult(submitted)
+      toast.success(
+        `交卷完成！答对 ${submitted.correctCount}/${submitted.totalCount} 题 · 估算 ${submitted.scaledScore.toFixed(1)} / ${submitted.maxScaledScore.toFixed(1)} 分`
+      )
+    } catch (e) {
+      toast.error(`交卷失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }, [detail, submitting, result, scope, mode, allQuestions, answers])
+
+  const openAiQuestion = (passage: ReadingPassageDetail, question: ReadingQuestionDetail): void => {
+    if (!detail) return
+    aiSeqRef.current += 1
+    setAiTrigger({
+      seq: aiSeqRef.current,
+      paperId: detail.paper.id,
+      passageId: passage.id,
+      questionId: question.id,
+      mode: 'question',
+      title: `第 ${question.qNo} 题 AI 同义替换与选项解析`
+    })
+  }
+
+  const openAiCloze = (passage: ReadingPassageDetail, question: ReadingQuestionDetail): void => {
+    if (!detail) return
+    aiSeqRef.current += 1
+    setAiTrigger({
+      seq: aiSeqRef.current,
+      paperId: detail.paper.id,
+      passageId: passage.id,
+      questionId: question.id,
+      mode: 'cloze_grammar',
+      title: `第 ${question.qNo} 空 AI 语法槽位与词性竞争分析`
+    })
+  }
+
+  const openAiLongSentence = (passage: ReadingPassageDetail, sentence: string): void => {
+    if (!detail) return
+    aiSeqRef.current += 1
+    setAiTrigger({
+      seq: aiSeqRef.current,
+      paperId: detail.paper.id,
+      passageId: passage.id,
+      mode: 'long_sentence',
+      title: 'AI 长难句语法拆解与顺译',
+      selectedText: sentence
+    })
+  }
+
+  if (error) {
+    return (
+      <PageErrorState
+        title="加载阅读试卷失败"
+        message={error}
+        onRetry={() => void load()}
+        onBack={onBack}
+        backLabel="返回阅读题库"
+      />
+    )
+  }
+
+  if (!detail) {
+    return <PageLoadingState title="正在加载四六级阅读双栏工作台…" />
+  }
+
+  const isMockRunning = mode === 'mock' && !result
+
+  return (
+    <div className="space-y-4">
+      {/* 顶部控制栏 */}
+      <Surface elevation="raised" padding="sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              size="sm"
+              variant="subtle"
+              leftIcon={<ArrowLeftIcon size="sm" />}
+              onClick={onBack}
+            >
+              返回题库
+            </Button>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 tabIndex={-1} className="text-title font-semibold text-ink focus:outline-none">
+                  {detail.paper.title}
+                </h1>
+                <Badge tone={mode === 'mock' ? 'brand' : 'neutral'}>
+                  {mode === 'mock' ? '限时模考' : '精练复盘'}
+                </Badge>
+              </div>
+              <p className="text-caption text-ink-3">{SUGGESTED_PACE_LABEL[scope]}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!isMockRunning && (
+              <>
+                <Button
+                  size="xs"
+                  variant={showPosHints ? 'primary' : 'outline'}
+                  onClick={() => setShowPosHints((v) => !v)}
+                >
+                  词性透视 {showPosHints ? '开' : '关'}
+                </Button>
+                <Button
+                  size="xs"
+                  variant={highlightFocus ? 'primary' : 'outline'}
+                  onClick={() => setHighlightFocus((v) => !v)}
+                >
+                  差异焦点 {highlightFocus ? '开' : '关'}
+                </Button>
+              </>
+            )}
+
+            {!result && (
+              <ReadingSessionTimer
+                ref={timerRef}
+                mode={mode}
+                paused={Boolean(result)}
+                onTimeout={() => {
+                  if (mode === 'mock' && !result) {
+                    toast.info('40 分钟模考时间到，正在自动交卷…')
+                    void handleSubmit()
+                  }
+                }}
+              />
+            )}
+
+            {!result && (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={submitting}
+                onClick={() => void handleSubmit()}
+              >
+                交卷判分 ({answeredCount}/{allQuestions.length})
+              </Button>
+            )}
+          </div>
+        </div>
+      </Surface>
+
+      {/* 交卷成绩汇总条 */}
+      {result && (
+        <Surface elevation="raised" padding="md" className="rise-subtle">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-baseline gap-4">
+              <div>
+                <span className="block text-caption text-ink-3">阅读估算得分</span>
+                <span className="tnum font-display text-display font-semibold text-accent">
+                  {result.scaledScore.toFixed(1)}
+                </span>
+                <span className="ml-1 font-mono text-fine text-ink-3">
+                  / {result.maxScaledScore.toFixed(1)}
+                </span>
+              </div>
+              <div className="border-l border-line pl-4">
+                <span className="block text-caption text-ink-3">答对题数</span>
+                <span className="tnum font-mono text-heading font-semibold text-ink">
+                  {result.correctCount} / {result.totalCount}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {result.sectionStats.map((sec) => (
+                <div
+                  key={sec.code}
+                  className="rounded-ctl border border-line bg-surface-sunken/70 px-3 py-1.5 text-caption"
+                >
+                  <span className="font-semibold text-ink">Section {sec.code}：</span>
+                  <span className="tnum font-mono text-ink-2">
+                    {sec.correct}/{sec.total} 题 ({sec.earnedScore.toFixed(1)}/{sec.maxScore.toFixed(1)}分)
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </Surface>
+      )}
+
+      {/* 核心可复用桌面双栏作答/复盘面板 */}
+      <ReadingExamPane
+        passages={detail.passages}
+        activeSection={activeSection}
+        onChangeSection={setActiveSection}
+        answers={answers}
+        onSelectAnswer={(qId, lbl) => setAnswers((prev) => ({ ...prev, [qId]: lbl }))}
+        readonly={Boolean(result)}
+        examStrictMode={isMockRunning}
+        showPosHints={showPosHints}
+        highlightOptionFocus={highlightFocus}
+        resultItems={result?.items}
+        flaggedQuestions={flagged}
+        onToggleFlag={(qId) => setFlagged((prev) => ({ ...prev, [qId]: !prev[qId] }))}
+        onAskAiQuestion={openAiQuestion}
+        onAskAiCloze={openAiCloze}
+        onAskAiLongSentence={openAiLongSentence}
+      />
+
+      <ReadingAiPanel
+        trigger={aiTrigger}
+        onClose={() => setAiTrigger(null)}
+        onOpenSettings={onOpenSettings}
+      />
+    </div>
+  )
+}

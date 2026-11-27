@@ -27,9 +27,28 @@ import {
 const SECTIONS: SectionCode[] = ['A', 'B', 'C']
 const ATTEMPT_SUBMITTED = 'submitted'
 
+export interface OptionsScanSource {
+  questions: Array<{ id: number; qNo: number; section: SectionCode }>
+  optionsByQuestion: Map<number, Array<{ label: string; content: string }>>
+}
+
+export interface SectionPreviewSource {
+  title: string
+  level: string
+  questions: Array<{
+    id: number
+    qNo: number
+    type: string
+    stem: string | null
+    options: Array<{ label: string; content: string }>
+  }>
+}
+
 export interface PaperRepository {
   list(): PaperSummary[]
   findDetail(paperId: number): PaperDetail | null
+  getOptionsScanSource(paperId: number): OptionsScanSource | null
+  getSectionPreviewSource(paperId: number, section: SectionCode): SectionPreviewSource | null
   upsert(input: PaperUpsertInput): number
   remove(paperId: number): void
 }
@@ -275,6 +294,54 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
       return { paper: toSummary(paperRow), audio, sections }
     },
 
+    getOptionsScanSource(paperId: number): OptionsScanSource | null {
+      const paperRow = findStmt.get(paperId) as PaperListRow | undefined
+      if (!paperRow) return null
+
+      const questions = (questionsStmt.all(paperId) as QuestionRow[]).map((q) => ({
+        id: q.id,
+        qNo: q.q_no,
+        section: toSection(q.section)
+      }))
+
+      const optionsByQuestion = new Map<number, Array<{ label: string; content: string }>>()
+      for (const row of optionsStmt.all(paperId) as OptionRow[]) {
+        const bucket = optionsByQuestion.get(row.question_id)
+        if (bucket) bucket.push({ label: row.label, content: row.content })
+        else optionsByQuestion.set(row.question_id, [{ label: row.label, content: row.content }])
+      }
+
+      return { questions, optionsByQuestion }
+    },
+
+    getSectionPreviewSource(paperId: number, section: SectionCode): SectionPreviewSource | null {
+      const paperRow = findStmt.get(paperId) as PaperListRow | undefined
+      if (!paperRow) return null
+
+      const optionsByQuestion = new Map<number, Array<{ label: string; content: string }>>()
+      for (const row of optionsStmt.all(paperId) as OptionRow[]) {
+        const bucket = optionsByQuestion.get(row.question_id)
+        if (bucket) bucket.push({ label: row.label, content: row.content })
+        else optionsByQuestion.set(row.question_id, [{ label: row.label, content: row.content }])
+      }
+
+      const questions = (questionsStmt.all(paperId) as QuestionRow[])
+        .filter((q) => toSection(q.section) === section)
+        .map((q) => ({
+          id: q.id,
+          qNo: q.q_no,
+          type: q.type,
+          stem: q.stem,
+          options: optionsByQuestion.get(q.id) ?? []
+        }))
+
+      return {
+        title: paperRow.title,
+        level: paperRow.level || 'CET6',
+        questions
+      }
+    },
+
     upsert(input: PaperUpsertInput): number {
       const now = new Date().toISOString()
       const setNo = input.paper.setNo ?? 1
@@ -414,6 +481,8 @@ function repo(): PaperRepository {
 export const paperRepo: PaperRepository = {
   list: () => repo().list(),
   findDetail: (paperId) => repo().findDetail(paperId),
+  getOptionsScanSource: (paperId) => repo().getOptionsScanSource(paperId),
+  getSectionPreviewSource: (paperId, section) => repo().getSectionPreviewSource(paperId, section),
   upsert: (input) => repo().upsert(input),
   remove: (paperId) => repo().remove(paperId)
 }

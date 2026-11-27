@@ -1,53 +1,101 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import type {
   DrillComposeResult,
   DrillItem,
   DrillSubmitResult,
   OptionLabel,
+  QuestionType,
   SectionCode
 } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
+import { formatClock } from '../lib/format'
 import { playerEngine } from '../lib/player-engine'
+import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import { runViewTransition } from '../lib/view-transition'
 import { usePlayerStore } from '../stores/player.store'
 import Waveform from '../components/player/Waveform'
-import { Badge, Button } from '../components/ui'
+import AiExplanation from '../components/ai/AiExplanation'
+import LookupableText, { isRecentWordLookupInteraction } from '../components/vocab/LookupableText'
+import { ContentContainer } from '../components/layout'
+import {
+  AlertCircleIcon,
+  Badge,
+  Button,
+  CheckCircleIcon,
+  ChevronLeftIcon,
+  Dialog,
+  Divider,
+  EmptyState,
+  InlineAlert,
+  Kbd,
+  PauseIcon,
+  PlayIcon,
+  ProgressRing,
+  SectionLabel,
+  Surface
+} from '../components/ui'
 
 interface DrillPageProps {
   initialDrill: DrillComposeResult
   onExit: () => void
   onRestart: () => void
+  onOpenSettings?: () => void
 }
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
 
 const SECTION_BADGES: Record<
   SectionCode,
-  { label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
+  { code: string; label: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
 > = {
-  A: { label: 'Section A · 长对话', tone: 'sectionA' },
-  B: { label: 'Section B · 听力篇章', tone: 'sectionB' },
-  C: { label: 'Section C · 讲座讲话', tone: 'sectionC' }
+  A: { code: '01 · SECTION A', label: 'Section A', tone: 'sectionA' },
+  B: { code: '02 · SECTION B', label: 'Section B', tone: 'sectionB' },
+  C: { code: '03 · SECTION C', label: 'Section C', tone: 'sectionC' }
+}
+
+const TYPE_LABELS: Record<QuestionType, string> = {
+  news: '新闻报道',
+  long_conversation: '长对话',
+  passage: '听力篇章',
+  lecture: '讲座讲话'
+}
+
+/** 隔离 currentTimeMs 订阅到末端叶组件，严禁 DrillPage 主体按帧重渲染 */
+function DrillTimeCode(): React.JSX.Element {
+  const currentTimeMs = usePlayerStore((s) => s.currentTimeMs)
+  const durationMs = usePlayerStore((s) => s.durationMs)
+
+  return (
+    <span className="tnum font-mono text-fine text-ink-2">
+      <span>{formatClock(currentTimeMs)}</span>
+      <span className="mx-1 text-ink-3">/</span>
+      <span className="text-ink-3">{formatClock(durationMs)}</span>
+    </span>
+  )
 }
 
 export default function DrillPage({
   initialDrill,
   onExit,
-  onRestart
+  onRestart,
+  onOpenSettings
 }: DrillPageProps): React.JSX.Element {
   const [items] = useState<DrillItem[]>(initialDrill.items)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [userAnswers, setUserAnswers] = useState<Record<number, OptionLabel>>({})
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [audioError, setAudioError] = useState<string | null>(null)
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false)
   const [result, setResult] = useState<DrillSubmitResult | null>(null)
 
   const playing = usePlayerStore((s) => s.playing)
-
   const currentItem: DrillItem | undefined = items[currentIndex]
 
-  // 挂载/卸载及切题时重置播放器状态，防止真题页残留 A-B 循环/倍速或上一题时间戳污染
+  // 挂载/卸载及切题时重置播放器状态与音频报错，防止上一题状态污染
   useEffect(() => {
+    setAudioError(null)
     usePlayerStore.getState().reset()
     return () => {
       usePlayerStore.getState().reset()
@@ -80,28 +128,22 @@ export default function DrillPage({
     return () => unsub()
   }, [currentItem])
 
-  // 键盘快捷键监听：A/B/C/D 选择，← / → 翻题，空格播放/暂停
+  // 键盘快捷键监听：A/B/C/D 选择，←/J 上一题，→/K 下一题，空格播放/暂停
   useEffect(() => {
     if (result) return // 结果态不响应答题快捷键
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
-      const target = event.target as HTMLElement | null
-      if (target) {
-        const tag = target.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return
-        }
-      }
+      if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
+      if (isTextInputTarget(event.target)) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
 
       const key = event.key
-      if (key === 'ArrowLeft') {
+      if (key === 'ArrowLeft' || key === 'j' || key === 'J') {
         event.preventDefault()
         setCurrentIndex((prev) => Math.max(0, prev - 1))
         return
       }
-      if (key === 'ArrowRight') {
+      if (key === 'ArrowRight' || key === 'k' || key === 'K') {
         event.preventDefault()
         setCurrentIndex((prev) => Math.min(items.length - 1, prev + 1))
         return
@@ -146,7 +188,10 @@ export default function DrillPage({
         }))
       }
       const res = await call(() => window.api.drill.submit(payload))
-      setResult(res)
+      runViewTransition({
+        kind: 'push',
+        update: () => setResult(res)
+      })
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : '交卷失败，请重试')
     } finally {
@@ -154,174 +199,236 @@ export default function DrillPage({
     }
   }
 
-  // 退出确认
-  const handleExitConfirm = (): void => {
+  const handleExitRequest = (): void => {
     if (result || Object.keys(userAnswers).length === 0) {
       onExit()
       return
     }
-    if (window.confirm('确定要退出练习吗？未交卷的进度将不会保存。')) {
-      onExit()
-    }
+    setConfirmExitOpen(true)
   }
 
-  // ---- 结果态 ----
+  // ---- 结果态（对齐 ResultPage 编辑式成绩单） ----
   if (result) {
-    const accuracy = Math.round((result.correct / (result.total || 1)) * 100)
+    const total = result.total || 1
+    const accuracy = Math.round((result.correct / total) * 100)
     const perQuestionMap = new Map(result.perQuestion.map((q) => [q.questionId, q]))
 
     return (
-      <div className="mx-auto max-w-3xl px-6 py-8 animate-fade-in">
-        {/* 顶部总分 */}
-        <div className="rounded-card border border-line bg-surface p-6 shadow-card text-center">
-          <Badge
-            tone={result.correct >= result.total * 0.6 ? 'brand' : 'bad'}
-            className="text-[12px] px-3 py-1"
-          >
-            练习完成 · 掌握度已同步
-          </Badge>
-          <div className="mt-4 flex items-baseline justify-center gap-2">
-            <span className="text-[44px] font-bold text-ink tnum">{result.correct}</span>
-            <span className="text-[18px] text-ink-3 tnum">/ {result.total} 题正确</span>
-          </div>
-          <p className="mt-1 text-[13px] text-ink-3">
-            正确率 {accuracy}% · 答对题目已提升掌握度，答错题目已重置掌握度并累加错次
-          </p>
+      <ContentContainer width="narrow" className="rise py-4">
+        <Surface elevation="raised" padding="none" className="border-line-strong p-2.5 sm:p-3">
+          <div className="rounded-ctl border border-line px-5 py-6 sm:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3 font-mono text-caption tracking-wider text-ink-3 uppercase">
+              <span>Adaptive Drill Report</span>
+              <span className="tnum">共 {result.total} 题 · 掌握度已同步</span>
+            </div>
 
-          <div className="mt-6 flex items-center justify-center gap-3 border-t border-line/60 pt-5">
-            <Button variant="ghost" onClick={onExit}>
-              返回错题本
-            </Button>
-            <Button variant="primary" onClick={onRestart}>
-              再练一次
-            </Button>
+            <div className="mt-6 flex flex-col items-center gap-4 text-center sm:flex-row sm:justify-center sm:gap-8 sm:text-left">
+              <ProgressRing
+                value={result.correct}
+                max={total}
+                size="lg"
+                tone={accuracy >= 70 ? 'ok' : accuracy >= 40 ? 'warn' : 'bad'}
+                label="自适应组卷正确率"
+                valueText={`${accuracy}%`}
+              />
+
+              <div>
+                <Badge tone={accuracy >= 60 ? 'ok' : 'warn'}>练习完成 · 掌握度已同步</Badge>
+                <div className="mt-2 flex items-baseline justify-center gap-2 sm:justify-start">
+                  <span className="tnum font-display text-display-xl leading-none text-ink">
+                    {result.correct}
+                  </span>
+                  <span className="tnum font-mono text-heading text-ink-3">
+                    / {result.total}
+                  </span>
+                  <span className="font-sans text-body text-ink-3">题正确</span>
+                </div>
+                <p className="mt-1.5 text-fine text-ink-3">
+                  答对题目已提升掌握度，答错题目已重置掌握度并累加错次
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3 border-t border-line pt-5">
+              <Button variant="subtle" onClick={onExit}>
+                返回列表
+              </Button>
+              <Button variant="primary" onClick={onRestart}>
+                再练一次
+              </Button>
+            </div>
           </div>
-        </div>
+        </Surface>
 
         {/* 逐题对错明细 */}
         <div className="mt-6 space-y-3">
-          <h3 className="text-[14px] font-medium text-ink px-1">作答明细</h3>
+          <SectionLabel index="01" ruled>
+            作答明细
+          </SectionLabel>
+
           {items.map((item, idx) => {
             const qResult = perQuestionMap.get(item.questionId)
             const isCorrect = qResult?.isCorrect ?? false
             const answerLabel = qResult?.answerLabel ?? ''
             const selectedLabel = userAnswers[item.questionId] ?? null
+            const sec = SECTION_BADGES[item.section]
 
             return (
               <div
                 key={item.questionId}
-                className={cn(
-                  'rounded-card border p-4 transition-all bg-surface',
-                  isCorrect ? 'border-line' : 'border-bad/30 bg-bad-soft/10'
-                )}
+                className="rise-stagger"
+                style={{ '--stagger-i': idx } as CSSProperties}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[14px] font-semibold text-ink">第 {idx + 1} 题</span>
-                      <span className="text-[12px] text-ink-3">
-                        （{item.paperTitle} 第 {item.qNo} 题）
-                      </span>
-                      <Badge tone={SECTION_BADGES[item.section].tone}>
-                        {SECTION_BADGES[item.section].label}
-                      </Badge>
-                    </div>
-                    {item.stem && (
-                      <p className="mt-2 text-[13px] text-ink-2 leading-relaxed">{item.stem}</p>
-                    )}
-                  </div>
-
-                  <span
-                    className={cn(
-                      'shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium',
-                      isCorrect ? 'bg-ok-soft text-ok' : 'bg-bad-soft text-bad'
-                    )}
-                  >
-                    {isCorrect ? '答对' : '答错'}
-                  </span>
-                </div>
-
-                <div className="mt-3 grid grid-cols-2 gap-2 text-[12px] rounded-ctl bg-surface-sunken/60 p-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-ink-4">你的作答：</span>
-                    <span
-                      className={cn(
-                        'font-bold',
-                        !selectedLabel ? 'text-ink-4' : isCorrect ? 'text-ok' : 'text-bad'
-                      )}
-                    >
-                      {selectedLabel || '未作答'}
+                <Surface
+                  elevation="raised"
+                  padding="none"
+                  className={cn(!isCorrect && 'border-bad/40')}
+                >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="tnum font-mono text-body font-semibold text-ink">
+                      #{String(idx + 1).padStart(2, '0')}
                     </span>
+                    <span className="text-fine text-ink-2">
+                      {item.paperTitle} · 第 {item.qNo} 题
+                    </span>
+                    <Badge tone={sec.tone}>
+                      {sec.label} · {TYPE_LABELS[item.type]}
+                    </Badge>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-ink-4">正确答案：</span>
-                    <span className="font-bold text-ok">{answerLabel}</span>
-                  </div>
+
+                  <Badge tone={isCorrect ? 'ok' : 'bad'} className="gap-1">
+                    {isCorrect ? (
+                      <>
+                        <CheckCircleIcon size="xs" />
+                        <span>答对</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircleIcon size="xs" />
+                        <span>答错</span>
+                      </>
+                    )}
+                  </Badge>
                 </div>
 
-                {/* 选项明细 */}
-                <div className="mt-3 space-y-1 text-[12px]">
-                  {item.options.map((opt) => (
-                    <div
-                      key={opt.label}
-                      className={cn(
-                        'flex items-start gap-2 rounded px-2 py-1',
-                        opt.label === answerLabel
-                          ? 'bg-ok-soft/60 font-medium text-ok'
-                          : opt.label === selectedLabel && !isCorrect
-                            ? 'bg-bad-soft/60 text-bad'
-                            : 'text-ink-3'
-                      )}
+                <div className="space-y-4 px-5 py-4">
+                  {item.stem && (
+                    <p
+                      lang="en"
+                      className="selectable max-w-[68ch] text-reading leading-[1.68] text-ink"
                     >
-                      <span className="w-4 font-semibold">{opt.label}.</span>
-                      <span className="flex-1">{opt.content}</span>
+                      {item.stem}
+                    </p>
+                  )}
+
+                  {/* 双栏：你的作答 vs 正确答案 */}
+                  <div className="grid grid-cols-1 gap-3 border-y border-line py-3 sm:grid-cols-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-caption text-ink-3">你的作答：</span>
+                      <span
+                        className={cn(
+                          'font-mono text-fine font-semibold',
+                          !selectedLabel ? 'text-ink-3' : isCorrect ? 'text-ok' : 'text-bad'
+                        )}
+                      >
+                        {selectedLabel || '未作答'}
+                      </span>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-2 sm:border-l sm:border-line sm:pl-4">
+                      <span className="text-caption text-ink-3">正确答案：</span>
+                      <span className="font-mono text-fine font-semibold text-ok">
+                        {answerLabel}
+                      </span>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-1.5">
+                    {item.options.map((opt) => {
+                      const isRightOpt = opt.label === answerLabel
+                      const isWrongPicked = opt.label === selectedLabel && !isCorrect
+                      return (
+                        <li
+                          key={opt.label}
+                          className={cn(
+                            'flex items-start gap-2.5 rounded-ctl border px-3 py-2 text-fine',
+                            isRightOpt
+                              ? 'border-ok/40 bg-ok-soft text-ok'
+                              : isWrongPicked
+                                ? 'border-bad/40 bg-bad-soft text-bad'
+                                : 'border-line bg-surface-sunken/40 text-ink-2'
+                          )}
+                        >
+                          <span className="font-mono font-semibold">{opt.label}.</span>
+                          <LookupableText
+                            text={opt.content}
+                            questionId={item.questionId}
+                            clickLookup
+                            className="max-w-[68ch] flex-1 text-reading leading-[1.68]"
+                          />
+                        </li>
+                      )
+                    })}
+                  </ul>
+
+                  <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
                 </div>
+                </Surface>
               </div>
             )
           })}
         </div>
-      </div>
+      </ContentContainer>
     )
   }
 
-  // ---- 作答态 ----
+  // ---- 空题兜底 ----
   if (!currentItem) {
     return (
-      <div className="flex flex-col items-center justify-center py-20">
-        <p className="text-[13px] text-ink-3">无作答题目</p>
-        <Button variant="ghost" onClick={onExit} className="mt-4">
-          返回错题本
-        </Button>
-      </div>
+      <ContentContainer width="narrow" className="py-8">
+        <EmptyState
+          title="无作答题目"
+          hint="当前组卷没有可用题目，请返回重新配置。"
+          action={
+            <Button variant="primary" onClick={onExit}>
+              返回列表
+            </Button>
+          }
+        />
+      </ContentContainer>
     )
   }
 
   const selected = userAnswers[currentItem.questionId] ?? null
   const isLast = currentIndex === items.length - 1
+  const sectionMeta = SECTION_BADGES[currentItem.section]
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-6 animate-fade-in">
+    <ContentContainer width="narrow" className="rise py-2">
       {/* 顶部导航与进度 */}
-      <div className="flex items-center justify-between border-b border-line pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={handleExitConfirm}>
+          <Button
+            variant="ghost"
+            size="sm"
+            leftIcon={<ChevronLeftIcon size="sm" />}
+            onClick={handleExitRequest}
+          >
             退出练习
           </Button>
-          <div className="h-4 w-px bg-line" />
-          <span className="text-[13px] font-medium text-ink">自适应组卷</span>
+          <Divider orientation="vertical" className="h-4" />
+          <h1 tabIndex={-1} className="text-title font-semibold text-ink focus:outline-none">
+            自适应组卷
+          </h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-[13px] font-bold text-ink tnum">
-            第 {currentIndex + 1} / {items.length} 题
-          </span>
-        </div>
-      </div>
+        <span className="tnum font-mono text-body font-semibold text-ink">
+          第 {currentIndex + 1} / {items.length} 题
+        </span>
+      </header>
 
-      {/* 题号进度指示点 */}
-      <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+      {/* 题号进度指示条（点击可跳题，热区满足 min-h-6） */}
+      <div className="mt-3 flex gap-1.5 overflow-x-auto py-1" role="group" aria-label="题目进度">
         {items.map((item, idx) => {
           const isDone = Boolean(userAnswers[item.questionId])
           const isCurrent = idx === currentIndex
@@ -330,164 +437,243 @@ export default function DrillPage({
               key={item.questionId}
               type="button"
               onClick={() => setCurrentIndex(idx)}
-              className={cn(
-                'h-2 flex-1 min-w-[20px] rounded-full transition-all',
-                isCurrent
-                  ? 'bg-brand-600 ring-2 ring-brand-300'
-                  : isDone
-                    ? 'bg-brand-300 hover:bg-brand-400'
-                    : 'bg-line hover:bg-ink-4'
-              )}
+              aria-current={isCurrent ? 'step' : undefined}
+              aria-label={`跳至第 ${idx + 1} 题`}
               title={`第 ${idx + 1} 题`}
-            />
+              className="group flex min-h-6 min-w-5 flex-1 items-center py-1"
+            >
+              <span
+                className={cn(
+                  'block h-2 w-full rounded-pill transition-colors',
+                  isCurrent
+                    ? 'bg-accent'
+                    : isDone
+                      ? 'bg-accent/45 group-hover:bg-accent/70'
+                      : 'bg-line group-hover:bg-line-strong'
+                )}
+              />
+            </button>
           )
         })}
       </div>
 
       {/* 音频播放区域 */}
-      <div className="mt-5 rounded-card border border-line bg-surface p-4 shadow-card">
+      <Surface elevation="raised" padding="md" className="mt-3">
         {currentItem.audioUrl ? (
           <div>
-            <div className="mb-2 flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
                   size="sm"
                   variant="primary"
+                  leftIcon={playing ? <PauseIcon size="sm" /> : <PlayIcon size="sm" />}
                   onClick={handleTogglePlay}
-                  className="px-3"
                 >
-                  {playing ? '暂停' : '播放音频'}
+                  {playing ? '暂停音频' : '播放音频'}
                 </Button>
-                <span className="text-[11px] text-ink-4">（按空格键播放/暂停）</span>
+                <DrillTimeCode />
+                <span className="hidden items-center gap-1 text-caption text-ink-3 sm:inline-flex">
+                  <Kbd>Space</Kbd> 播放 / 暂停
+                </span>
               </div>
-              <span className="text-[11px] text-ink-3 truncate max-w-xs">
+              <span className="max-w-xs truncate text-caption text-ink-3">
                 {currentItem.paperTitle}
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-ctl bg-surface-sunken/40">
+            <div className="overflow-hidden rounded-ctl border border-line bg-surface-sunken px-2 py-1">
               <Waveform
                 key={currentItem.questionId}
                 url={currentItem.audioUrl}
                 peaks={null}
                 knownDurationMs={0}
-                onError={() => {
-                  // 音频加载错误降级
+                onError={(message) => {
+                  setAudioError(message || '音频文件解码或读取失败，请检查素材目录后重试')
                 }}
                 onReady={() => {
+                  setAudioError(null)
                   usePlayerStore.getState().seek(currentItem.audioStartMs ?? 0)
                 }}
               />
             </div>
+
+            {audioError && (
+              <InlineAlert tone="bad" className="mt-3">
+                音频加载失败：{audioError}（可继续基于题干与选项纯文本作答）
+              </InlineAlert>
+            )}
           </div>
         ) : (
-          <div className="flex items-center justify-center gap-2 py-4 text-[12px] text-ink-3">
-            <span className="rounded bg-surface-sunken px-2 py-1 text-ink-4">提示</span>
+          <InlineAlert tone="warn">
             本题所属试卷音频文件未找到，已降级为纯文本作答模式。
-          </div>
+          </InlineAlert>
         )}
-      </div>
+      </Surface>
 
-      {/* 题目卡片 */}
-      <div className="mt-5 rounded-card border border-line bg-surface p-6 shadow-card">
-        <div className="flex items-center justify-between gap-3 border-b border-line pb-3">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-[14px] font-bold text-ink">Q{currentItem.qNo}</span>
-            <Badge tone={SECTION_BADGES[currentItem.section].tone}>
-              {SECTION_BADGES[currentItem.section].label}
-            </Badge>
-            {currentItem.tags.map((t) => (
-              <span
-                key={t}
-                className="rounded-full bg-surface-sunken px-2 py-0.5 text-[11px] text-ink-3"
-              >
-                {t}
+      {/* 题目卡片（视觉对齐 QuestionCard.tsx，切题时克制滑入） */}
+      <Surface elevation="raised" padding="none" className="mt-4">
+        <div key={currentItem.questionId} className="card-slide-in">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2">
+              <span className="tnum font-display text-display leading-none text-ink">
+                {String(currentIndex + 1).padStart(2, '0')}
               </span>
-            ))}
+              <span className="tnum font-mono text-caption text-ink-3">
+                / {items.length} · {sectionMeta.code}
+              </span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <Badge tone={sectionMeta.tone}>{TYPE_LABELS[currentItem.type]}</Badge>
+              {currentItem.tags.map((t) => (
+                <Badge key={t} tone="neutral">
+                  {t}
+                </Badge>
+              ))}
+            </div>
           </div>
-          <span className="text-[11px] text-ink-4 shrink-0">{currentItem.paperTitle}</span>
+
+          <span className="tnum shrink-0 font-mono text-caption text-ink-3">
+            {currentItem.paperTitle} · 第 {currentItem.qNo} 题
+          </span>
         </div>
 
-        {/* 题干 */}
-        <div className="mt-4">
+        <div className="px-5 py-4">
           {currentItem.stem ? (
-            <p className="text-[14px] leading-relaxed text-ink selectable">{currentItem.stem}</p>
-          ) : (
-            <p className="rounded-ctl bg-surface-sunken px-3 py-2 text-[12px] text-ink-3">
-              本题题干在音频中朗读
+            <p
+              lang="en"
+              className="selectable max-w-[68ch] text-reading leading-[1.68] text-ink"
+            >
+              {currentItem.stem}
             </p>
+          ) : (
+            <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
+              题干将在音频中朗读，试卷只展示选项（点击选项或按键盘 A–D 作答）
+            </p>
+          )}
+
+          <ul role="radiogroup" aria-label={`第 ${currentItem.qNo} 题选项`} className="mt-4 space-y-2">
+            {currentItem.options.map((option) => {
+              const isSelected = selected === option.label
+              const handleRowClick = (): void => {
+                const selText = window.getSelection()?.toString().trim()
+                if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
+                  return
+                }
+                selectAnswer(option.label as OptionLabel)
+              }
+              return (
+                <li key={option.label}>
+                  <div
+                    role="radio"
+                    tabIndex={0}
+                    aria-checked={isSelected}
+                    onClick={handleRowClick}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        selectAnswer(option.label as OptionLabel)
+                      }
+                    }}
+                    className={cn(
+                      'flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
+                      isSelected
+                        ? 'border-accent bg-accent-soft text-ink'
+                        : 'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm border font-mono text-caption font-semibold transition-colors',
+                        isSelected
+                          ? 'border-accent bg-accent text-accent-ink'
+                          : 'border-line-strong bg-surface text-ink-2'
+                      )}
+                    >
+                      {option.label}
+                    </span>
+                    <LookupableText
+                      text={option.content}
+                      questionId={currentItem.questionId}
+                      clickLookup
+                      className={cn(
+                        'max-w-[68ch] flex-1 text-reading leading-[1.68]',
+                        isSelected ? 'font-medium text-ink' : 'text-ink-2'
+                      )}
+                    />
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+
+          {submitError && (
+            <InlineAlert tone="bad" className="mt-4">
+              {submitError}
+            </InlineAlert>
           )}
         </div>
 
-        {/* 选项列表 */}
-        <div className="mt-5 space-y-2.5">
-          {currentItem.options.map((option) => {
-            const isSelected = selected === option.label
-            return (
-              <button
-                key={option.label}
-                type="button"
-                onClick={() => selectAnswer(option.label as OptionLabel)}
-                className={cn(
-                  'flex w-full items-start gap-3 rounded-ctl border p-3.5 text-left transition-all',
-                  isSelected
-                    ? 'border-brand-500 bg-brand-50 shadow-sm ring-1 ring-brand-300'
-                    : 'border-line bg-surface hover:border-brand-200 hover:bg-surface-sunken/40'
-                )}
-              >
-                <span
-                  className={cn(
-                    'flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold',
-                    isSelected
-                      ? 'bg-brand-600 text-white shadow-xs'
-                      : 'border border-line bg-surface-sunken text-ink-2'
-                  )}
-                >
-                  {option.label}
-                </span>
-                <span
-                  className={cn(
-                    'text-[13px] leading-normal pt-0.5',
-                    isSelected ? 'text-ink font-medium' : 'text-ink-2'
-                  )}
-                >
-                  {option.content}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-
-        {submitError && (
-          <div className="mt-4 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] text-bad">
-            {submitError}
-          </div>
-        )}
-
-        {/* 翻题与交卷操作 */}
-        <div className="mt-6 flex items-center justify-between border-t border-line/60 pt-4">
+        <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3">
           <Button
-            variant="ghost"
+            variant="subtle"
+            size="sm"
             onClick={() => setCurrentIndex((prev) => Math.max(0, prev - 1))}
             disabled={currentIndex === 0 || submitting}
           >
-            上一题
+            <span>上一题</span>
+            <Kbd>← / J</Kbd>
           </Button>
 
           {isLast ? (
-            <Button variant="primary" onClick={handleSubmit} disabled={submitting}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleSubmit()}
+              loading={submitting}
+            >
               {submitting ? '正在交卷…' : '交卷结算'}
             </Button>
           ) : (
             <Button
               variant="primary"
+              size="sm"
               onClick={() => setCurrentIndex((prev) => Math.min(items.length - 1, prev + 1))}
             >
-              下一题
+              <span>下一题</span>
+              <Kbd>→ / K</Kbd>
             </Button>
           )}
         </div>
-      </div>
-    </div>
+        </div>
+      </Surface>
+
+      {/* 退出确认原生 Dialog（替代 window.confirm） */}
+      <Dialog
+        open={confirmExitOpen}
+        onClose={() => setConfirmExitOpen(false)}
+        size="sm"
+        title="退出自适应组卷"
+        description="当前组卷尚有未交卷的作答进度，退出后本轮作答记录不会保存。"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmExitOpen(false)} autoFocus>
+              继续作答
+            </Button>
+            <Button variant="danger" onClick={onExit}>
+              确认退出
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine text-ink-2">
+          你已作答{' '}
+          <span className="tnum font-mono font-semibold text-ink">
+            {Object.keys(userAnswers).length} / {items.length}
+          </span>{' '}
+          题，确定要放弃本轮练习并返回吗？
+        </p>
+      </Dialog>
+    </ContentContainer>
   )
 }

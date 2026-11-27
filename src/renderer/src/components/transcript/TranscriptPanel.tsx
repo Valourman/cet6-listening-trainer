@@ -1,12 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SectionCode, SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
 import { useSettingsStore } from '../../stores/settings.store'
 import { playerEngine } from '../../lib/player-engine'
 import { pickActiveSentenceId } from './pickActiveSentence'
-import { Badge, Button, Card } from '../ui'
+import {
+  ArrowRightIcon,
+  Badge,
+  Button,
+  ChevronDownIcon,
+  HeadphonesIcon,
+  LockIcon,
+  PenLineIcon,
+  SparklesIcon,
+  Surface
+} from '../ui'
 import { cn } from '../../lib/cn'
-import WordLookupPopover from '../vocab/WordLookupPopover'
+import WordLookupPopover, { type AnchorRect } from '../vocab/WordLookupPopover'
 import AiTranscriptAnalysis from '../ai/AiTranscriptAnalysis'
 import DictationRow from './DictationRow'
 import DictationSectionSummary from './DictationSectionSummary'
@@ -16,23 +26,21 @@ import { resolveSpeaker } from './speaker'
 
 /** 用户手动滚动后，自动滚动让位多久（毫秒） */
 const USER_SCROLL_PAUSE_MS = 3000
+const GOLDEN_SCROLL_RATIO = 0.37
 
-/**
- * 考试说明句：每套开头都有 5–7 句（"College English Test, Band 6…"、"In this section…"、
- * "Then mark the corresponding letter…"）。音频里确实有，但作为「原文」价值为零，
- * 全展开会让用户第一眼看到一屏废话，所以默认折叠成一行。
- *
- * 刻意不匹配 "Questions 1 to 4 are based on…" 和 "Conversation 1"——
- * 那是有效结构提示，折掉反而看不懂。
- */
+const SECTION_INDEX: Record<SectionCode, string> = {
+  A: '01',
+  B: '02',
+  C: '03'
+}
+
 const INSTRUCTION_RE =
-  /^(College English Test|Part\s+(?:\d|I{1,3})\b|Section\s+[A-C]\b|Directions\b|In this section|At the end of each|Both the conversation|After you hear|Then mark|The recordings will be played|You will hear)/i
+  /^(College English Test|Part\s+(?:\d|I{1,3})\b|Listening Comprehension|Section\s+[A-C]\b|Directions\b|In this section|At the end of each|Both the (?:conversation|news|passage|recording)|After you hear|Then mark|The recordings? will be played|You will hear)/i
 
 function isInstruction(text: string): boolean {
   return INSTRUCTION_RE.test(text.trim())
 }
 
-/** 每个 Section 开头连续说明句的条数 */
 function countLeadingInstructions(lines: TranscriptLine[]): number {
   let count = 0
   for (const line of lines) {
@@ -42,35 +50,45 @@ function countLeadingInstructions(lines: TranscriptLine[]): number {
   return count
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
+  )
+}
+
 interface TranscriptPanelProps {
   paperId?: number
   sections: SectionGroup[]
   /** 点句子时的跳转回调，参数是句子起点（毫秒） */
   onSeek: (ms: number) => void
   onOpenSettings?: () => void
+  /** 窄窗口下提供快速跳转至作答区入口 */
+  onJumpToAnswer?: () => void
   /** 是否强制隐藏听力原文（模考期间锁定隐藏） */
   forceHideTranscript?: boolean
 }
 
 /**
- * 逐句听力原文面板：像歌词一样跟着音频走。
+ * 逐句听力原文面板：出版物级英文排版 + 37% 黄金自动滚动 + 暂停跟随回弹按钮。
  *
- * 性能关键点：本组件**不订阅** `currentTimeMs`，只订阅「当前句 id」。
- * 选择器返回原始值，Zustand 用 Object.is 比较，时间推进时返回值不变就不会重渲染，
- * 实际重渲染频率 ≈ 句子切换频率（约每 5 秒一次），而不是每秒 10 次。
+ * 性能红线：本组件**严禁订阅** `currentTimeMs`，仅订阅 `pickActiveSentenceId(...)` 返回的句 `id`。
  */
 export default function TranscriptPanel({
   paperId,
   sections,
   onSeek,
   onOpenSettings,
+  onJumpToAnswer,
   forceHideTranscript = false
 }: TranscriptPanelProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const rowRefMap = useRef<Map<number, HTMLElement>>(new Map())
   const pauseAutoScrollUntil = useRef(0)
+  const isPausedRef = useRef(false)
+  const pauseTimerRef = useRef<number | null>(null)
+  const suppressClickSeekUntilRef = useRef(0)
 
-  // 二分查找要求数组按 startMs 升序，而 seq 顺序不保证等于时间顺序，这里统一排序。
-  // 显示仍按 Section + seq 的原始顺序，两套顺序互不干扰。
   const sorted = useMemo<TranscriptLine[]>(() => {
     const all = sections.flatMap((section) => section.transcripts)
     return all.slice().sort((a, b) => a.startMs - b.startMs)
@@ -87,29 +105,65 @@ export default function TranscriptPanel({
   const [temporaryShow, setTemporaryShow] = useState(false)
   const isHidden = forceHideTranscript || (globalHideTranscript && !temporaryShow)
 
-  /** 用户手动展开过的 Section */
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
-  /** 因播放进入说明段而自动展开的 Section：只加不减，否则播放到正文时突然收起，内容会跳 */
   const [autoRevealed, setAutoRevealed] = useState<Set<string>>(() => new Set())
-  /** 当前展开 AI 精讲的 Section（组件内自持，无全局状态） */
   const [activeAiSection, setActiveAiSection] = useState<SectionCode | null>(null)
-  /** 划词取词悬浮窗 */
+  const [autoScrollPaused, setAutoScrollPaused] = useState(false)
+
   const [lookupTarget, setLookupTarget] = useState<{
     word: string
-    x: number
-    y: number
+    sourceContext?: string
+    anchorRect: AnchorRect
   } | null>(null)
 
-  /** 逐句听写模式 */
   const [dictationMode, setDictationMode] = useState(false)
   const [dictationInputs, setDictationInputs] = useState<Record<number, string>>({})
   const [dictationResults, setDictationResults] = useState<Record<number, DictationResult>>({})
   const [focusedDictationId, setFocusedDictationId] = useState<number | null>(null)
   const [dismissedSummaries, setDismissedSummaries] = useState<Set<string>>(() => new Set())
 
-  // 换卷：滚动位置、暂停自动滚动、展开状态与听写/取词状态都归零
-  useEffect(() => {
+  const clearPauseTimer = useCallback(() => {
+    if (pauseTimerRef.current !== null) {
+      window.clearTimeout(pauseTimerRef.current)
+      pauseTimerRef.current = null
+    }
+  }, [])
+
+  const resumeAutoScrollState = useCallback(() => {
+    clearPauseTimer()
     pauseAutoScrollUntil.current = 0
+    if (isPausedRef.current) {
+      isPausedRef.current = false
+      setAutoScrollPaused(false)
+    }
+  }, [clearPauseTimer])
+
+  const scrollRowToGoldenPosition = useCallback(
+    (lineId: number, behaviorOverride?: ScrollBehavior): void => {
+      const container = containerRef.current
+      const row = rowRefMap.current.get(lineId)
+      if (!container || !row) return
+
+      const containerRect = container.getBoundingClientRect()
+      const rowRect = row.getBoundingClientRect()
+      const rowTopInContent = rowRect.top - containerRect.top + container.scrollTop
+      const target = Math.max(
+        0,
+        rowTopInContent - container.clientHeight * GOLDEN_SCROLL_RATIO + rowRect.height / 2
+      )
+      if (Math.abs(target - container.scrollTop) < 4) return
+
+      const behavior: ScrollBehavior =
+        behaviorOverride ??
+        (document.visibilityState === 'visible' && !prefersReducedMotion() ? 'smooth' : 'auto')
+      container.scrollTo({ top: target, behavior })
+    },
+    []
+  )
+
+  // 换卷复位
+  useEffect(() => {
+    resumeAutoScrollState()
     setRevealed(new Set())
     setAutoRevealed(new Set())
     setTemporaryShow(false)
@@ -121,16 +175,19 @@ export default function TranscriptPanel({
     setFocusedDictationId(null)
     setDismissedSummaries(new Set())
     containerRef.current?.scrollTo({ top: 0 })
-  }, [sorted])
+  }, [sorted, resumeAutoScrollState])
 
-  // 全真模考锁定期间强制关闭听写模式、AI 精讲与划词弹窗，杜绝绕过原文锁定
+  // 全真模考锁定期间强制关闭听写模式、AI 精讲与划词弹窗
   useEffect(() => {
     if (!forceHideTranscript) return
     setDictationMode(false)
     setActiveAiSection(null)
     setLookupTarget(null)
     setFocusedDictationId(null)
-  }, [forceHideTranscript])
+    resumeAutoScrollState()
+  }, [forceHideTranscript, resumeAutoScrollState])
+
+  useEffect(() => () => clearPauseTimer(), [clearPauseTimer])
 
   const sectionByLineId = useMemo(() => {
     const map = new Map<number, string>()
@@ -182,12 +239,9 @@ export default function TranscriptPanel({
           score: res.score,
           passed: res.passed
         })
-        .catch(() => {
-          // 提交错误不打断用户作答流程
-        })
+        .catch(() => {})
     }
 
-    // 按 Enter 判分后切到下一句
     const currentIndex = sorted.findIndex((l) => l.id === line.id)
     if (currentIndex >= 0 && currentIndex < sorted.length - 1) {
       const nextLine = sorted[currentIndex + 1]
@@ -222,11 +276,6 @@ export default function TranscriptPanel({
     return map
   }, [sections])
 
-  /**
-   * 当前句落进折叠区时展开它。
-   * 否则播到开头 30 秒时面板上没有 aria-current 元素：高亮看不见，
-   * 自动滚动也会因为找不到目标行而停住。
-   */
   useEffect(() => {
     if (activeId === null) return
     const hits = sections
@@ -246,16 +295,28 @@ export default function TranscriptPanel({
     })
   }, [activeId, sections, instructionCounts])
 
-  // 用户手动滚动（滚轮 / 触屏 / 拖滚动条）时暂停自动滚动，否则想回看会被拽走
+  // 用户手动滚动（滚轮 / 触屏 / 拖滚动条）时暂停自动滚动，用 isPausedRef 去重防滚轮每帧 setState
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
     const pauseAutoScroll = (): void => {
       pauseAutoScrollUntil.current = Date.now() + USER_SCROLL_PAUSE_MS
+      if (!isPausedRef.current) {
+        isPausedRef.current = true
+        setAutoScrollPaused(true)
+      }
+      clearPauseTimer()
+      pauseTimerRef.current = window.setTimeout(() => {
+        pauseTimerRef.current = null
+        pauseAutoScrollUntil.current = 0
+        if (isPausedRef.current) {
+          isPausedRef.current = false
+          setAutoScrollPaused(false)
+        }
+      }, USER_SCROLL_PAUSE_MS)
     }
-    // 只有 pointerdown 落在容器本身（滚动条）时才算手动滚动，
-    // 点句子时的 pointerdown 目标是行内的 button，不该触发暂停
+
     const onPointerDown = (event: PointerEvent): void => {
       if (event.target === container) pauseAutoScroll()
     }
@@ -269,47 +330,48 @@ export default function TranscriptPanel({
       container.removeEventListener('touchmove', pauseAutoScroll)
       container.removeEventListener('pointerdown', onPointerDown)
     }
-  }, [])
+  }, [clearPauseTimer])
 
-  // 当前句变了才滚动。不用 scrollIntoView：它会连带滚动外层 main，
-  // 播放器会被顶出视口，所以只在容器内部按「行中心对齐容器中心」调 scrollTop。
-  // 目标位置用「行相对滚动内容的偏移」算，而不是 currentScrollTop + delta：
-  // 这样重复调用算出的目标一致，不会在平滑滚动动画中途叠加出过冲。
+  // 当前句变更时自动定位到 37% 黄金高度
   useEffect(() => {
     if (activeId === null) return
     if (Date.now() < pauseAutoScrollUntil.current) return
+    scrollRowToGoldenPosition(activeId)
+  }, [activeId, scrollRowToGoldenPosition])
 
-    const container = containerRef.current
-    if (!container) return
-    const row = container.querySelector<HTMLElement>('[aria-current="true"]')
-    if (!row) return
-
-    const containerRect = container.getBoundingClientRect()
-    const rowRect = row.getBoundingClientRect()
-    const rowTopInContent = rowRect.top - containerRect.top + container.scrollTop
-    const target = rowTopInContent + rowRect.height / 2 - container.clientHeight / 2
-    if (Math.abs(target - container.scrollTop) < 4) return
-
-    // 窗口最小化/被遮挡时 Chromium 会暂停动画帧，smooth 滚动永远走不完，
-    // 这时退化成瞬时跳转，保证用户切回来看到的是正确位置
-    container.scrollTo({
-      top: target,
-      behavior: document.visibilityState === 'visible' ? 'smooth' : 'auto'
-    })
-  }, [activeId])
+  const handleResumeFollow = (): void => {
+    resumeAutoScrollState()
+    if (activeId !== null) {
+      scrollRowToGoldenPosition(activeId)
+    }
+  }
 
   const handleMouseUp = (): void => {
+    if (isHidden) return
     const sel = window.getSelection()
     if (!sel || sel.isCollapsed) return
-    const text = sel.toString().trim()
-    if (/^[a-zA-Z'-]{2,35}$/.test(text)) {
+    const text = sel.toString().trim().replace(/\s+/g, ' ')
+    const wordCount = text.split(' ').length
+    if (wordCount <= 4 && /^[a-zA-Z][a-zA-Z'’\- ]{0,48}[a-zA-Z]$/.test(text)) {
       try {
         const range = sel.getRangeAt(0)
         const rect = range.getBoundingClientRect()
+        if (rect.width === 0 && rect.height === 0) return
+        const rowEl =
+          sel.anchorNode instanceof Element
+            ? sel.anchorNode.closest('[data-transcript-text]')
+            : sel.anchorNode?.parentElement?.closest('[data-transcript-text]')
+        const sourceContext = rowEl?.getAttribute('data-transcript-text') || undefined
+        suppressClickSeekUntilRef.current = performance.now() + 100
         setLookupTarget({
           word: text,
-          x: rect.left + rect.width / 2,
-          y: rect.bottom
+          sourceContext,
+          anchorRect: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height
+          }
         })
       } catch {
         // 忽略选区越界
@@ -317,57 +379,84 @@ export default function TranscriptPanel({
     }
   }
 
+  const handleSentenceClick = (startMs: number): void => {
+    // 若用户正在划词查词或刚结束划词的同手势尾随 click，不触发整句跳转
+    if (performance.now() < suppressClickSeekUntilRef.current) return
+    const selectedText = window.getSelection()?.toString().trim()
+    if (selectedText && selectedText.length > 0) return
+    onSeek(startMs)
+  }
+
+  const setRowRef = useCallback(
+    (lineId: number) =>
+      (el: HTMLElement | null): void => {
+        if (el) {
+          rowRefMap.current.set(lineId, el)
+        } else {
+          rowRefMap.current.delete(lineId)
+        }
+      },
+    []
+  )
+
   return (
-    <Card flush className="flex flex-1 min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-5 py-3">
+    <Surface elevation="raised" padding="none" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
-          <h2 className="text-[13px] font-medium text-ink">听力原文</h2>
+          <h2 className="text-body font-semibold text-ink">听力原文</h2>
           {!forceHideTranscript && (
             <Button
               variant={dictationMode ? 'primary' : 'subtle'}
               size="sm"
-              className="h-6 px-2 text-[11px] gap-1"
+              leftIcon={<PenLineIcon size="xs" />}
               onClick={toggleDictationMode}
               title={dictationMode ? '退出听写模式' : '开启逐句听写精听模式'}
             >
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-              </svg>
               {dictationMode ? '听写中' : '逐句听写'}
             </Button>
           )}
           {forceHideTranscript ? (
-            <Badge tone="brand" className="text-[10px]">
+            <Badge tone="brand" className="gap-1 font-mono text-micro">
+              <LockIcon size="xs" />
               模考锁定
             </Badge>
           ) : !dictationMode && globalHideTranscript ? (
-            <Badge tone="warn" className="text-[10px]">
+            <Badge tone="warn" className="text-micro">
               盲听模式
             </Badge>
           ) : null}
         </div>
-        <div className="flex items-center gap-3">
-          <span className="tnum text-[11px] text-ink-3">
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isHidden && !forceHideTranscript && autoScrollPaused && activeId !== null && (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<ChevronDownIcon size="xs" />}
+              onClick={handleResumeFollow}
+              className="rounded-pill border-accent bg-accent-soft/60 text-accent hover:bg-accent-soft"
+            >
+              暂停跟随中 · 回到当前句
+            </Button>
+          )}
+          <span className="font-mono text-caption text-ink-3 tnum">
             {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
           </span>
           {!forceHideTranscript && !dictationMode && globalHideTranscript && (
-            <button
-              type="button"
-              onClick={() => setTemporaryShow((v) => !v)}
-              className="text-[11px] font-medium text-brand-600 hover:text-brand-700 transition-colors"
-            >
+            <Button variant="ghost" size="sm" onClick={() => setTemporaryShow((v) => !v)}>
               {temporaryShow ? '收起原文' : '查看原文'}
-            </button>
+            </Button>
+          )}
+          {onJumpToAnswer && (
+            <Button
+              variant="ghost"
+              size="sm"
+              rightIcon={<ArrowRightIcon size="xs" />}
+              onClick={onJumpToAnswer}
+              className="@[1060px]/player:hidden"
+            >
+              作答区
+            </Button>
           )}
         </div>
       </div>
@@ -375,39 +464,26 @@ export default function TranscriptPanel({
       <div
         ref={containerRef}
         onMouseUp={handleMouseUp}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 py-4"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-14 px-5 pt-0 pb-16"
       >
         {forceHideTranscript || (!dictationMode && isHidden) ? (
-          <div className="flex h-full flex-col items-center justify-center py-16 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-brand-600 mb-3">
-              <svg
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
-              </svg>
+          <div className="my-auto flex min-h-full flex-col items-center justify-center py-6 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-pill border border-accent/30 bg-accent-soft text-accent">
+              {forceHideTranscript ? <LockIcon size="md" /> : <HeadphonesIcon size="md" />}
             </div>
-            <h3 className="text-[14px] font-medium text-ink">
+            <h3 className="text-title font-semibold text-ink">
               {forceHideTranscript ? '全真模考模式进行中' : '盲听精听模式已开启'}
             </h3>
-            <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-ink-3">
+            <p className="mt-1.5 max-w-sm text-fine leading-relaxed text-ink-2">
               {forceHideTranscript
-                ? '还原真实考场听力环境，模考期间听力原文已锁定隐藏。'
+                ? '为严格模拟考场听力环境，模考期间听力原文、逐句跳转、倍速调节与 A-B 复读均已锁定禁用。'
                 : '专注于耳朵听辨与纯音频理解，听力原文已自动隐藏。'}
             </p>
             {!forceHideTranscript && (
               <Button
-                variant="subtle"
+                variant="outline"
                 size="sm"
-                className="mt-4 border border-line bg-surface hover:bg-surface-sunken"
+                className="mt-4"
                 onClick={() => setTemporaryShow(true)}
               >
                 临时显示本卷原文
@@ -416,8 +492,8 @@ export default function TranscriptPanel({
           </div>
         ) : sorted.length === 0 ? (
           <div className="py-12 text-center">
-            <p className="text-[13px] text-ink-2">本套暂无听力原文</p>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-ink-3">
+            <p className="text-body text-ink-2">本套暂无听力原文</p>
+            <p className="mt-1.5 text-fine leading-relaxed text-ink-3">
               逐句时间轴尚未回填，播放与作答不受影响
             </p>
           </div>
@@ -427,7 +503,6 @@ export default function TranscriptPanel({
 
             const instructionCount = instructionCounts.get(section.code) ?? 0
             const expanded = revealed.has(section.code) || autoRevealed.has(section.code)
-            // 只有 1 句说明时不折：省 1 行却多一次点击，净收益为零
             const collapsed = instructionCount >= 2 && !expanded
             const visible = collapsed
               ? section.transcripts.slice(instructionCount)
@@ -437,38 +512,27 @@ export default function TranscriptPanel({
               section.code === 'A' ? 'sectionA' : section.code === 'B' ? 'sectionB' : 'sectionC'
 
             return (
-              <div key={section.code} className="mb-2 last:mb-0">
-                <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2 border-b border-line/60 bg-surface/95 backdrop-blur-sm px-5 py-2">
-                  <Badge tone={sectionTone}>{section.code}</Badge>
-                  <h3 className="text-[13px] font-medium text-ink-2">{section.title}</h3>
+              <div key={section.code} className="mb-4 last:mb-0">
+                <div className="sticky top-0 z-10 -mx-5 flex items-center gap-2.5 border-b border-line bg-surface px-5 py-2.5">
+                  <Badge tone={sectionTone} className="font-mono">
+                    {SECTION_INDEX[section.code]} · SECTION {section.code}
+                  </Badge>
+                  <h3 className="text-body font-medium text-ink">{section.title}</h3>
                   <div className="ml-auto flex items-center gap-2.5">
-                    <span className="tnum text-[11px] text-ink-3">
+                    <span className="font-mono text-caption text-ink-3 tnum">
                       {section.transcripts.length} 句
                     </span>
                     {paperId && (
                       <Button
                         variant={activeAiSection === section.code ? 'primary' : 'subtle'}
                         size="sm"
-                        className="h-6 px-2 text-[11px] gap-1"
+                        leftIcon={<SparklesIcon size="xs" />}
                         onClick={() =>
                           setActiveAiSection((curr) =>
                             curr === section.code ? null : section.code
                           )
                         }
                       >
-                        <svg
-                          width="12"
-                          height="12"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" />
-                        </svg>
                         {activeAiSection === section.code ? '收起精讲' : 'AI 精讲'}
                       </Button>
                     )}
@@ -476,7 +540,7 @@ export default function TranscriptPanel({
                 </div>
 
                 {activeAiSection === section.code && paperId && (
-                  <div className="my-2.5">
+                  <div className="my-3">
                     <AiTranscriptAnalysis
                       paperId={paperId}
                       section={section.code}
@@ -487,26 +551,19 @@ export default function TranscriptPanel({
                 )}
 
                 {collapsed && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leftIcon={<ChevronDownIcon size="xs" />}
                     onClick={() => setRevealed((prev) => new Set(prev).add(section.code))}
-                    className="mt-1 flex w-full items-center gap-1.5 rounded-ctl px-2.5 py-1.5 text-left text-[12px] text-ink-4 transition-colors hover:bg-surface-sunken hover:text-ink-3"
+                    className="mt-2 w-full justify-start text-ink-3"
                   >
-                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path
-                        d="M4 6l4 4 4-4"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    考试说明 · {instructionCount} 句
-                  </button>
+                    展开考试说明（{instructionCount} 句）
+                  </Button>
                 )}
 
                 {dictationMode ? (
-                  <div className="mt-1 space-y-2">
+                  <div className="mt-2 space-y-2">
                     {visible.map((line) => {
                       const isActive = line.id === activeId || line.id === focusedDictationId
                       const isFocused = line.id === focusedDictationId
@@ -514,24 +571,24 @@ export default function TranscriptPanel({
                       const inputText = dictationInputs[line.id] ?? ''
 
                       return (
-                        <DictationRow
-                          key={line.id}
-                          line={line}
-                          isActive={isActive}
-                          isFocused={isFocused}
-                          inputText={inputText}
-                          result={result}
-                          onInputChange={(val) =>
-                            setDictationInputs((prev) => ({ ...prev, [line.id]: val }))
-                          }
-                          onSubmit={() => handleSubmitDictation(line)}
-                          onReplay={() => handleReplayDictation(line)}
-                          onSelect={() => handleSelectDictation(line)}
-                        />
+                        <div key={line.id} ref={setRowRef(line.id)}>
+                          <DictationRow
+                            line={line}
+                            isActive={isActive}
+                            isFocused={isFocused}
+                            inputText={inputText}
+                            result={result}
+                            onInputChange={(val) =>
+                              setDictationInputs((prev) => ({ ...prev, [line.id]: val }))
+                            }
+                            onSubmit={() => handleSubmitDictation(line)}
+                            onReplay={() => handleReplayDictation(line)}
+                            onSelect={() => handleSelectDictation(line)}
+                          />
+                        </div>
                       )
                     })}
 
-                    {/* Section 全部完成时展示小结 */}
                     {visible.length > 0 &&
                       visible.every((l) => dictationResults[l.id] !== undefined) &&
                       !dismissedSummaries.has(section.code) && (
@@ -555,29 +612,39 @@ export default function TranscriptPanel({
                       )}
                   </div>
                 ) : (
-                  <ul className="mt-1 space-y-1.5">
+                  <ul className="mt-2 max-w-[68ch] space-y-1">
                     {visible.map((line) => {
                       const active = line.id === activeId
                       const interpolated = line.aligned === 0
                       const { speaker, cleanText } = resolveSpeaker(line.speaker, line.textEn)
                       return (
                         <li key={line.id}>
-                          <button
-                            type="button"
-                            onClick={() => onSeek(line.startMs)}
-                            title={interpolated ? '时间戳为插值，仅供参考' : undefined}
+                          <div
+                            ref={setRowRef(line.id)}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => handleSentenceClick(line.startMs)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                onSeek(line.startMs)
+                              }
+                            }}
+                            title={interpolated ? '时间戳为插值，仅供参考' : '点击跳转播放该句'}
                             aria-current={active ? 'true' : undefined}
                             className={cn(
-                              // 左侧竖条在两种状态下都占位，保证切换时文字不位移
-                              'block w-full rounded-ctl border-l-4 py-2 pr-3.5 pl-3 text-left transition-all duration-150',
+                              'cursor-pointer rounded-r-ctl border-l-2 py-2.5 pr-3.5 pl-3 text-left transition-colors duration-150',
                               active
-                                ? 'border-brand-500 bg-brand-50/90 shadow-sm ring-1 ring-brand-100'
-                                : 'border-transparent hover:bg-surface-sunken/70'
+                                ? 'border-l-accent bg-accent-soft/75'
+                                : 'border-l-transparent hover:bg-surface-sunken/70'
                             )}
                           >
-                            <span
+                            <p
+                              lang="en"
+                              data-transcript-text={cleanText}
                               className={cn(
-                                'selectable text-[14px] leading-[1.75]',
+                                'selectable text-reading leading-[1.68] tracking-[0.005em]',
                                 active
                                   ? 'font-medium text-ink'
                                   : interpolated
@@ -586,14 +653,16 @@ export default function TranscriptPanel({
                               )}
                             >
                               <SpeakerBadge speaker={speaker} />
-                              {cleanText}
-                            </span>
-                            {interpolated && (
-                              <span aria-hidden="true" className="ml-1 text-[11px] text-ink-4">
-                                ·
-                              </span>
-                            )}
-                          </button>
+                              <span>{cleanText}</span>
+                              {interpolated && (
+                                <span
+                                  aria-label="时间戳为插值"
+                                  title="时间戳为插值，仅供参考"
+                                  className="ml-2 inline-block h-1.5 w-1.5 rounded-pill bg-ink-4 align-middle"
+                                />
+                              )}
+                            </p>
+                          </div>
                         </li>
                       )
                     })}
@@ -605,20 +674,24 @@ export default function TranscriptPanel({
         )}
       </div>
 
-      {interpolatedCount > 0 && (
-        <div className="shrink-0 border-t border-line px-5 py-2 text-[11px] text-ink-4">
-          · {interpolatedCount} 句时间戳为插值，仅供参考
+      {interpolatedCount > 0 && !isHidden && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-line px-5 py-2 text-caption text-ink-3">
+          <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-pill bg-ink-4" />
+          <span className="tnum">{interpolatedCount} 句时间戳为插值，仅供参考</span>
         </div>
       )}
 
-      {lookupTarget && (
+      {lookupTarget && !isHidden && (
         <WordLookupPopover
+          key={`${lookupTarget.word}-${Math.round(lookupTarget.anchorRect.left)}-${Math.round(lookupTarget.anchorRect.top)}`}
           word={lookupTarget.word}
-          x={lookupTarget.x}
-          y={lookupTarget.y}
-          onClose={() => setLookupTarget(null)}
+          anchorRect={lookupTarget.anchorRect}
+          sourceContext={lookupTarget.sourceContext}
+          onClose={() =>
+            setLookupTarget((curr) => (curr === lookupTarget ? null : curr))
+          }
         />
       )}
-    </Card>
+    </Surface>
   )
 }

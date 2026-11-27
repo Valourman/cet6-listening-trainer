@@ -1,13 +1,12 @@
-import type { MasteredLevel, QuestionType, SectionCode } from '../../../shared/types/domain'
+import type { TopicCode } from '../../../shared/topics'
+import type {
+  DrillFilter,
+  MasteredLevel,
+  QuestionType,
+  SectionCode
+} from '../../../shared/types/domain'
 
-/** 组卷入参过滤条件 */
-export interface DrillFilter {
-  tags?: string[]
-  sections?: SectionCode[]
-  types?: QuestionType[]
-  mastered?: MasteredLevel[]
-  count: number
-}
+export type { DrillFilter }
 
 /** 候选题目数据结构（纯函数依赖字段） */
 export interface CandidateItem {
@@ -20,11 +19,21 @@ export interface CandidateItem {
   lastWrongAt: string
 }
 
+/** 全题库组卷候选数据结构 */
+export interface BankCandidateItem {
+  questionId: number
+  section: SectionCode
+  type: QuestionType
+  topic: TopicCode
+  attemptCount: number
+  accuracy: number | null
+}
+
 /**
  * 带有确定性种子的伪随机数发生器（基于 Mulberry32 算法）。
  * 保证输入同一个 sessionId 时，生成的伪随机序列严格一致且分布均匀。
  */
-function createPrng(seedStr: string): () => number {
+export function createPrng(seedStr: string): () => number {
   let h = 1779033703 ^ seedStr.length
   for (let i = 0; i < seedStr.length; i++) {
     h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353)
@@ -40,7 +49,7 @@ function createPrng(seedStr: string): () => number {
 /**
  * 确定性 Fisher-Yates 洗牌
  */
-function shuffleInPlace<T>(array: T[], random: () => number): void {
+export function shuffleInPlace<T>(array: T[], random: () => number): void {
   for (let i = array.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1))
     const temp = array[i]
@@ -147,4 +156,56 @@ export function composeDrill(
 
   // 5. 截取期望数量
   return composed.slice(0, filter.count)
+}
+
+function compareBankCandidates(a: BankCandidateItem, b: BankCandidateItem): number {
+  if (a.attemptCount !== b.attemptCount) {
+    return a.attemptCount - b.attemptCount
+  }
+  const accA = a.accuracy ?? -1
+  const accB = b.accuracy ?? -1
+  if (accA !== accB) {
+    return accA - accB
+  }
+  return a.questionId - b.questionId
+}
+
+/**
+ * 全题库按主题抽题纯函数：
+ * 1. 过滤 topic / sections / types；
+ * 2. 排序：未练过优先（attemptCount 升序）→ 正确率低优先（null 视为 -1 排最前）→ questionId 升序；
+ * 3. 前 5 名固定，其余按 sessionId 做确定性 Fisher-Yates 洗牌后截取 count。
+ */
+export function composeBankDrill(
+  allCandidates: BankCandidateItem[],
+  filter: DrillFilter,
+  sessionId: string
+): BankCandidateItem[] {
+  if (filter.count <= 0) return []
+
+  const pool = allCandidates.filter((item) => {
+    if (filter.topic && item.topic !== filter.topic) return false
+    if (filter.sections && filter.sections.length > 0 && !filter.sections.includes(item.section)) {
+      return false
+    }
+    if (filter.types && filter.types.length > 0 && !filter.types.includes(item.type)) {
+      return false
+    }
+    return true
+  })
+
+  if (pool.length === 0) {
+    return []
+  }
+
+  const sorted = [...pool].sort(compareBankCandidates)
+  const head = sorted.slice(0, 5)
+  const tail = sorted.slice(5)
+
+  if (tail.length > 1) {
+    const random = createPrng(sessionId)
+    shuffleInPlace(tail, random)
+  }
+
+  return [...head, ...tail].slice(0, filter.count)
 }

@@ -1,139 +1,224 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AttemptMode, PaperSummary } from '@shared/types/domain'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent
+} from 'react'
+import type { AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
 import { call } from './lib/ipc'
-import { cn } from './lib/cn'
-import { Button, Card, EmptyState, SectionLabel, Spinner } from './components/ui'
+import { hasOpenModal, hasOtherOpenModal, isImeComposing, isTextInputTarget } from './lib/shortcuts'
+import { applyCurrentStoreTheme, getSystemDarkMode, resolveActiveTheme } from './lib/theme'
+import type { ThemeMode } from './lib/theme-engine'
+import { getAllThemes } from './lib/theme-presets'
+import {
+  bindVtNode,
+  releaseVtNodes,
+  resolveTabDirection,
+  runCircularThemeTransition,
+  runViewTransition
+} from './lib/view-transition'
+import { useSettingsStore } from './stores/settings.store'
+import {
+  AppShell,
+  CommandPalette,
+  ErrorBoundary,
+  PageLoadingState,
+  ShortcutsHelpDialog,
+  ThemeQuickSwitcher,
+  type CommandPaletteTabItem,
+  type ContentWidth
+} from './components/layout'
+import {
+  BarChartIcon,
+  BookOpenIcon,
+  Button,
+  ClockIcon,
+  CompassIcon,
+  FileTextIcon,
+  LibraryIcon,
+  PenLineIcon,
+  TargetIcon,
+  ToastProvider
+} from './components/ui'
+import PaperLibraryPage, {
+  type LevelFilter,
+  type StartSessionOptions,
+  type StatusFilter
+} from './pages/PaperLibraryPage'
 import PlayerPage from './pages/PlayerPage'
+import TopicDrillPage from './pages/TopicDrillPage'
 import WrongBookPage from './pages/WrongBookPage'
 import VocabPage from './pages/VocabPage'
 import StatsPage from './pages/StatsPage'
-import SettingsModal from './components/settings/SettingsModal'
+import ResourcesPage from './pages/ResourcesPage'
+import WritingTranslationPage from './pages/WritingTranslationPage'
+import ReadingLibraryPage from './pages/ReadingLibraryPage'
+import MockExamPage from './pages/MockExamPage'
+import SettingsModal, { type SettingsGroup } from './components/settings/SettingsModal'
 
-type Tab = 'library' | 'wrongbook' | 'vocab' | 'stats'
-type LevelFilter = 'all' | 'CET6' | 'CET4'
+const DesignGalleryPage = import.meta.env.DEV
+  ? lazy(() => import('./pages/DesignGalleryPage'))
+  : null
+
+type Tab =
+  | 'library'
+  | 'mock-exam'
+  | 'reading'
+  | 'topic'
+  | 'writing-translation'
+  | 'wrongbook'
+  | 'vocab'
+  | 'stats'
+  | 'resources'
 
 interface ActivePaperSession {
   paperId: number
   mode: AttemptMode
 }
 
-const LEVEL_FILTERS: { id: LevelFilter; label: string }[] = [
-  { id: 'all', label: '全部' },
-  { id: 'CET6', label: 'CET-6' },
-  { id: 'CET4', label: 'CET-4' }
+const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
+  {
+    id: 'library',
+    label: '真题库',
+    shortcut: '1',
+    keywords: 'library papers zhentiku 真题 试卷 听力',
+    icon: <LibraryIcon size="sm" />
+  },
+  {
+    id: 'mock-exam',
+    label: '全真模考',
+    shortcut: '2',
+    keywords: 'mock exam mokao 全真 模考 710 整卷',
+    icon: <ClockIcon size="sm" />
+  },
+  {
+    id: 'reading',
+    label: '阅读理解',
+    shortcut: '3',
+    keywords: 'reading yuedu 阅读 选词 长篇匹配 仔细阅读',
+    icon: <FileTextIcon size="sm" />
+  },
+  {
+    id: 'topic',
+    label: '专项训练',
+    shortcut: '4',
+    keywords: 'topic drill zhuanxiang 主题 专项',
+    icon: <TargetIcon size="sm" />
+  },
+  {
+    id: 'writing-translation',
+    label: '写作与翻译',
+    shortcut: '5',
+    keywords: 'writing translation xiezuo fanyi 写作 翻译',
+    icon: <PenLineIcon size="sm" />
+  },
+  {
+    id: 'wrongbook',
+    label: '错题本',
+    shortcut: '6',
+    keywords: 'wrongbook cuotiben 错题 复习',
+    icon: <FileTextIcon size="sm" />
+  },
+  {
+    id: 'vocab',
+    label: '词汇中心',
+    shortcut: '7',
+    keywords: 'vocab vocabulary shengciben 生词 单词 词书 背诵',
+    icon: <BookOpenIcon size="sm" />
+  },
+  {
+    id: 'stats',
+    label: '统计',
+    shortcut: '8',
+    keywords: 'stats statistics tongji 统计 图表 数据',
+    icon: <BarChartIcon size="sm" />
+  },
+  {
+    id: 'resources',
+    label: '学习资源',
+    shortcut: '9',
+    keywords: 'resources ziyuan 资源 学习',
+    icon: <CompassIcon size="sm" />
+  }
 ]
 
-function normalizePaperLevel(paper: PaperSummary): 'CET4' | 'CET6' {
-  const lv = (paper.level ?? '').toUpperCase()
-  if (lv === 'CET4' || paper.title.toUpperCase().includes('CET-4')) return 'CET4'
-  return 'CET6'
+const TAB_WIDTH: Record<Tab, ContentWidth> = {
+  library: 'default',
+  'mock-exam': 'default',
+  reading: 'default',
+  topic: 'default',
+  'writing-translation': 'narrow',
+  wrongbook: 'default',
+  vocab: 'default',
+  stats: 'default',
+  resources: 'default'
 }
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'library', label: '真题库' },
-  { id: 'wrongbook', label: '错题本' },
-  { id: 'vocab', label: '生词本' },
-  { id: 'stats', label: '统计' }
-]
-
-function minutes(durationMs: number | null): string | null {
-  if (durationMs === null || durationMs <= 0) return null
-  return `${Math.round(durationMs / 60000)} 分钟`
+const THEME_MODE_CYCLE: readonly ThemeMode[] = ['light', 'dark', 'system']
+const THEME_MODE_LABEL: Record<ThemeMode, string> = {
+  light: '浅色模式',
+  dark: '深色模式',
+  system: '跟随系统'
 }
 
-function PaperCard({
-  paper,
-  onPractice,
-  onMock
-}: {
-  paper: PaperSummary
-  onPractice: () => void
-  onMock: () => void
-}): React.JSX.Element {
-  const duration = minutes(paper.durationMs)
-  const level = normalizePaperLevel(paper)
-  const isCet4 = level === 'CET4'
-  return (
-    <div className="group relative flex flex-col justify-between overflow-hidden rounded-card border border-line bg-surface p-5 text-left shadow-card transition-all duration-200 hover:-translate-y-1 hover:border-brand-300 hover:shadow-float">
-      <div
-        className={cn(
-          'absolute top-0 inset-x-0 h-1 bg-gradient-to-r opacity-70 transition-opacity group-hover:opacity-100',
-          isCet4 ? 'from-emerald-500 via-teal-500 to-cyan-400' : 'from-brand-500 via-indigo-500 to-sky-400'
-        )}
-      />
+function isTabId(value: string): value is Tab {
+  return TABS.some((t) => t.id === value)
+}
 
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <span className="tnum text-[18px] font-semibold tracking-tight text-ink">
-              {paper.year}.{String(paper.month).padStart(2, '0')}
-            </span>
-            <span className="rounded-full border border-brand-200/60 bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
-              第 {paper.setNo} 套
-            </span>
-          </div>
-          <span
-            className={cn(
-              'shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide',
-              isCet4
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700'
-                : 'border-brand-500/30 bg-brand-50 text-brand-700'
-            )}
-          >
-            {isCet4 ? 'CET-4' : 'CET-6'}
-          </span>
-        </div>
-
-        <div className="mt-5 flex items-end justify-between gap-3 border-t border-line/50 pt-3">
-          <div className="min-w-0 text-[12px] text-ink-3">
-            {paper.questionCount} 题{duration && ` · ${duration}`}
-          </div>
-          <div className="shrink-0 text-right">
-            {paper.lastScore === null ? (
-              <span className="rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] text-ink-4">
-                未作答
-              </span>
-            ) : (
-              <div className="flex items-baseline gap-1">
-                <span className="text-[11px] text-ink-4">得分</span>
-                <span className="tnum text-[16px] font-semibold text-brand-600">
-                  {paper.lastScore.toFixed(1)}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4 flex items-center gap-2 border-t border-line/40 pt-3">
-        <button
-          type="button"
-          onClick={onPractice}
-          className="flex-1 rounded-ctl border border-line bg-surface-sunken/60 py-1.5 text-center text-[12px] font-medium text-ink-2 transition-colors hover:border-brand-300 hover:bg-surface hover:text-ink"
-        >
-          练习
-        </button>
-        <button
-          type="button"
-          onClick={onMock}
-          className="flex-1 rounded-ctl border border-brand-500/40 bg-brand-50 py-1.5 text-center text-[12px] font-medium text-brand-700 transition-colors hover:border-brand-500 hover:bg-brand-100 hover:text-brand-800"
-        >
-          模考
-        </button>
-      </div>
-    </div>
-  )
+function focusMainHeading(): void {
+  if (document.activeElement === document.body) {
+    document
+      .querySelector<HTMLElement>('h1[tabindex="-1"], main h1')
+      ?.focus({ preventScroll: true })
+  }
 }
 
 export default function App(): React.JSX.Element {
   const [papers, setPapers] = useState<PaperSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [activeSession, setActiveSession] = useState<ActivePaperSession | null>(null)
+  const [sessionSubmitted, setSessionSubmitted] = useState(false)
   const [tab, setTab] = useState<Tab>('library')
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [yearFilter, setYearFilter] = useState<'all' | number>('all')
+  const [statsOverview, setStatsOverview] = useState<StatsOverview | null>(null)
+  const [wtWorkspaceActive, setWtWorkspaceActive] = useState(false)
+  const [readingWorkspaceActive, setReadingWorkspaceActive] = useState(false)
+  const [mockArenaActive, setMockArenaActive] = useState(false)
+  const [mockReviewWide, setMockReviewWide] = useState(false)
+  const [incompleteMockTitle, setIncompleteMockTitle] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup>('preferences')
+  const [isCommandOpen, setIsCommandOpen] = useState(false)
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false)
+  const [systemIsDark, setSystemIsDark] = useState<boolean>(() => getSystemDarkMode())
+  const [devGalleryOpen, setDevGalleryOpen] = useState(
+    () =>
+      import.meta.env.DEV &&
+      new URLSearchParams(window.location.search).get('dev') === 'gallery'
+  )
 
+  const themeMode = useSettingsStore((s) => s.themeMode)
+  const preferredLightThemeId = useSettingsStore((s) => s.preferredLightThemeId)
+  const preferredDarkThemeId = useSettingsStore((s) => s.preferredDarkThemeId)
+  const customThemes = useSettingsStore((s) => s.customThemes)
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode)
+  const selectTheme = useSettingsStore((s) => s.selectTheme)
+  const sidebarCollapsed = useSettingsStore((s) => s.sidebarCollapsed)
+  const toggleSidebar = useSettingsStore((s) => s.toggleSidebar)
+  const readingFontScale = useSettingsStore((s) => s.readingFontScale)
+  const setReadingFontScale = useSettingsStore((s) => s.setReadingFontScale)
+  const lastPractice = useSettingsStore((s) => s.lastPractice)
+  const setLastPractice = useSettingsStore((s) => s.setLastPractice)
+
+  const commandDialogRef = useRef<HTMLDialogElement | null>(null)
   const loadSeqRef = useRef(0)
+  const statsSeqRef = useRef(0)
 
   const loadPapers = useCallback(() => {
     const seq = ++loadSeqRef.current
@@ -149,207 +234,543 @@ export default function App(): React.JSX.Element {
       })
   }, [])
 
+  const loadStatsOverview = useCallback(() => {
+    const seq = ++statsSeqRef.current
+    call(() => window.api.stats.overview('7d'))
+      .then((overview) => {
+        if (seq === statsSeqRef.current) setStatsOverview(overview)
+      })
+      .catch(() => {
+        // 统计卡片仅增强刊头信息，失败时静默降级不阻塞真题库主流程
+      })
+  }, [])
+
+  const reloadLibrary = useCallback(() => {
+    loadPapers()
+    loadStatsOverview()
+  }, [loadPapers, loadStatsOverview])
+
   useEffect(() => {
     loadPapers()
-  }, [loadPapers])
+    loadStatsOverview()
+    call(() => window.api.mock.listPapers())
+      .then((res) => {
+        if (res.incompleteSession) {
+          setIncompleteMockTitle(res.incompleteSession.title)
+        }
+      })
+      .catch(() => {})
+  }, [loadPapers, loadStatsOverview])
 
-  // 交卷会改变该卷的「最近得分」，回到列表必须重拉，否则还是进卷前的旧值
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent): void => {
+      setSystemIsDark(e.matches)
+    }
+    setSystemIsDark(mql.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+
+  const allThemes = useMemo(() => getAllThemes(customThemes), [customThemes])
+
+  const activeTheme = useMemo(
+    () =>
+      resolveActiveTheme(
+        { themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes },
+        systemIsDark
+      ),
+    [themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes, systemIsDark]
+  )
+
+  const themeModeLabel = `${THEME_MODE_LABEL[themeMode]} · ${activeTheme.shortName}`
+
+  const openSettings = useCallback((group: SettingsGroup = 'preferences') => {
+    setSettingsInitialGroup(group)
+    setIsSettingsOpen(true)
+  }, [])
+
+  const handleSelectThemeMode = useCallback(
+    (nextMode: ThemeMode, event?: MouseEvent<HTMLElement>) => {
+      const state = useSettingsStore.getState()
+      const dark = getSystemDarkMode()
+      const currentEntry = resolveActiveTheme(state, dark)
+      const nextEntry = resolveActiveTheme({ ...state, themeMode: nextMode }, dark)
+
+      if (currentEntry.id === nextEntry.id) {
+        setThemeMode(nextMode)
+        return
+      }
+
+      runCircularThemeTransition({
+        event,
+        update: () => {
+          setThemeMode(nextMode)
+          applyCurrentStoreTheme()
+        }
+      })
+    },
+    [setThemeMode]
+  )
+
+  const handleSelectTheme = useCallback(
+    (themeId: string, event?: MouseEvent<HTMLElement>) => {
+      const state = useSettingsStore.getState()
+      const currentEntry = resolveActiveTheme(state, getSystemDarkMode())
+      if (currentEntry.id === themeId) {
+        selectTheme(themeId)
+        return
+      }
+
+      runCircularThemeTransition({
+        event,
+        update: () => {
+          selectTheme(themeId)
+          applyCurrentStoreTheme()
+        }
+      })
+    },
+    [selectTheme]
+  )
+
+  const cycleThemeMode = useCallback(() => {
+    const current = useSettingsStore.getState().themeMode
+    const idx = THEME_MODE_CYCLE.indexOf(current)
+    const next = THEME_MODE_CYCLE[(idx + 1) % THEME_MODE_CYCLE.length]
+    handleSelectThemeMode(next)
+  }, [handleSelectThemeMode])
+
+  /** 基于 View Transitions API 的方向性平滑页签切换（自动处理 reduced-motion 降级与 wtWorkspaceActive 复位） */
+  const navigateTab = useCallback(
+    (next: Tab) => {
+      const leavingPlayer = activeSession !== null
+      if (!leavingPlayer && next === tab) return
+
+      const fromIdx = TABS.findIndex((t) => t.id === tab)
+      const toIdx = TABS.findIndex((t) => t.id === next)
+      const direction = leavingPlayer ? undefined : resolveTabDirection(fromIdx, toIdx)
+
+      runViewTransition({
+        kind: leavingPlayer ? 'leave-paper' : 'tab',
+        direction,
+        update: () => {
+          if (leavingPlayer) {
+            setActiveSession(null)
+            setSessionSubmitted(false)
+          }
+          setTab(next)
+          if (next !== 'writing-translation') {
+            setWtWorkspaceActive(false)
+          }
+          if (next !== 'reading') {
+            setReadingWorkspaceActive(false)
+          }
+          if (next !== 'mock-exam') {
+            setMockArenaActive(false)
+            setMockReviewWide(false)
+          }
+        },
+        onFinish: focusMainHeading
+      })
+
+      if (leavingPlayer) {
+        loadPapers()
+        loadStatsOverview()
+      }
+    },
+    [activeSession, tab, loadPapers, loadStatsOverview]
+  )
+
+  /** 招牌时刻 #1「进卷关灯」：持久化最近练习，并在条件满足时执行套卷标题 morph + Studio 暗场转场 */
+  const startPaperSession = useCallback(
+    (paperId: number, mode: AttemptMode, options?: StartSessionOptions) => {
+      setLastPractice({
+        paperId,
+        mode,
+        practicedAt: new Date().toISOString()
+      })
+
+      const modalBlockingVt =
+        hasOpenModal() ||
+        Boolean(commandDialogRef.current?.getAnimations({ subtree: true }).length)
+
+      if (modalBlockingVt) {
+        setSessionSubmitted(false)
+        setActiveSession({ paperId, mode })
+        queueMicrotask(focusMainHeading)
+        return
+      }
+
+      const vtNodes: HTMLElement[] = []
+      const preToken = String(Number(document.documentElement.dataset.vtSeq || '0') + 1)
+      if (options?.vtTitleEl && options.vtTitleEl.isConnected) {
+        bindVtNode(options.vtTitleEl, 'vt-paper-title', preToken, vtNodes)
+      }
+      if (
+        options?.vtCardEl &&
+        options.vtCardEl.isConnected &&
+        options.vtCardEl !== options?.vtTitleEl
+      ) {
+        bindVtNode(options.vtCardEl, 'vt-paper-card', preToken, vtNodes)
+      }
+
+      runViewTransition({
+        kind: 'enter-paper',
+        update: () => {
+          setSessionSubmitted(false)
+          setActiveSession({ paperId, mode })
+        },
+        onFinish: () => {
+          releaseVtNodes(vtNodes, preToken)
+          focusMainHeading()
+        }
+      })
+    },
+    [setLastPractice]
+  )
+
+  // 交卷或退出播放器会改变最近得分与 7 日统计，平滑开灯返回列表并刷新
   const backToList = useCallback(() => {
-    setActiveSession(null)
-    loadPapers()
-  }, [loadPapers])
+    const leavingPaperId = activeSession?.paperId ?? null
+    const vtNodes: HTMLElement[] = []
+    let boundToken = ''
 
-  if (activeSession !== null) {
+    runViewTransition({
+      kind: 'leave-paper',
+      update: () => {
+        setSessionSubmitted(false)
+        setActiveSession(null)
+      },
+      afterUpdate: (token) => {
+        boundToken = token
+        if (leavingPaperId === null) return
+        const targetTitle = document.querySelector<HTMLElement>(
+          `[data-paper-vt-title="${leavingPaperId}"]`
+        )
+        if (targetTitle && targetTitle.isConnected) {
+          const rect = targetTitle.getBoundingClientRect()
+          if (rect.height > 0 && rect.top >= 48 && rect.bottom <= window.innerHeight) {
+            bindVtNode(targetTitle, 'vt-paper-title', token, vtNodes)
+          }
+        }
+      },
+      onFinish: () => {
+        if (boundToken) releaseVtNodes(vtNodes, boundToken)
+        focusMainHeading()
+      }
+    })
+
+    loadPapers()
+    loadStatsOverview()
+  }, [activeSession?.paperId, loadPapers, loadStatsOverview])
+
+  // 全局快捷键：Ctrl/Cmd+K 命令面板、Ctrl/Cmd+1..7 主导航、? 帮助浮层、DEV Ctrl/Cmd+Shift+G
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (isImeComposing(e)) return
+
+      // DEV 设计画廊快捷键
+      if (
+        import.meta.env.DEV &&
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'g'
+      ) {
+        if (!hasOpenModal()) {
+          e.preventDefault()
+          setDevGalleryOpen((v) => !v)
+        }
+        return
+      }
+
+      if (devGalleryOpen) return
+
+      // Ctrl/Cmd + K：命令面板开关（允许面板已打开且焦点在内部搜索框时二次按下关闭）
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (hasOtherOpenModal(commandDialogRef.current)) return
+        if (!isCommandOpen && isTextInputTarget(e.target)) return
+        e.preventDefault()
+        setIsCommandOpen((prev) => !prev)
+        return
+      }
+
+      // Ctrl/Cmd + 1..8：切换主导航（模考答题中禁用、输入态/弹窗打开时禁用；交卷停留 ResultPage 时放行）
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key >= '1' &&
+        e.key <= String(TABS.length)
+      ) {
+        if ((activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive) return
+        if (isTextInputTarget(e.target) || hasOpenModal()) return
+        const targetTab = TABS[Number(e.key) - 1]
+        if (!targetTab) return
+        e.preventDefault()
+        navigateTab(targetTab.id)
+        return
+      }
+
+      // ?：打开/关闭快捷键帮助浮层（禁止加 !e.shiftKey，因 ? 在美式键盘即 Shift+/）
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '?' || e.key === '？')) {
+        if (isTextInputTarget(e.target)) return
+        if (!isShortcutsOpen && hasOpenModal()) return
+        e.preventDefault()
+        setIsShortcutsOpen((prev) => !prev)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    devGalleryOpen,
+    isCommandOpen,
+    isShortcutsOpen,
+    activeSession,
+    sessionSubmitted,
+    mockArenaActive,
+    navigateTab
+  ])
+
+  const renderMainContent = (): React.JSX.Element => {
+    if (DesignGalleryPage && devGalleryOpen) {
+      return (
+        <ErrorBoundary onGoHome={() => setDevGalleryOpen(false)} homeLabel="返回应用">
+          <Suspense fallback={<PageLoadingState title="正在加载设计系统画廊…" />}>
+            <DesignGalleryPage onExit={() => setDevGalleryOpen(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )
+    }
+
+    if (activeSession !== null) {
+      return (
+        <>
+          <ErrorBoundary onGoHome={backToList} homeLabel="返回真题库">
+            <PlayerPage
+              key={`${activeSession.paperId}-${activeSession.mode}`}
+              paperId={activeSession.paperId}
+              mode={activeSession.mode}
+              initialPaper={papers?.find((p) => p.id === activeSession.paperId) ?? null}
+              onBack={backToList}
+              onGoWrongBook={() => navigateTab('wrongbook')}
+              onOpenSettings={() => openSettings('preferences')}
+              onSubmitted={() => setSessionSubmitted(true)}
+            />
+          </ErrorBoundary>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            lockPreferences={activeSession.mode === 'mock' && !sessionSubmitted}
+            initialGroup={settingsInitialGroup}
+          />
+        </>
+      )
+    }
+
+    if (tab === 'mock-exam' && mockArenaActive) {
+      return (
+        <>
+          <ErrorBoundary
+            onGoHome={() => {
+              setMockArenaActive(false)
+              navigateTab('library')
+            }}
+            homeLabel="返回真题库"
+          >
+            <MockExamPage
+              onOpenSettings={() => openSettings('ai')}
+              onArenaActiveChange={setMockArenaActive}
+              onWorkspaceActiveChange={setMockReviewWide}
+            />
+          </ErrorBoundary>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            lockPreferences={true}
+            initialGroup={settingsInitialGroup}
+          />
+        </>
+      )
+    }
+
     return (
       <>
-        <PlayerPage
-          paperId={activeSession.paperId}
-          mode={activeSession.mode}
-          onBack={backToList}
-          onGoWrongBook={() => {
-            setActiveSession(null)
-            setTab('wrongbook')
-            loadPapers()
-          }}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-        />
+        <AppShell
+          tabs={TABS}
+          active={tab}
+          onTabChange={navigateTab}
+          onOpenSettings={() => openSettings('preferences')}
+          onOpenCommandPalette={() => setIsCommandOpen(true)}
+          onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={toggleSidebar}
+          themeSwitcher={
+            <ThemeQuickSwitcher
+              themeMode={themeMode}
+              activeTheme={activeTheme}
+              preferredLightThemeId={preferredLightThemeId}
+              preferredDarkThemeId={preferredDarkThemeId}
+              customThemes={customThemes}
+              readingFontScale={readingFontScale}
+              onChangeReadingFontScale={setReadingFontScale}
+              onSelectMode={handleSelectThemeMode}
+              onSelectTheme={handleSelectTheme}
+              onOpenAppearanceSettings={() => openSettings('appearance')}
+            />
+          }
+          onGoHome={() => navigateTab('library')}
+          width={
+            (tab === 'reading' && readingWorkspaceActive) ||
+            (tab === 'mock-exam' && mockReviewWide)
+              ? 'wide'
+              : tab === 'writing-translation' && wtWorkspaceActive
+                ? 'default'
+                : TAB_WIDTH[tab]
+          }
+          devActions={
+            import.meta.env.DEV ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setDevGalleryOpen(true)}
+                title="打开 Phase 2 设计画廊 (Ctrl+Shift+G)"
+                className="min-h-8"
+              >
+                设计画廊
+              </Button>
+            ) : undefined
+          }
+        >
+          {tab === 'library' && (
+            <div className="space-y-4">
+              {incompleteMockTitle && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warn/45 bg-warn-soft/25 px-4 py-3">
+                  <span className="text-fine text-ink">
+                    检测到未完成的全真整卷模考：<strong>{incompleteMockTitle}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setIncompleteMockTitle(null)}
+                    >
+                      稍后
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      onClick={() => {
+                        setIncompleteMockTitle(null)
+                        navigateTab('mock-exam')
+                      }}
+                    >
+                      继续考场
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <PaperLibraryPage
+                papers={papers}
+                error={error}
+                levelFilter={levelFilter}
+                onLevelFilterChange={setLevelFilter}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                yearFilter={yearFilter}
+                onYearFilterChange={setYearFilter}
+                statsOverview={statsOverview}
+                lastPractice={lastPractice}
+                onReload={reloadLibrary}
+                onStartSession={startPaperSession}
+              />
+            </div>
+          )}
+          {tab === 'mock-exam' && (
+            <MockExamPage
+              onOpenSettings={() => openSettings('ai')}
+              onArenaActiveChange={setMockArenaActive}
+              onWorkspaceActiveChange={setMockReviewWide}
+            />
+          )}
+          {tab === 'reading' && (
+            <ReadingLibraryPage
+              onOpenSettings={() => openSettings('ai')}
+              onWorkspaceActiveChange={setReadingWorkspaceActive}
+            />
+          )}
+          {tab === 'topic' && (
+            <TopicDrillPage onOpenSettings={() => openSettings('preferences')} />
+          )}
+          {tab === 'writing-translation' && (
+            <WritingTranslationPage
+              onOpenSettings={() => openSettings('preferences')}
+              onWorkspaceActiveChange={setWtWorkspaceActive}
+            />
+          )}
+          {tab === 'wrongbook' && (
+            <WrongBookPage
+              onGoLibrary={() => navigateTab('library')}
+              onOpenSettings={() => openSettings('preferences')}
+            />
+          )}
+          {tab === 'vocab' && <VocabPage onGoLibrary={() => navigateTab('library')} />}
+          {tab === 'stats' && <StatsPage onGoLibrary={() => navigateTab('library')} />}
+          {tab === 'resources' && <ResourcesPage />}
+        </AppShell>
+
         <SettingsModal
           isOpen={isSettingsOpen}
           onClose={() => setIsSettingsOpen(false)}
-          lockPreferences={activeSession.mode === 'mock'}
+          lockPreferences={false}
+          initialGroup={settingsInitialGroup}
         />
       </>
     )
   }
 
   return (
-    <div className="min-h-full bg-canvas">
-      <div className="mx-auto max-w-[1360px] px-8 py-8 lg:px-12 lg:py-10">
-        <header className="mb-9">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-[22px] font-medium tracking-tight text-ink">CET6 听力训练</h1>
-              <p className="mt-1 text-[13px] text-ink-3">
-                真题播放 · 逐句同步 · 自动评分 · 错题回顾 · AI 名师解析
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              className="flex items-center gap-1.5 rounded-ctl border border-line bg-surface px-3 py-1.5 text-[12px] text-ink-2 hover:bg-surface-sunken hover:text-ink transition-colors shadow-xs"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="12" cy="12" r="3" />
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-              </svg>
-              模型与设置
-            </button>
-          </div>
+    <ToastProvider>
+      {renderMainContent()}
 
-          <nav className="mt-6 inline-flex items-center gap-1.5 rounded-xl border border-line/60 bg-surface-sunken/80 p-1.5 shadow-inner">
-            {TABS.map((t) => {
-              const active = tab === t.id
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={cn(
-                    'rounded-lg px-4 py-2 text-[13px] transition-all duration-150',
-                    active
-                      ? 'bg-surface font-semibold text-brand-600 shadow-sm ring-1 ring-line/50'
-                      : 'text-ink-3 hover:bg-surface/50 hover:text-ink-2'
-                  )}
-                >
-                  {t.label}
-                </button>
-              )
-            })}
-          </nav>
-        </header>
-
-        <main className="rise">
-          {tab === 'library' && (() => {
-            const filteredPapers =
-              papers === null
-                ? null
-                : levelFilter === 'all'
-                  ? papers
-                  : papers.filter((p) => normalizePaperLevel(p) === levelFilter)
-
-            return (
-              <>
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <SectionLabel
-                    aside={filteredPapers ? `${filteredPapers.length} 套` : undefined}
-                  >
-                    真题库
-                  </SectionLabel>
-
-                  {papers && papers.length > 0 && (
-                    <div className="inline-flex items-center gap-1 rounded-lg border border-line/70 bg-surface-sunken/70 p-1">
-                      {LEVEL_FILTERS.map((f) => {
-                        const active = levelFilter === f.id
-                        return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            onClick={() => setLevelFilter(f.id)}
-                            className={cn(
-                              'rounded-md px-2.5 py-1 text-[12px] transition-colors',
-                              active
-                                ? 'bg-surface font-medium text-ink shadow-xs'
-                                : 'text-ink-3 hover:text-ink'
-                            )}
-                          >
-                            {f.label}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {error && (
-                  <Card className="border-bad/30 bg-bad-soft">
-                    <p className="text-[13px] text-bad">加载失败：{error}</p>
-                  </Card>
-                )}
-
-                {!error && filteredPapers === null && (
-                  <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-ink-3">
-                    <Spinner />
-                    正在读取题库…
-                  </div>
-                )}
-
-                {!error && filteredPapers !== null && papers!.length === 0 && (
-                  <EmptyState
-                    title="题库还是空的"
-                    hint="应用未检测到真题音频素材。您可以点击下方按钮一键打开本地素材目录放入真题，或参考使用手册导入。"
-                    action={
-                      <div className="flex items-center gap-3">
-                        <Button
-                          variant="primary"
-                          onClick={() => {
-                            window.api.app?.openAssetsFolder?.().catch(() => {})
-                          }}
-                        >
-                          打开本地素材目录
-                        </Button>
-                        <Button variant="subtle" onClick={loadPapers}>
-                          重新检测题库
-                        </Button>
-                      </div>
-                    }
-                  />
-                )}
-
-                {!error && filteredPapers !== null && papers!.length > 0 && filteredPapers.length === 0 && (
-                  <EmptyState
-                    title={`暂无 ${levelFilter === 'CET4' ? 'CET-4' : 'CET-6'} 真题`}
-                    hint="当前筛选级别下没有试卷，可以切换为「全部」查看已有真题。"
-                    action={
-                      <Button variant="subtle" onClick={() => setLevelFilter('all')}>
-                        查看全部真题
-                      </Button>
-                    }
-                  />
-                )}
-
-                {!error && filteredPapers !== null && filteredPapers.length > 0 && (
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-                    {filteredPapers.map((paper) => (
-                      <PaperCard
-                        key={paper.id}
-                        paper={paper}
-                        onPractice={() => setActiveSession({ paperId: paper.id, mode: 'practice' })}
-                        onMock={() => setActiveSession({ paperId: paper.id, mode: 'mock' })}
-                      />
-                    ))}
-                  </div>
-                )}
-              </>
-            )
-          })()}
-
-          {tab === 'wrongbook' && <WrongBookPage onGoLibrary={() => setTab('library')} />}
-          {tab === 'vocab' && <VocabPage onGoLibrary={() => setTab('library')} />}
-          {tab === 'stats' && <StatsPage onGoLibrary={() => setTab('library')} />}
-        </main>
-      </div>
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        lockPreferences={false}
-      />
-    </div>
+      {!devGalleryOpen && (
+        <>
+          <CommandPalette
+            open={isCommandOpen}
+            onClose={() => setIsCommandOpen(false)}
+            dialogRef={commandDialogRef}
+            tabs={TABS}
+            activeTab={tab}
+            papers={papers}
+            inPlayer={activeSession !== null}
+            activeSessionMode={sessionSubmitted ? undefined : activeSession?.mode}
+            mockLocked={(activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive}
+            onNavigateTab={(nextId) => {
+              if (isTabId(nextId)) navigateTab(nextId)
+            }}
+            onStartPaper={startPaperSession}
+            onCycleThemeMode={cycleThemeMode}
+            themeModeLabel={themeModeLabel}
+            themes={allThemes}
+            activeThemeId={activeTheme.id}
+            onSelectTheme={(id) => handleSelectTheme(id)}
+            onOpenAppearanceSettings={() => openSettings('appearance')}
+            onToggleSidebar={toggleSidebar}
+            sidebarCollapsed={sidebarCollapsed}
+            onOpenSettings={() => openSettings('preferences')}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
+            onOpenDevGallery={
+              import.meta.env.DEV ? () => setDevGalleryOpen(true) : undefined
+            }
+          />
+          <ShortcutsHelpDialog
+            open={isShortcutsOpen}
+            onClose={() => setIsShortcutsOpen(false)}
+          />
+        </>
+      )}
+    </ToastProvider>
   )
 }

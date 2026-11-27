@@ -1,5 +1,6 @@
-import { WRONGBOOK_PRESET_TAGS } from '@shared/types/domain'
+import { QUESTION_TYPE_TITLES, WRONGBOOK_PRESET_TAGS, type QuestionType } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
+import { Select, type SelectOption } from '../ui'
 import { Segmented, type SegmentedOption } from './Segmented'
 
 const MASTERED_OPTIONS: SegmentedOption<string>[] = [
@@ -16,39 +17,116 @@ const SECTION_OPTIONS: SegmentedOption<string>[] = [
   { label: 'C', value: 'C' }
 ]
 
+const TYPE_OPTIONS: SelectOption[] = [
+  { label: '全部题型', value: 'all' },
+  ...(Object.keys(QUESTION_TYPE_TITLES) as QuestionType[]).map((type) => ({
+    label: QUESTION_TYPE_TITLES[type],
+    value: type
+  }))
+]
+
 export function FilterBar({
   mastered,
   section,
+  year,
+  questionType,
   tag,
-  count,
+  availableYears,
+  availableTags,
+  filteredCount,
+  totalCount,
   refreshing,
   onMastered,
   onSection,
+  onYear,
+  onQuestionType,
   onTag
 }: {
   mastered: string
   section: string
+  year: string
+  questionType: string
   tag: string | null
-  count: number
+  availableYears: string[]
+  availableTags: string[]
+  filteredCount: number
+  totalCount: number
   refreshing: boolean
   onMastered: (v: string) => void
   onSection: (v: string) => void
+  onYear: (v: string) => void
+  onQuestionType: (v: string) => void
   onTag: (v: string | null) => void
 }): React.JSX.Element {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex items-center gap-2">
-        <span className="text-[11px] text-ink-3">掌握度</span>
-        <Segmented options={MASTERED_OPTIONS} value={mastered} onChange={onMastered} />
-      </div>
+  const yearOptions: SelectOption[] = [
+    { label: '全部年份', value: 'all' },
+    ...availableYears.map((y) => ({ label: `${y} 年`, value: y }))
+  ]
 
-      <div className="flex items-center gap-2">
-        <span className="text-[11px] text-ink-3">Section</span>
-        <Segmented options={SECTION_OPTIONS} value={section} onChange={onSection} />
+  // 预置标签优先展示，后附列表中已出现过的自定义标签
+  const allTagChips = Array.from(new Set<string>([...WRONGBOOK_PRESET_TAGS, ...availableTags]))
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex items-center gap-2">
+          <span className="text-caption text-ink-3">掌握度</span>
+          <Segmented
+            size="sm"
+            aria-label="掌握度筛选"
+            options={MASTERED_OPTIONS}
+            value={mastered}
+            onChange={onMastered}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-caption text-ink-3">Section</span>
+          <Segmented
+            size="sm"
+            aria-label="Section 筛选"
+            options={SECTION_OPTIONS}
+            value={section}
+            onChange={onSection}
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-caption text-ink-3">年份</span>
+          <Select
+            aria-label="年份筛选"
+            size="sm"
+            value={year}
+            options={yearOptions}
+            onChange={(e) => onYear(e.target.value)}
+            containerClassName="w-32"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-caption text-ink-3">题型</span>
+          <Select
+            aria-label="题型筛选"
+            size="sm"
+            value={questionType}
+            options={TYPE_OPTIONS}
+            onChange={(e) => onQuestionType(e.target.value)}
+            containerClassName="w-32"
+          />
+        </div>
+
+        <span className="tnum ml-auto font-mono text-caption text-ink-3">
+          {refreshing
+            ? '筛选中…'
+            : filteredCount !== totalCount
+              ? `命中 ${filteredCount} / ${totalCount} 条`
+              : `命中 ${totalCount} 条`}
+        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {WRONGBOOK_PRESET_TAGS.map((t) => {
+        <span className="mr-1 text-caption text-ink-3">标签</span>
+        {allTagChips.map((t) => {
           const active = tag === t
           return (
             <button
@@ -57,10 +135,10 @@ export function FilterBar({
               aria-pressed={active}
               onClick={() => onTag(active ? null : t)}
               className={cn(
-                'rounded-full px-2 py-0.5 text-[11px] leading-5 transition-colors',
+                'inline-flex min-h-6 items-center rounded-pill border px-2.5 text-caption transition-colors',
                 active
-                  ? 'bg-brand-50 font-medium text-brand-600'
-                  : 'bg-surface-sunken text-ink-3 hover:text-ink-2'
+                  ? 'border-accent/35 bg-accent-soft font-medium text-accent'
+                  : 'border-line bg-surface text-ink-3 hover:border-line-strong hover:text-ink-2'
               )}
             >
               {t}
@@ -68,10 +146,6 @@ export function FilterBar({
           )
         })}
       </div>
-
-      <span className="tnum ml-auto text-[11px] text-ink-3">
-        {refreshing ? '筛选中…' : `命中 ${count} 条`}
-      </span>
     </div>
   )
 }

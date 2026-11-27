@@ -1,42 +1,71 @@
+import { resolveCssToken } from '../../lib/css-color'
+
 /**
- * ECharts 在 canvas 里需要真实色值，无法消费 Tailwind 类。
- * 这里从 styles/index.css 的 @theme 设计 token 读取（这些变量已随构建产物落到 :root），
- * 保证图表配色与全站一致，且源码里不写死任何裸色值。
+ * ECharts 在 Canvas 2D 中仅支持标准 rgb/rgba/#hex/hsl，无法解析 oklch(...) 或 var(--color-*)。
+ * 通过 resolveCssToken 在指定主题作用域下实时求值并转为 rgb()/rgba()，
+ * 既支持 Light / Dark / Studio 三套作用域隔离，又不在源码中写死任何裸色值。
  */
 export interface ChartPalette {
+  ink: string
   ink2: string
   ink3: string
   line: string
-  brand500: string
-  brand200: string
-  brand50: string
+  lineStrong: string
+  accent: string
+  accentSoft: string
+  accentMid: string
   ok: string
+  warn: string
   bad: string
   surface: string
+  canvas: string
+  fontSans: string
+  fontMono: string
 }
 
-export function chartPalette(): ChartPalette {
-  const style = getComputedStyle(document.documentElement)
-  const read = (name: string): string => style.getPropertyValue(name).trim()
+export function chartPalette(scopeEl?: Element | null): ChartPalette {
+  const host = scopeEl ?? (typeof document !== 'undefined' ? document.documentElement : null)
+  const style = host && typeof getComputedStyle === 'function' ? getComputedStyle(host) : null
+
+  const accent = resolveCssToken('--color-accent', scopeEl)
+  const accentSoft = resolveCssToken('--color-accent-soft', scopeEl)
+  const accentMid = resolveCssToken('--color-accent', scopeEl, 0.28)
+
   return {
-    ink2: read('--color-ink-2'),
-    ink3: read('--color-ink-3'),
-    line: read('--color-line'),
-    brand500: read('--color-brand-500'),
-    brand200: read('--color-brand-200'),
-    brand50: read('--color-brand-50'),
-    ok: read('--color-ok'),
-    bad: read('--color-bad'),
-    surface: read('--color-surface')
+    ink: resolveCssToken('--color-ink', scopeEl),
+    ink2: resolveCssToken('--color-ink-2', scopeEl),
+    ink3: resolveCssToken('--color-ink-3', scopeEl),
+    line: resolveCssToken('--color-line', scopeEl),
+    lineStrong: resolveCssToken('--color-line-strong', scopeEl),
+    accent,
+    accentSoft,
+    accentMid,
+    ok: resolveCssToken('--color-ok', scopeEl),
+    warn: resolveCssToken('--color-warn', scopeEl),
+    bad: resolveCssToken('--color-bad', scopeEl),
+    surface: resolveCssToken('--color-surface', scopeEl),
+    canvas: resolveCssToken('--color-canvas', scopeEl),
+    fontSans: style?.getPropertyValue('--font-sans').trim() || 'sans-serif',
+    fontMono: style?.getPropertyValue('--font-mono').trim() || 'monospace'
   }
 }
 
-/** 各图共用的坐标轴/文字基座：不用 ECharts 默认黑，全部走语义 token。 */
+/** 各图共用的坐标轴/文字基座：全部走语义 token。 */
 export function axisBase(p: ChartPalette) {
   return {
-    axisLabel: { color: p.ink3, fontSize: 11 },
-    axisLine: { lineStyle: { color: p.line } },
+    axisLabel: { color: p.ink3, fontSize: 11, fontFamily: p.fontMono },
+    axisLine: { lineStyle: { color: p.lineStrong } },
     axisTick: { show: false },
     splitLine: { lineStyle: { color: p.line } }
+  }
+}
+
+/** 统一编辑部风格 Tooltip 基座 */
+export function tooltipBase(p: ChartPalette) {
+  return {
+    backgroundColor: p.surface,
+    borderColor: p.lineStrong,
+    borderWidth: 1,
+    textStyle: { color: p.ink, fontSize: 12, fontFamily: p.fontSans }
   }
 }

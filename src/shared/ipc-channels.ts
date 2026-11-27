@@ -25,13 +25,20 @@ export const IPC = {
   // ---- 错题本 ----
   WRONGBOOK_LIST: 'wrongbook:list',
   WRONGBOOK_UPDATE: 'wrongbook:update',
+  WRONGBOOK_ADD_BATCH: 'wrongbook:add-batch',
 
-  // ---- 生词本 ----
+  // ---- 生词本与词书 ----
   VOCAB_ADD: 'vocab:add',
+  VOCAB_ADD_BATCH: 'vocab:add-batch',
   VOCAB_LIST: 'vocab:list',
   VOCAB_LOOKUP: 'vocab:lookup',
+  VOCAB_SCAN_OPTIONS: 'vocab:scan-options',
   VOCAB_REVIEW: 'vocab:review',
   VOCAB_DELETE: 'vocab:delete',
+  VOCAB_LIST_BOOKS: 'vocab:list-books',
+  VOCAB_START_SESSION: 'vocab:start-session',
+  VOCAB_SUBMIT_BOOK_REVIEW: 'vocab:submit-book-review',
+  VOCAB_MARK_FAMILIAR: 'vocab:mark-familiar',
 
   // ---- 统计 ----
   STATS_OVERVIEW: 'stats:overview',
@@ -39,6 +46,7 @@ export const IPC = {
   // ---- AI ----
   AI_EXPLAIN_QUESTION: 'ai:explain-question',
   AI_ANALYZE_TRANSCRIPT: 'ai:analyze-transcript',
+  AI_PREVIEW_OPTIONS: 'ai:preview-options',
   AI_ABORT: 'ai:abort',
   AI_TEST_CONNECTION: 'ai:test-connection',
 
@@ -50,12 +58,42 @@ export const IPC = {
   DRILL_COMPOSE: 'drill:compose',
   DRILL_SUBMIT: 'drill:submit',
   DRILL_HISTORY: 'drill:history',
+  DRILL_TOPICS: 'drill:topics',
 
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   SETTINGS_GET_PUBLIC_AI_CONFIG: 'settings:get-public-ai-config',
-  SETTINGS_SET_AI_CONFIG: 'settings:set-ai-config'
+  SETTINGS_SET_AI_CONFIG: 'settings:set-ai-config',
+
+  // ---- 写作与翻译 ----
+  WT_LIST_SETS: 'wt:list-sets',
+  WT_GET_SET: 'wt:get-set',
+  WT_GET_VOCAB_GUIDE: 'wt:get-vocab-guide',
+  WT_SAVE_SUBMISSION: 'wt:save-submission',
+  WT_LIST_SUBMISSIONS: 'wt:list-submissions',
+  WT_DELETE_SUBMISSION: 'wt:delete-submission',
+  WT_AI_COACH: 'wt:ai-coach',
+  WT_OCR_IMAGE: 'wt:ocr-image',
+  WT_START_LAN_UPLOAD: 'wt:start-lan-upload',
+  WT_STOP_LAN_UPLOAD: 'wt:stop-lan-upload',
+
+  // ---- 四六级阅读理解 ----
+  READING_LIST_PAPERS: 'reading:list-papers',
+  READING_GET_PAPER: 'reading:get-paper',
+  READING_SUBMIT: 'reading:submit',
+  READING_RESULT: 'reading:result',
+  READING_AI_EXPLAIN: 'reading:ai-explain',
+
+  // ---- 710 分全真整卷模考 ----
+  MOCK_LIST_PAPERS: 'mock:list-papers',
+  MOCK_START: 'mock:start',
+  MOCK_SAVE_CHECKPOINT: 'mock:save-checkpoint',
+  MOCK_SUBMIT: 'mock:submit',
+  MOCK_GET_RESULT: 'mock:get-result',
+  MOCK_GRADE_SUBJECTIVE: 'mock:grade-subjective',
+  MOCK_SET_SELF_SCORE: 'mock:set-self-score',
+  MOCK_ABANDON: 'mock:abandon'
 } as const
 
 /**
@@ -64,7 +102,8 @@ export const IPC = {
  */
 export const IPC_EVENTS = {
   AI_CHUNK: 'ai:chunk',
-  AI_DONE: 'ai:done'
+  AI_DONE: 'ai:done',
+  WT_LAN_IMAGE_RECEIVED: 'wt:lan-image-received'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

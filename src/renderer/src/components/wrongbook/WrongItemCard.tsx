@@ -1,9 +1,22 @@
 import { useState } from 'react'
 import { WRONGBOOK_PRESET_TAGS, type MasteredLevel, type WrongBookItem } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
-import { Badge, Button, Card } from '../ui'
+import {
+  Badge,
+  Button,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  IconButton,
+  PenLineIcon,
+  PlusIcon,
+  Surface
+} from '../ui'
 import AiExplanation from '../ai/AiExplanation'
+import LookupableText from '../vocab/LookupableText'
 import { Segmented, type SegmentedOption } from './Segmented'
+import { deriveWrongItemMeta } from './derive'
 import type { WrongBookPatchInput } from './m4-api'
 
 const PRESET_TAGS: readonly string[] = WRONGBOOK_PRESET_TAGS
@@ -29,14 +42,20 @@ export function WrongItemCard({
   item,
   expanded,
   collapsible,
+  selected = false,
+  onToggleSelect,
   onToggle,
-  onUpdate
+  onUpdate,
+  onOpenSettings
 }: {
   item: WrongBookItem
   expanded: boolean
   collapsible: boolean
+  selected?: boolean
+  onToggleSelect?: () => void
   onToggle: () => void
   onUpdate: (questionId: number, patch: WrongBookPatchInput) => void
+  onOpenSettings?: () => void
 }): React.JSX.Element {
   const [showAnswer, setShowAnswer] = useState(false)
   const [editingNote, setEditingNote] = useState(false)
@@ -44,7 +63,10 @@ export function WrongItemCard({
   const [addingTag, setAddingTag] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
 
+  const meta = deriveWrongItemMeta(item)
   const customTags = item.tags.filter((t) => !PRESET_TAGS.includes(t))
+  const sectionTone =
+    item.section === 'A' ? 'sectionA' : item.section === 'B' ? 'sectionB' : 'sectionC'
 
   const update = (input: WrongBookPatchInput): void => onUpdate(item.questionId, input)
 
@@ -82,67 +104,86 @@ export function WrongItemCard({
   // 已掌握默认折叠：只显示一行摘要，点击展开
   if (!expanded) {
     return (
-      <Card className="p-3">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={false}
-          className="flex w-full items-center gap-2 text-left"
-        >
-          <span className="tnum shrink-0 text-[12px] text-ink-3">#{item.qNo}</span>
-          <span className="min-w-0 flex-1 truncate text-[12px] text-ink-2">{item.paperTitle}</span>
-          <Badge tone="ok">已掌握</Badge>
-          <svg
-            viewBox="0 0 24 24"
-            className="h-3.5 w-3.5 shrink-0 text-ink-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
+      <Surface elevation="flat" padding="none" className="px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          {onToggleSelect && (
+            <label className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center">
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={onToggleSelect}
+                aria-label={`选择第 ${item.qNo} 题`}
+                className="h-4 w-4 rounded-xs border-line-strong accent-accent"
+              />
+            </label>
+          )}
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={false}
+            className="flex min-h-7 flex-1 items-center gap-2.5 text-left"
           >
-            <path d="M9 6l6 6-6 6" />
-          </svg>
-        </button>
-      </Card>
+            <span className="tnum shrink-0 font-mono text-fine font-medium text-ink-3">
+              #{String(item.qNo).padStart(2, '0')}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-fine text-ink-2">
+              {item.paperTitle} · {meta.typeLabel}
+            </span>
+            <Badge tone="ok">已掌握</Badge>
+            <ChevronRightIcon size="sm" className="shrink-0 text-ink-3" />
+          </button>
+        </div>
+      </Surface>
     )
   }
 
   return (
-    <Card className="p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="tnum text-[13px] font-medium text-ink">#{item.qNo}</span>
-          <span className="truncate text-[12px] text-ink-2">{item.paperTitle}</span>
-          <Badge>{item.section}</Badge>
-          <span className="tnum text-[11px] text-ink-3">错 {item.wrongCount} 次</span>
-          <span className="tnum text-[11px] text-ink-3">{shortDate(item.lastWrongAt)}</span>
+    <Surface
+      elevation="raised"
+      padding="none"
+      className={cn(selected && 'border-accent/60')}
+    >
+      {/* 第 1 层：出处与元数据顶栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+          {onToggleSelect && (
+            <label className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center">
+              <input
+                type="checkbox"
+                checked={selected}
+                onChange={onToggleSelect}
+                aria-label={`选择第 ${item.qNo} 题`}
+                className="h-4 w-4 rounded-xs border-line-strong accent-accent"
+              />
+            </label>
+          )}
+          <span className="tnum font-mono text-body font-semibold text-ink">
+            #{String(item.qNo).padStart(2, '0')}
+          </span>
+          <span className="truncate text-fine font-medium text-ink-2">{item.paperTitle}</span>
+          <Badge tone={sectionTone}>
+            {meta.level} · Section {item.section} · {meta.typeLabel}
+          </Badge>
+          {meta.year && (
+            <span className="tnum font-mono text-caption text-ink-3">{meta.year} 年</span>
+          )}
+          <Badge tone="bad" className="tnum font-mono">
+            错 {item.wrongCount} 次
+          </Badge>
+          <span className="tnum font-mono text-caption text-ink-3">
+            {shortDate(item.lastWrongAt)}
+          </span>
         </div>
+
         <div className="flex shrink-0 items-center gap-2">
           {collapsible && (
-            <button
-              type="button"
-              onClick={onToggle}
-              title="收起"
-              aria-label="收起"
-              className="rounded-ctl p-1 text-ink-3 hover:bg-surface-sunken hover:text-ink"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M6 9l6 6 6-6" />
-              </svg>
-            </button>
+            <IconButton size="sm" label="收起卡片" onClick={onToggle}>
+              <ChevronDownIcon size="sm" />
+            </IconButton>
           )}
           <Segmented
+            size="sm"
+            aria-label="掌握度状态"
             options={LEVEL_OPTIONS}
             value={item.mastered}
             onChange={(v) => update({ mastered: v })}
@@ -150,156 +191,198 @@ export function WrongItemCard({
         </div>
       </div>
 
-      <div className="mt-3">
-        <p
-          className={cn(
-            'selectable text-[13px] leading-relaxed',
-            item.stem ? 'text-ink' : 'text-ink-3'
-          )}
-        >
-          {item.stem ?? '本题题干在音频中朗读'}
-        </p>
-        <div className="mt-2 grid grid-cols-1 gap-x-5 gap-y-0.5 sm:grid-cols-2">
+      {/* 第 2 层：主阅读区（出版物级英文排版：题干 > 选项） */}
+      <div className="border-b border-line px-4 py-4">
+        {item.stem ? (
+          <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
+            <LookupableText text={item.stem} questionId={item.questionId} clickLookup />
+          </p>
+        ) : (
+          <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
+            本题题干在音频中朗读，试卷仅展示选项（点击或划选英文即可查词）
+          </p>
+        )}
+
+        <ul className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {item.options.map((o) => {
             const isAnswer = showAnswer && o.label === item.answerLabel
             return (
-              <div
+              <li
                 key={o.label}
                 className={cn(
-                  'flex items-baseline gap-1.5 rounded-ctl px-1.5 py-0.5 text-[12px]',
-                  isAnswer ? 'bg-ok-soft text-ok' : 'text-ink-2'
+                  'flex items-start gap-2.5 rounded-ctl border px-3 py-2',
+                  isAnswer
+                    ? 'border-ok/40 bg-ok-soft text-ok'
+                    : 'border-line bg-surface-sunken/50 text-ink-2'
                 )}
               >
-                <span className="font-mono text-ink-3">{o.label}.</span>
-                <span className={cn('selectable', isAnswer && 'font-medium')}>{o.content}</span>
-              </div>
+                <span
+                  className={cn(
+                    'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border font-mono text-micro font-semibold',
+                    isAnswer
+                      ? 'border-ok bg-ok text-ok-ink'
+                      : 'border-line-strong bg-surface text-ink-2'
+                  )}
+                >
+                  {isAnswer ? <CheckIcon size="xs" /> : o.label}
+                </span>
+                <LookupableText
+                  text={o.content}
+                  questionId={item.questionId}
+                  clickLookup
+                  className={cn(
+                    'min-w-0 flex-1 text-reading leading-[1.68]',
+                    isAnswer ? 'font-medium text-ok' : 'text-ink-2'
+                  )}
+                />
+              </li>
             )
           })}
-        </div>
+        </ul>
       </div>
 
-      <div className="mt-3">
+      {/* 第 3 层：答案对比与出处定位条 */}
+      <div className="border-b border-line bg-surface-sunken/40 px-4 py-3">
         {showAnswer ? (
-          <div className="flex items-center gap-2 text-[12px]">
-            <span className="text-ink-3">正确答案</span>
-            <span className="font-mono font-medium text-ok">{item.answerLabel}</span>
-            <button
-              type="button"
-              onClick={() => setShowAnswer(false)}
-              className="text-ink-3 hover:text-ink-2"
-            >
+          <div className="rise-subtle flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-caption text-ink-3">正确答案</span>
+                <Badge tone="ok" className="gap-1 font-mono">
+                  <CheckIcon size="xs" />
+                  {item.answerLabel}
+                </Badge>
+              </div>
+              <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+              <div className="flex flex-wrap items-center gap-2 text-caption text-ink-3">
+                <span>历史错题记录：</span>
+                <span className="tnum font-mono text-ink-2">
+                  累计错 {item.wrongCount} 次（列表未保存历史错选字母）
+                </span>
+              </div>
+              <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+              <div className="text-caption text-ink-3">
+                出处定位：<span className="text-ink-2">{item.paperTitle}</span> · Section{' '}
+                {item.section} · 第 {item.qNo} 题
+              </div>
+            </div>
+
+            <Button size="xs" variant="ghost" onClick={() => setShowAnswer(false)}>
               收起答案
-            </button>
+            </Button>
           </div>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => setShowAnswer(true)}>
-            显示答案
-          </Button>
-        )}
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-        {PRESET_TAGS.map((t) => {
-          const on = item.tags.includes(t)
-          return (
-            <button
-              key={t}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggleTag(t)}
-              className={cn(
-                'rounded-full px-2 py-0.5 text-[11px] leading-5 transition-colors',
-                on
-                  ? 'bg-brand-50 font-medium text-brand-600'
-                  : 'bg-surface-sunken text-ink-3 hover:text-ink-2'
-              )}
-            >
-              {t}
-            </button>
-          )
-        })}
-        {customTags.map((t) => (
-          <span
-            key={t}
-            className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] leading-5 text-brand-600"
-          >
-            {t}
-            <button
-              type="button"
-              onClick={() => removeTag(t)}
-              aria-label={`移除标签 ${t}`}
-              className="text-brand-600 hover:text-brand-700"
-            >
-              ×
-            </button>
-          </span>
-        ))}
-        {addingTag ? (
-          <input
-            autoFocus
-            value={tagDraft}
-            onChange={(e) => setTagDraft(e.target.value)}
-            onBlur={commitTag}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') {
-                setTagDraft('')
-                setAddingTag(false)
-              }
-            }}
-            placeholder="标签名"
-            className="h-6 w-24 rounded-ctl border border-line-strong bg-surface-sunken px-2 text-[11px] text-ink outline-none focus:border-brand-500"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAddingTag(true)}
-            className="rounded-full border border-dashed border-line-strong px-2 py-0.5 text-[11px] leading-5 text-ink-3 hover:text-ink-2"
-          >
-            ＋ 自定义
-          </button>
-        )}
-      </div>
-
-      <div className="mt-3">
-        {editingNote ? (
-          <textarea
-            autoFocus
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            onBlur={commitNote}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') e.currentTarget.blur()
-            }}
-            rows={2}
-            placeholder="写点笔记…"
-            className="w-full resize-none rounded-ctl border border-line-strong bg-surface-sunken p-2 text-[12px] leading-relaxed text-ink outline-none focus:border-brand-500"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={startNote}
-            className="flex w-full items-center gap-2 rounded-ctl bg-surface-sunken px-2.5 py-1.5 text-left text-[12px]"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-3.5 w-3.5 shrink-0 text-ink-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
-            </svg>
-            <span className={cn('truncate', item.note ? 'selectable text-ink-2' : 'text-ink-4')}>
-              {item.note || '添加笔记…'}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button size="sm" variant="outline" onClick={() => setShowAnswer(true)}>
+              显示答案与出处
+            </Button>
+            <span className="tnum text-caption text-ink-3">
+              默认隐藏正确答案以防剧透 · 累计错 {item.wrongCount} 次
             </span>
-          </button>
+          </div>
         )}
       </div>
-      <AiExplanation questionId={item.questionId} />
-    </Card>
+
+      {/* 第 4 层：标签、笔记与 AI 名师解析 */}
+      <div className="space-y-3 px-4 py-3.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {PRESET_TAGS.map((t) => {
+            const on = item.tags.includes(t)
+            return (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleTag(t)}
+                className={cn(
+                  'inline-flex min-h-6 items-center rounded-pill border px-2.5 text-caption transition-colors',
+                  on
+                    ? 'border-accent/35 bg-accent-soft font-medium text-accent'
+                    : 'border-line bg-surface-sunken text-ink-3 hover:border-line-strong hover:text-ink-2'
+                )}
+              >
+                {t}
+              </button>
+            )
+          })}
+
+          {customTags.map((t) => (
+            <span
+              key={t}
+              className="inline-flex min-h-6 items-center gap-1 rounded-pill border border-accent/35 bg-accent-soft pl-2.5 pr-1 text-caption font-medium text-accent"
+            >
+              <span>{t}</span>
+              <button
+                type="button"
+                onClick={() => removeTag(t)}
+                aria-label={`移除标签 ${t}`}
+                className="inline-flex h-5 w-5 items-center justify-center rounded-pill text-accent hover:bg-accent/15 hover:text-accent-hover"
+              >
+                <CloseIcon size="xs" />
+              </button>
+            </span>
+          ))}
+
+          {addingTag ? (
+            <input
+              autoFocus
+              value={tagDraft}
+              onChange={(e) => setTagDraft(e.target.value)}
+              onBlur={commitTag}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') {
+                  setTagDraft('')
+                  setAddingTag(false)
+                }
+              }}
+              placeholder="输入标签名"
+              aria-label="自定义错因标签"
+              className="h-6 w-28 rounded-ctl border border-line-strong bg-surface-sunken px-2 text-caption text-ink outline-none focus:border-focus"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAddingTag(true)}
+              className="inline-flex min-h-6 items-center gap-1 rounded-pill border border-dashed border-line-strong px-2.5 text-caption text-ink-3 transition-colors hover:border-accent/50 hover:text-ink-2"
+            >
+              <PlusIcon size="xs" />
+              <span>自定义</span>
+            </button>
+          )}
+        </div>
+
+        <div>
+          {editingNote ? (
+            <textarea
+              autoFocus
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onBlur={commitNote}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') e.currentTarget.blur()
+              }}
+              rows={2}
+              placeholder="记录错因、连读难点或生词提示…"
+              aria-label="错题笔记"
+              className="selectable w-full resize-none rounded-ctl border border-line-strong bg-surface-sunken p-2.5 text-fine leading-relaxed text-ink outline-none focus:border-focus"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={startNote}
+              className="flex min-h-8 w-full items-center gap-2 rounded-ctl border border-line bg-surface-sunken/70 px-3 py-1.5 text-left text-fine transition-colors hover:border-line-strong"
+            >
+              <PenLineIcon size="sm" className="shrink-0 text-ink-3" />
+              <span className={cn('truncate', item.note ? 'selectable text-ink-2' : 'text-ink-3')}>
+                {item.note || '添加复盘笔记…'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
+      </div>
+    </Surface>
   )
 }

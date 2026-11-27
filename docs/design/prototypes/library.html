@@ -1,0 +1,1378 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>真题库 · Editorial Listening | CET4/6 听力训练</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-display: 'Instrument Serif', 'Georgia', 'Cambria', 'Times New Roman', serif;
+      --font-sans: 'Plus Jakarta Sans', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', 'JetBrainsMono Nerd Font', 'Cascadia Mono', 'Consolas', monospace;
+
+      --space-1: 4px;
+      --space-2: 8px;
+      --space-3: 12px;
+      --space-4: 16px;
+      --space-5: 20px;
+      --space-6: 24px;
+      --space-8: 32px;
+
+      --radius-ctl: 8px;
+      --radius-card: 12px;
+
+      --dur-instant: 80ms;
+      --dur-fast: 150ms;
+      --dur-base: 240ms;
+      --ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+      --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+
+      /* Light — Editorial Listening */
+      --color-canvas: oklch(0.975 0.008 85);
+      --color-surface: oklch(0.992 0.004 85);
+      --color-surface-sunken: oklch(0.945 0.010 82);
+      --color-line: oklch(0.885 0.012 82);
+      --color-line-strong: oklch(0.615 0.015 80);
+      --color-ink: oklch(0.205 0.014 70);
+      --color-ink-2: oklch(0.365 0.014 72);
+      --color-ink-3: oklch(0.495 0.012 75);
+      --color-ink-4: oklch(0.585 0.010 78);
+      --color-accent: oklch(0.430 0.105 248);
+      --color-accent-hover: oklch(0.370 0.092 248);
+      --color-accent-soft: oklch(0.945 0.022 248);
+      --color-accent-ink: oklch(0.990 0.004 85);
+      --color-focus: oklch(0.465 0.118 248);
+      --color-ok: oklch(0.455 0.105 155);
+      --color-ok-soft: oklch(0.950 0.024 155);
+      --color-warn: oklch(0.485 0.105 65);
+      --color-warn-soft: oklch(0.955 0.030 78);
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: only dark;
+      --color-canvas: oklch(0.165 0.009 75);
+      --color-surface: oklch(0.210 0.010 75);
+      --color-surface-sunken: oklch(0.140 0.008 75);
+      --color-line: oklch(0.310 0.012 75);
+      --color-line-strong: oklch(0.515 0.014 75);
+      --color-ink: oklch(0.935 0.008 82);
+      --color-ink-2: oklch(0.805 0.010 80);
+      --color-ink-3: oklch(0.680 0.010 78);
+      --color-ink-4: oklch(0.560 0.010 78);
+      --color-accent: oklch(0.710 0.130 245);
+      --color-accent-hover: oklch(0.760 0.125 245);
+      --color-accent-soft: oklch(0.270 0.045 245);
+      --color-accent-ink: oklch(0.155 0.015 245);
+      --color-focus: oklch(0.740 0.135 245);
+      --color-ok: oklch(0.745 0.135 155);
+      --color-ok-soft: oklch(0.255 0.045 155);
+      --color-warn: oklch(0.785 0.135 75);
+      --color-warn-soft: oklch(0.270 0.045 75);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--color-canvas);
+      color: var(--color-ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    .tnum {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    :where(button, a, select, input):focus-visible {
+      outline: 3px solid var(--color-focus);
+      outline-offset: 2px;
+    }
+
+    /* 应用骨架：定制桌面标题栏 + 可折叠侧边栏 + 主工作区 */
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--color-canvas);
+      color: var(--color-ink);
+    }
+
+    .titlebar {
+      height: 44px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--color-line);
+      background-color: var(--color-surface);
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--color-line-strong);
+      border-radius: 6px;
+      color: var(--color-accent);
+      background-color: var(--color-accent-soft);
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: -0.01em;
+      color: var(--color-ink);
+    }
+
+    .brand-edition {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-ink-3);
+      padding-left: 10px;
+      border-left: 1px solid var(--color-line);
+    }
+
+    .titlebar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .cmd-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 30px;
+      padding: 0 10px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-ctl);
+      background-color: var(--color-surface-sunken);
+      color: var(--color-ink-2);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .cmd-trigger:hover {
+      border-color: var(--color-line-strong);
+      color: var(--color-ink);
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 5px;
+      border: 1px solid var(--color-line-strong);
+      border-radius: 4px;
+      background-color: var(--color-surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.2;
+      color: var(--color-ink-2);
+    }
+
+    .btn-ctl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 30px;
+      padding: 0 11px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-ctl);
+      background-color: var(--color-surface);
+      color: var(--color-ink-2);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .btn-ctl:hover {
+      background-color: var(--color-surface-sunken);
+      border-color: var(--color-line-strong);
+      color: var(--color-ink);
+    }
+
+    .win-controls-reserve {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding-left: 12px;
+      border-left: 1px solid var(--color-line);
+      color: var(--color-ink-3);
+      font-size: 11px;
+    }
+
+    .shell-body {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* 侧边导航栏 */
+    .sidebar {
+      width: 212px;
+      flex-shrink: 0;
+      border-right: 1px solid var(--color-line);
+      background-color: var(--color-surface);
+      padding: 14px 10px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: width var(--dur-base) var(--ease-standard);
+    }
+
+    .sidebar[data-collapsed="true"] {
+      width: 60px;
+    }
+
+    .sidebar[data-collapsed="true"] .nav-label,
+    .sidebar[data-collapsed="true"] .nav-shortcut,
+    .sidebar[data-collapsed="true"] .sidebar-foot-text {
+      display: none;
+    }
+
+    .nav-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-item {
+      width: 100%;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-ctl);
+      background: transparent;
+      color: var(--color-ink-2);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      cursor: pointer;
+      position: relative;
+      transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .nav-item:hover {
+      background-color: var(--color-surface-sunken);
+      color: var(--color-ink);
+    }
+
+    .nav-item[aria-current="page"] {
+      background-color: var(--color-accent-soft);
+      color: var(--color-accent);
+      font-weight: 600;
+    }
+
+    .nav-item[aria-current="page"]::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      border-radius: 0 2px 2px 0;
+      background-color: var(--color-accent);
+    }
+
+    .nav-shortcut {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-ink-3);
+    }
+
+    .sidebar-foot {
+      padding-top: 10px;
+      border-top: 1px solid var(--color-line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* 主内容滚动区 */
+    .main-scroll {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      padding: 28px 36px 48px;
+    }
+
+    .container-default {
+      max-width: 1360px;
+      margin: 0 auto;
+    }
+
+    /* 编辑式刊头与今日状态区 */
+    .editorial-masthead {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+      gap: 24px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--color-line);
+      align-items: end;
+    }
+
+    @media (max-width: 1080px) {
+      .editorial-masthead {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--color-accent);
+      margin-bottom: 6px;
+    }
+
+    .page-title-row {
+      display: flex;
+      align-items: baseline;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    h1.page-title {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+      color: var(--color-ink);
+    }
+
+    .page-title-en {
+      font-family: var(--font-display);
+      font-style: italic;
+      font-size: 26px;
+      font-weight: 400;
+      color: var(--color-ink-3);
+    }
+
+    .masthead-desc {
+      margin-top: 8px;
+      color: var(--color-ink-2);
+      font-size: 14px;
+      max-width: 60ch;
+    }
+
+    /* 续练与状态条（单层 surface，无卡中卡） */
+    .resume-strip {
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-card);
+      background-color: var(--color-surface);
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .resume-meta {
+      min-width: 0;
+    }
+
+    .resume-eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--color-ink-3);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background-color: var(--color-ok);
+      flex-shrink: 0;
+    }
+
+    .resume-paper {
+      margin-top: 4px;
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .resume-year {
+      font-family: var(--font-display);
+      font-size: 24px;
+      line-height: 1;
+      color: var(--color-ink);
+    }
+
+    .resume-sub {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-ink-2);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 16px;
+      border: 1px solid var(--color-accent);
+      border-radius: var(--radius-ctl);
+      background-color: var(--color-accent);
+      color: var(--color-accent-ink);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color var(--dur-fast) var(--ease-standard);
+    }
+
+    .btn-primary:hover {
+      background-color: var(--color-accent-hover);
+      border-color: var(--color-accent-hover);
+    }
+
+    /* 筛选条 */
+    .filter-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 0;
+      border-bottom: 1px solid var(--color-line);
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-ctl);
+      background-color: var(--color-surface-sunken);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      min-height: 28px;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--color-ink-2);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .seg-btn:hover {
+      color: var(--color-ink);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background-color: var(--color-surface);
+      color: var(--color-ink);
+      font-weight: 600;
+      box-shadow: 0 1px 2px oklch(0 0 0 / 0.08);
+    }
+
+    .select-ctl {
+      min-height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-ctl);
+      background-color: var(--color-surface);
+      color: var(--color-ink);
+      font-family: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .count-stat {
+      font-size: 12px;
+      color: var(--color-ink-3);
+    }
+
+    /* 年份时间轴与编辑式网格 */
+    .year-section {
+      margin-top: 28px;
+    }
+
+    .year-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--color-line-strong);
+      margin-bottom: 16px;
+    }
+
+    .year-heading-left {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .year-num {
+      font-family: var(--font-display);
+      font-size: 30px;
+      line-height: 1;
+      color: var(--color-ink);
+    }
+
+    .year-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-ink-3);
+      letter-spacing: 0.06em;
+    }
+
+    .paper-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 14px;
+    }
+
+    /* 刊物式真题卡片（去紫蓝渐变条、1px 边框与结构留白） */
+    .paper-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 20px;
+      border: 1px solid var(--color-line);
+      border-radius: var(--radius-card);
+      background-color: var(--color-surface);
+      transition: border-color var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .paper-card:hover {
+        transform: translateY(-2px);
+      }
+    }
+
+    .paper-card:hover {
+      border-color: var(--color-accent);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-issue {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .issue-date {
+      font-family: var(--font-display);
+      font-size: 28px;
+      line-height: 1;
+      color: var(--color-ink);
+      letter-spacing: -0.01em;
+    }
+
+    .issue-set {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--color-ink-2);
+    }
+
+    .badge-level {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border: 1px solid var(--color-line-strong);
+      border-radius: 5px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--color-ink-2);
+      background-color: var(--color-surface-sunken);
+    }
+
+    .badge-level[data-level="CET6"] {
+      border-color: var(--color-accent);
+      color: var(--color-accent);
+      background-color: var(--color-accent-soft);
+    }
+
+    /* Hover 迷你声波预览槽（平时安静，hover 浮现包络线） */
+    .mini-wave-slot {
+      margin: 14px 0 10px;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background-color: var(--color-surface-sunken);
+      border: 1px solid transparent;
+      transition: border-color var(--dur-fast) var(--ease-standard);
+    }
+
+    .paper-card:hover .mini-wave-slot {
+      border-color: var(--color-line);
+    }
+
+    .mini-wave-svg {
+      flex: 1;
+      height: 18px;
+      color: var(--color-ink-3);
+      opacity: 0.55;
+      transition: opacity var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .paper-card:hover .mini-wave-svg {
+      opacity: 1;
+      color: var(--color-accent);
+    }
+
+    .mini-wave-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--color-ink-3);
+      white-space: nowrap;
+    }
+
+    .card-metrics {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0 12px;
+      border-top: 1px solid var(--color-line);
+      font-size: 13px;
+    }
+
+    .metric-score {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+
+    .est-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background-color: var(--color-accent-soft);
+      color: var(--color-accent);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .score-val {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--color-ink);
+    }
+
+    .unattempted-tag {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--color-ink-3);
+    }
+
+    .card-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .btn-mode {
+      min-height: 34px;
+      border-radius: var(--radius-ctl);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
+    }
+
+    .btn-practice {
+      border: 1px solid var(--color-line-strong);
+      background-color: var(--color-surface);
+      color: var(--color-ink);
+    }
+
+    .btn-practice:hover {
+      border-color: var(--color-ink);
+      background-color: var(--color-surface-sunken);
+    }
+
+    .btn-mock {
+      border: 1px solid var(--color-accent);
+      background-color: var(--color-accent-soft);
+      color: var(--color-accent);
+    }
+
+    .btn-mock:hover {
+      background-color: var(--color-accent);
+      color: var(--color-accent-ink);
+    }
+
+    /* 声波骨架屏（演示切态） */
+    .skeleton-panel[hidden],
+    .catalog-panel[hidden] {
+      display: none;
+    }
+
+    .skel-wave {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      height: 22px;
+    }
+
+    .skel-bar {
+      width: 3px;
+      border-radius: 2px;
+      background-color: var(--color-line-strong);
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .skel-bar {
+        animation: wavePulse 1.4s ease-in-out infinite;
+      }
+      @keyframes wavePulse {
+        0%, 100% { opacity: 0.35; }
+        50% { opacity: 0.85; }
+      }
+    }
+
+    .skel-line {
+      height: 12px;
+      border-radius: 4px;
+      background-color: var(--color-surface-sunken);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部融合标题栏（模拟 T2 titleBarOverlay 预留右侧窗口按钮宽度） -->
+    <header class="titlebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 9v6M22 12h-2"/>
+          </svg>
+        </span>
+        <span class="brand-name">CET4/6 听力训练</span>
+        <span class="brand-edition">EDITORIAL LISTENING · PROTOTYPE</span>
+      </div>
+
+      <div class="titlebar-actions">
+        <button type="button" class="cmd-trigger" aria-label="打开命令面板">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <span>跳转真题 / 命令…</span>
+          <kbd class="kbd">Ctrl K</kbd>
+        </button>
+
+        <button type="button" id="skeletonToggle" class="btn-ctl" aria-pressed="false">
+          <span>声波骨架屏预览</span>
+        </button>
+
+        <button type="button" id="themeToggle" class="btn-ctl" aria-pressed="false">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <span id="themeToggleLabel">切换暗色主题</span>
+        </button>
+
+        <div class="win-controls-reserve" aria-hidden="true">
+          <span>—</span>
+          <span>□</span>
+          <span>×</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="shell-body">
+      <!-- 左侧可折叠导航 -->
+      <aside class="sidebar" id="sidebar" data-collapsed="false">
+        <nav aria-label="主导航">
+          <ul class="nav-list">
+            <li>
+              <button type="button" class="nav-item" aria-current="page">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+                </svg>
+                <span class="nav-label">真题库</span>
+                <span class="nav-shortcut">1</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>
+                </svg>
+                <span class="nav-label">专项训练</span>
+                <span class="nav-shortcut">2</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+                <span class="nav-label">写作与翻译</span>
+                <span class="nav-shortcut">3</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                </svg>
+                <span class="nav-label">错题本</span>
+                <span class="nav-shortcut">4</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span class="nav-label">生词本</span>
+                <span class="nav-shortcut">5</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>
+                </svg>
+                <span class="nav-label">统计</span>
+                <span class="nav-shortcut">6</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" class="nav-item">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>
+                </svg>
+                <span class="nav-label">学习资源</span>
+                <span class="nav-shortcut">7</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+
+        <div class="sidebar-foot">
+          <button type="button" id="collapseBtn" class="btn-ctl" style="width:100%; justify-content: center;" aria-label="折叠或展开侧边栏">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
+            </svg>
+            <span class="sidebar-foot-text">收起导航</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- 主工作区 -->
+      <main class="main-scroll">
+        <div class="container-default">
+          <!-- 状态标题区（刊头 + 续练入口） -->
+          <section class="editorial-masthead" aria-label="学习状态与续练">
+            <div>
+              <div class="kicker">ARCHIVE · 2016–2026 · 41 PAPERS READY</div>
+              <div class="page-title-row">
+                <h1 class="page-title">真题库</h1>
+                <span class="page-title-en" lang="en">Editorial Listening</span>
+              </div>
+              <p class="masthead-desc">
+                精选历年四六级听力全真音频与逐句精听时间轴。点击套卷即刻「关灯」进入 Studio 精听暗场；模考模式将锁定原文与倍速，还原考场节奏。
+              </p>
+            </div>
+
+            <div class="resume-strip">
+              <div class="resume-meta">
+                <div class="resume-eyebrow">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span>今日连续第 <strong class="tnum">4</strong> 天 · 上次停留在</span>
+                </div>
+                <div class="resume-paper">
+                  <span class="resume-year tnum">2025.12</span>
+                  <span class="resume-sub">CET-6 第 1 套 · 估算 182.5 分</span>
+                </div>
+              </div>
+              <button type="button" class="btn-primary">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="6 3 20 12 6 21 6 3"/>
+                </svg>
+                <span>继续练习</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- 筛选工具条 -->
+          <div class="filter-toolbar">
+            <div class="filter-group">
+              <div class="segmented" role="group" aria-label="级别筛选">
+                <button type="button" class="seg-btn" data-level-filter="all" aria-pressed="true">全部</button>
+                <button type="button" class="seg-btn" data-level-filter="CET6" aria-pressed="false">CET-6</button>
+                <button type="button" class="seg-btn" data-level-filter="CET4" aria-pressed="false">CET-4</button>
+              </div>
+
+              <div class="segmented" role="group" aria-label="完成度筛选">
+                <button type="button" class="seg-btn" data-status-filter="all" aria-pressed="true">全部状态</button>
+                <button type="button" class="seg-btn" data-status-filter="done" aria-pressed="false">已作答</button>
+                <button type="button" class="seg-btn" data-status-filter="todo" aria-pressed="false">未作答</button>
+              </div>
+
+              <label for="yearFilter" class="count-stat" style="margin-left:4px;">年份</label>
+              <select id="yearFilter" class="select-ctl">
+                <option value="all">全部年份 (2016–2026)</option>
+                <option value="2026">2026 年</option>
+                <option value="2025">2025 年</option>
+                <option value="2024">2024 年</option>
+              </select>
+            </div>
+
+            <div class="toolbar-right">
+              <span class="count-stat tnum" id="visibleCount">显示 7 / 41 套</span>
+            </div>
+          </div>
+
+          <!-- 声波骨架屏预览面板 -->
+          <div id="skeletonPanel" class="skeleton-panel" hidden>
+            <div class="year-section">
+              <div class="year-heading">
+                <div class="year-heading-left">
+                  <span class="year-num tnum">2025</span>
+                  <span class="year-tag">LOADING ACOUSTIC INDEX…</span>
+                </div>
+              </div>
+              <div class="paper-grid">
+                <div class="paper-card" aria-hidden="true">
+                  <div class="skel-line" style="width:45%; height:22px;"></div>
+                  <div class="mini-wave-slot" style="margin-top:16px;">
+                    <div class="skel-wave">
+                      <span class="skel-bar" style="height:8px"></span><span class="skel-bar" style="height:16px"></span><span class="skel-bar" style="height:12px"></span><span class="skel-bar" style="height:20px"></span><span class="skel-bar" style="height:10px"></span><span class="skel-bar" style="height:18px"></span><span class="skel-bar" style="height:14px"></span><span class="skel-bar" style="height:8px"></span><span class="skel-bar" style="height:16px"></span><span class="skel-bar" style="height:20px"></span><span class="skel-bar" style="height:11px"></span><span class="skel-bar" style="height:15px"></span>
+                    </div>
+                  </div>
+                  <div class="skel-line" style="width:70%; margin-top:12px;"></div>
+                </div>
+                <div class="paper-card" aria-hidden="true">
+                  <div class="skel-line" style="width:42%; height:22px;"></div>
+                  <div class="mini-wave-slot" style="margin-top:16px;">
+                    <div class="skel-wave">
+                      <span class="skel-bar" style="height:12px"></span><span class="skel-bar" style="height:8px"></span><span class="skel-bar" style="height:19px"></span><span class="skel-bar" style="height:14px"></span><span class="skel-bar" style="height:10px"></span><span class="skel-bar" style="height:17px"></span><span class="skel-bar" style="height:9px"></span><span class="skel-bar" style="height:18px"></span><span class="skel-bar" style="height:14px"></span><span class="skel-bar" style="height:11px"></span><span class="skel-bar" style="height:16px"></span><span class="skel-bar" style="height:8px"></span>
+                    </div>
+                  </div>
+                  <div class="skel-line" style="width:65%; margin-top:12px;"></div>
+                </div>
+                <div class="paper-card" aria-hidden="true">
+                  <div class="skel-line" style="width:48%; height:22px;"></div>
+                  <div class="mini-wave-slot" style="margin-top:16px;">
+                    <div class="skel-wave">
+                      <span class="skel-bar" style="height:10px"></span><span class="skel-bar" style="height:15px"></span><span class="skel-bar" style="height:20px"></span><span class="skel-bar" style="height:11px"></span><span class="skel-bar" style="height:17px"></span><span class="skel-bar" style="height:13px"></span><span class="skel-bar" style="height:8px"></span><span class="skel-bar" style="height:16px"></span><span class="skel-bar" style="height:19px"></span><span class="skel-bar" style="height:12px"></span><span class="skel-bar" style="height:14px"></span><span class="skel-bar" style="height:9px"></span>
+                    </div>
+                  </div>
+                  <div class="skel-line" style="width:60%; margin-top:12px;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 真题编辑式网格 -->
+          <div id="catalogPanel" class="catalog-panel">
+            <!-- 2026 -->
+            <section class="year-section" data-year-group="2026">
+              <div class="year-heading">
+                <div class="year-heading-left">
+                  <h2 class="year-num tnum">2026</h2>
+                  <span class="year-tag">ISSUE 2026 · 2 SETS</span>
+                </div>
+                <span class="count-stat tnum">2 套</span>
+              </div>
+              <div class="paper-grid">
+                <article class="paper-card" data-level="CET4" data-year="2026" data-status="done">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2026.06</span>
+                        <span class="issue-set">第 1 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET4">CET-4</span>
+                    </div>
+                    <div class="mini-wave-slot" title="音频包络预览">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="6" width="2" height="6" fill="currentColor"/><rect x="5" y="3" width="2" height="12" fill="currentColor"/><rect x="10" y="5" width="2" height="8" fill="currentColor"/><rect x="15" y="1" width="2" height="16" fill="currentColor"/><rect x="20" y="4" width="2" height="10" fill="currentColor"/><rect x="25" y="2" width="2" height="14" fill="currentColor"/><rect x="30" y="7" width="2" height="4" fill="currentColor"/><rect x="35" y="3" width="2" height="12" fill="currentColor"/><rect x="40" y="1" width="2" height="16" fill="currentColor"/><rect x="45" y="5" width="2" height="8" fill="currentColor"/><rect x="50" y="3" width="2" height="12" fill="currentColor"/><rect x="55" y="6" width="2" height="6" fill="currentColor"/><rect x="60" y="2" width="2" height="14" fill="currentColor"/><rect x="65" y="4" width="2" height="10" fill="currentColor"/><rect x="70" y="1" width="2" height="16" fill="currentColor"/><rect x="75" y="5" width="2" height="8" fill="currentColor"/><rect x="80" y="3" width="2" height="12" fill="currentColor"/><rect x="85" y="6" width="2" height="6" fill="currentColor"/><rect x="90" y="2" width="2" height="14" fill="currentColor"/><rect x="95" y="4" width="2" height="10" fill="currentColor"/><rect x="100" y="1" width="2" height="16" fill="currentColor"/><rect x="105" y="5" width="2" height="8" fill="currentColor"/><rect x="110" y="3" width="2" height="12" fill="currentColor"/><rect x="115" y="7" width="2" height="4" fill="currentColor"/><rect x="120" y="2" width="2" height="14" fill="currentColor"/><rect x="125" y="4" width="2" height="10" fill="currentColor"/><rect x="130" y="1" width="2" height="16" fill="currentColor"/><rect x="135" y="5" width="2" height="8" fill="currentColor"/><rect x="140" y="3" width="2" height="12" fill="currentColor"/><rect x="145" y="6" width="2" height="6" fill="currentColor"/><rect x="150" y="2" width="2" height="14" fill="currentColor"/><rect x="155" y="4" width="2" height="10" fill="currentColor"/><rect x="160" y="6" width="2" height="6" fill="currentColor"/><rect x="165" y="4" width="2" height="10" fill="currentColor"/><rect x="170" y="7" width="2" height="4" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 26m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="metric-score">
+                        <span class="est-tag">估算</span>
+                        <span class="score-val tnum">168.0</span>
+                        <span class="count-stat">/ 248.5</span>
+                      </span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="paper-card" data-level="CET6" data-year="2026" data-status="todo">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2026.06</span>
+                        <span class="issue-set">第 2 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET6">CET-6</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="5" width="2" height="8" fill="currentColor"/><rect x="5" y="2" width="2" height="14" fill="currentColor"/><rect x="10" y="4" width="2" height="10" fill="currentColor"/><rect x="15" y="6" width="2" height="6" fill="currentColor"/><rect x="20" y="1" width="2" height="16" fill="currentColor"/><rect x="25" y="3" width="2" height="12" fill="currentColor"/><rect x="30" y="5" width="2" height="8" fill="currentColor"/><rect x="35" y="2" width="2" height="14" fill="currentColor"/><rect x="40" y="6" width="2" height="6" fill="currentColor"/><rect x="45" y="3" width="2" height="12" fill="currentColor"/><rect x="50" y="1" width="2" height="16" fill="currentColor"/><rect x="55" y="4" width="2" height="10" fill="currentColor"/><rect x="60" y="5" width="2" height="8" fill="currentColor"/><rect x="65" y="2" width="2" height="14" fill="currentColor"/><rect x="70" y="4" width="2" height="10" fill="currentColor"/><rect x="75" y="6" width="2" height="6" fill="currentColor"/><rect x="80" y="2" width="2" height="14" fill="currentColor"/><rect x="85" y="1" width="2" height="16" fill="currentColor"/><rect x="90" y="5" width="2" height="8" fill="currentColor"/><rect x="95" y="3" width="2" height="12" fill="currentColor"/><rect x="100" y="4" width="2" height="10" fill="currentColor"/><rect x="105" y="6" width="2" height="6" fill="currentColor"/><rect x="110" y="2" width="2" height="14" fill="currentColor"/><rect x="115" y="3" width="2" height="12" fill="currentColor"/><rect x="120" y="1" width="2" height="16" fill="currentColor"/><rect x="125" y="5" width="2" height="8" fill="currentColor"/><rect x="130" y="4" width="2" height="10" fill="currentColor"/><rect x="135" y="2" width="2" height="14" fill="currentColor"/><rect x="140" y="6" width="2" height="6" fill="currentColor"/><rect x="145" y="3" width="2" height="12" fill="currentColor"/><rect x="150" y="5" width="2" height="8" fill="currentColor"/><rect x="155" y="2" width="2" height="14" fill="currentColor"/><rect x="160" y="4" width="2" height="10" fill="currentColor"/><rect x="165" y="6" width="2" height="6" fill="currentColor"/><rect x="170" y="5" width="2" height="8" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 27m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="unattempted-tag">尚未作答</span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <!-- 2025 -->
+            <section class="year-section" data-year-group="2025">
+              <div class="year-heading">
+                <div class="year-heading-left">
+                  <h2 class="year-num tnum">2025</h2>
+                  <span class="year-tag">ISSUE 2025 · 3 SETS</span>
+                </div>
+                <span class="count-stat tnum">3 套</span>
+              </div>
+              <div class="paper-grid">
+                <article class="paper-card" data-level="CET6" data-year="2025" data-status="done">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2025.12</span>
+                        <span class="issue-set">第 1 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET6">CET-6</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="4" width="2" height="10" fill="currentColor"/><rect x="5" y="1" width="2" height="16" fill="currentColor"/><rect x="10" y="5" width="2" height="8" fill="currentColor"/><rect x="15" y="3" width="2" height="12" fill="currentColor"/><rect x="20" y="2" width="2" height="14" fill="currentColor"/><rect x="25" y="6" width="2" height="6" fill="currentColor"/><rect x="30" y="3" width="2" height="12" fill="currentColor"/><rect x="35" y="1" width="2" height="16" fill="currentColor"/><rect x="40" y="4" width="2" height="10" fill="currentColor"/><rect x="45" y="5" width="2" height="8" fill="currentColor"/><rect x="50" y="2" width="2" height="14" fill="currentColor"/><rect x="55" y="4" width="2" height="10" fill="currentColor"/><rect x="60" y="6" width="2" height="6" fill="currentColor"/><rect x="65" y="2" width="2" height="14" fill="currentColor"/><rect x="70" y="1" width="2" height="16" fill="currentColor"/><rect x="75" y="5" width="2" height="8" fill="currentColor"/><rect x="80" y="3" width="2" height="12" fill="currentColor"/><rect x="85" y="4" width="2" height="10" fill="currentColor"/><rect x="90" y="2" width="2" height="14" fill="currentColor"/><rect x="95" y="6" width="2" height="6" fill="currentColor"/><rect x="100" y="3" width="2" height="12" fill="currentColor"/><rect x="105" y="1" width="2" height="16" fill="currentColor"/><rect x="110" y="5" width="2" height="8" fill="currentColor"/><rect x="115" y="4" width="2" height="10" fill="currentColor"/><rect x="120" y="2" width="2" height="14" fill="currentColor"/><rect x="125" y="6" width="2" height="6" fill="currentColor"/><rect x="130" y="3" width="2" height="12" fill="currentColor"/><rect x="135" y="1" width="2" height="16" fill="currentColor"/><rect x="140" y="5" width="2" height="8" fill="currentColor"/><rect x="145" y="4" width="2" height="10" fill="currentColor"/><rect x="150" y="2" width="2" height="14" fill="currentColor"/><rect x="155" y="5" width="2" height="8" fill="currentColor"/><rect x="160" y="3" width="2" height="12" fill="currentColor"/><rect x="165" y="6" width="2" height="6" fill="currentColor"/><rect x="170" y="4" width="2" height="10" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 26m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="metric-score">
+                        <span class="est-tag">估算</span>
+                        <span class="score-val tnum">182.5</span>
+                        <span class="count-stat">/ 248.5</span>
+                      </span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="paper-card" data-level="CET6" data-year="2025" data-status="todo">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2025.12</span>
+                        <span class="issue-set">第 2 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET6">CET-6</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="6" width="2" height="6" fill="currentColor"/><rect x="5" y="4" width="2" height="10" fill="currentColor"/><rect x="10" y="2" width="2" height="14" fill="currentColor"/><rect x="15" y="5" width="2" height="8" fill="currentColor"/><rect x="20" y="1" width="2" height="16" fill="currentColor"/><rect x="25" y="4" width="2" height="10" fill="currentColor"/><rect x="30" y="6" width="2" height="6" fill="currentColor"/><rect x="35" y="2" width="2" height="14" fill="currentColor"/><rect x="40" y="3" width="2" height="12" fill="currentColor"/><rect x="45" y="5" width="2" height="8" fill="currentColor"/><rect x="50" y="2" width="2" height="14" fill="currentColor"/><rect x="55" y="1" width="2" height="16" fill="currentColor"/><rect x="60" y="4" width="2" height="10" fill="currentColor"/><rect x="65" y="6" width="2" height="6" fill="currentColor"/><rect x="70" y="3" width="2" height="12" fill="currentColor"/><rect x="75" y="2" width="2" height="14" fill="currentColor"/><rect x="80" y="5" width="2" height="8" fill="currentColor"/><rect x="85" y="3" width="2" height="12" fill="currentColor"/><rect x="90" y="1" width="2" height="16" fill="currentColor"/><rect x="95" y="4" width="2" height="10" fill="currentColor"/><rect x="100" y="6" width="2" height="6" fill="currentColor"/><rect x="105" y="3" width="2" height="12" fill="currentColor"/><rect x="110" y="2" width="2" height="14" fill="currentColor"/><rect x="115" y="5" width="2" height="8" fill="currentColor"/><rect x="120" y="3" width="2" height="12" fill="currentColor"/><rect x="125" y="1" width="2" height="16" fill="currentColor"/><rect x="130" y="4" width="2" height="10" fill="currentColor"/><rect x="135" y="6" width="2" height="6" fill="currentColor"/><rect x="140" y="2" width="2" height="14" fill="currentColor"/><rect x="145" y="4" width="2" height="10" fill="currentColor"/><rect x="150" y="6" width="2" height="6" fill="currentColor"/><rect x="155" y="3" width="2" height="12" fill="currentColor"/><rect x="160" y="2" width="2" height="14" fill="currentColor"/><rect x="165" y="5" width="2" height="8" fill="currentColor"/><rect x="170" y="6" width="2" height="6" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 26m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="unattempted-tag">尚未作答</span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="paper-card" data-level="CET6" data-year="2025" data-status="done">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2025.06</span>
+                        <span class="issue-set">第 1 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET6">CET-6</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="5" width="2" height="8" fill="currentColor"/><rect x="5" y="3" width="2" height="12" fill="currentColor"/><rect x="10" y="1" width="2" height="16" fill="currentColor"/><rect x="15" y="4" width="2" height="10" fill="currentColor"/><rect x="20" y="6" width="2" height="6" fill="currentColor"/><rect x="25" y="2" width="2" height="14" fill="currentColor"/><rect x="30" y="4" width="2" height="10" fill="currentColor"/><rect x="35" y="5" width="2" height="8" fill="currentColor"/><rect x="40" y="1" width="2" height="16" fill="currentColor"/><rect x="45" y="3" width="2" height="12" fill="currentColor"/><rect x="50" y="5" width="2" height="8" fill="currentColor"/><rect x="55" y="2" width="2" height="14" fill="currentColor"/><rect x="60" y="4" width="2" height="10" fill="currentColor"/><rect x="65" y="6" width="2" height="6" fill="currentColor"/><rect x="70" y="2" width="2" height="14" fill="currentColor"/><rect x="75" y="1" width="2" height="16" fill="currentColor"/><rect x="80" y="5" width="2" height="8" fill="currentColor"/><rect x="85" y="3" width="2" height="12" fill="currentColor"/><rect x="90" y="4" width="2" height="10" fill="currentColor"/><rect x="95" y="2" width="2" height="14" fill="currentColor"/><rect x="100" y="6" width="2" height="6" fill="currentColor"/><rect x="105" y="3" width="2" height="12" fill="currentColor"/><rect x="110" y="2" width="2" height="14" fill="currentColor"/><rect x="115" y="5" width="2" height="8" fill="currentColor"/><rect x="120" y="1" width="2" height="16" fill="currentColor"/><rect x="125" y="4" width="2" height="10" fill="currentColor"/><rect x="130" y="6" width="2" height="6" fill="currentColor"/><rect x="135" y="2" width="2" height="14" fill="currentColor"/><rect x="140" y="4" width="2" height="10" fill="currentColor"/><rect x="145" y="5" width="2" height="8" fill="currentColor"/><rect x="150" y="3" width="2" height="12" fill="currentColor"/><rect x="155" y="1" width="2" height="16" fill="currentColor"/><rect x="160" y="4" width="2" height="10" fill="currentColor"/><rect x="165" y="6" width="2" height="6" fill="currentColor"/><rect x="170" y="5" width="2" height="8" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 26m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="metric-score">
+                        <span class="est-tag">估算</span>
+                        <span class="score-val tnum">154.0</span>
+                        <span class="count-stat">/ 248.5</span>
+                      </span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
+
+            <!-- 2024 -->
+            <section class="year-section" data-year-group="2024">
+              <div class="year-heading">
+                <div class="year-heading-left">
+                  <h2 class="year-num tnum">2024</h2>
+                  <span class="year-tag">ISSUE 2024 · 2 SETS</span>
+                </div>
+                <span class="count-stat tnum">2 套</span>
+              </div>
+              <div class="paper-grid">
+                <article class="paper-card" data-level="CET6" data-year="2024" data-status="todo">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2024.12</span>
+                        <span class="issue-set">第 1 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET6">CET-6</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="4" width="2" height="10" fill="currentColor"/><rect x="6" y="2" width="2" height="14" fill="currentColor"/><rect x="12" y="6" width="2" height="6" fill="currentColor"/><rect x="18" y="3" width="2" height="12" fill="currentColor"/><rect x="24" y="1" width="2" height="16" fill="currentColor"/><rect x="30" y="5" width="2" height="8" fill="currentColor"/><rect x="36" y="3" width="2" height="12" fill="currentColor"/><rect x="42" y="2" width="2" height="14" fill="currentColor"/><rect x="48" y="6" width="2" height="6" fill="currentColor"/><rect x="54" y="3" width="2" height="12" fill="currentColor"/><rect x="60" y="1" width="2" height="16" fill="currentColor"/><rect x="66" y="4" width="2" height="10" fill="currentColor"/><rect x="72" y="5" width="2" height="8" fill="currentColor"/><rect x="78" y="2" width="2" height="14" fill="currentColor"/><rect x="84" y="4" width="2" height="10" fill="currentColor"/><rect x="90" y="6" width="2" height="6" fill="currentColor"/><rect x="96" y="2" width="2" height="14" fill="currentColor"/><rect x="102" y="1" width="2" height="16" fill="currentColor"/><rect x="108" y="5" width="2" height="8" fill="currentColor"/><rect x="114" y="3" width="2" height="12" fill="currentColor"/><rect x="120" y="4" width="2" height="10" fill="currentColor"/><rect x="126" y="6" width="2" height="6" fill="currentColor"/><rect x="132" y="2" width="2" height="14" fill="currentColor"/><rect x="138" y="3" width="2" height="12" fill="currentColor"/><rect x="144" y="1" width="2" height="16" fill="currentColor"/><rect x="150" y="5" width="2" height="8" fill="currentColor"/><rect x="156" y="4" width="2" height="10" fill="currentColor"/><rect x="162" y="2" width="2" height="14" fill="currentColor"/><rect x="168" y="6" width="2" height="6" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 28m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="unattempted-tag">尚未作答</span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="paper-card" data-level="CET4" data-year="2024" data-status="todo">
+                  <div>
+                    <div class="card-top">
+                      <div class="card-issue">
+                        <span class="issue-date tnum">2024.06</span>
+                        <span class="issue-set">第 1 套</span>
+                      </div>
+                      <span class="badge-level" data-level="CET4">CET-4</span>
+                    </div>
+                    <div class="mini-wave-slot">
+                      <svg class="mini-wave-svg" viewBox="0 0 180 18" preserveAspectRatio="none" aria-hidden="true">
+                        <rect x="0" y="6" width="2" height="6" fill="currentColor"/><rect x="6" y="3" width="2" height="12" fill="currentColor"/><rect x="12" y="1" width="2" height="16" fill="currentColor"/><rect x="18" y="4" width="2" height="10" fill="currentColor"/><rect x="24" y="5" width="2" height="8" fill="currentColor"/><rect x="30" y="2" width="2" height="14" fill="currentColor"/><rect x="36" y="4" width="2" height="10" fill="currentColor"/><rect x="42" y="6" width="2" height="6" fill="currentColor"/><rect x="48" y="2" width="2" height="14" fill="currentColor"/><rect x="54" y="1" width="2" height="16" fill="currentColor"/><rect x="60" y="5" width="2" height="8" fill="currentColor"/><rect x="66" y="3" width="2" height="12" fill="currentColor"/><rect x="72" y="4" width="2" height="10" fill="currentColor"/><rect x="78" y="2" width="2" height="14" fill="currentColor"/><rect x="84" y="6" width="2" height="6" fill="currentColor"/><rect x="90" y="3" width="2" height="12" fill="currentColor"/><rect x="96" y="1" width="2" height="16" fill="currentColor"/><rect x="102" y="5" width="2" height="8" fill="currentColor"/><rect x="108" y="4" width="2" height="10" fill="currentColor"/><rect x="114" y="2" width="2" height="14" fill="currentColor"/><rect x="120" y="6" width="2" height="6" fill="currentColor"/><rect x="126" y="3" width="2" height="12" fill="currentColor"/><rect x="132" y="1" width="2" height="16" fill="currentColor"/><rect x="138" y="5" width="2" height="8" fill="currentColor"/><rect x="144" y="4" width="2" height="10" fill="currentColor"/><rect x="150" y="2" width="2" height="14" fill="currentColor"/><rect x="156" y="5" width="2" height="8" fill="currentColor"/><rect x="162" y="3" width="2" height="12" fill="currentColor"/><rect x="168" y="6" width="2" height="6" fill="currentColor"/>
+                      </svg>
+                      <span class="mini-wave-meta">25 题 · 27m</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="card-metrics">
+                      <span class="unattempted-tag">尚未作答</span>
+                      <span class="count-stat mono">01·02·03</span>
+                    </div>
+                    <div class="card-actions">
+                      <button type="button" class="btn-mode btn-practice">自主练习</button>
+                      <button type="button" class="btn-mode btn-mock">全真模考</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const metaScheme = document.querySelector('meta[name="color-scheme"]');
+      const themeToggle = document.getElementById('themeToggle');
+      const themeToggleLabel = document.getElementById('themeToggleLabel');
+
+      themeToggle.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+        metaScheme.setAttribute('content', next);
+        const isDark = next === 'dark';
+        themeToggle.setAttribute('aria-pressed', String(isDark));
+        themeToggleLabel.textContent = isDark ? '切换亮色主题' : '切换暗色主题';
+      });
+
+      const collapseBtn = document.getElementById('collapseBtn');
+      const sidebar = document.getElementById('sidebar');
+      collapseBtn.addEventListener('click', () => {
+        const collapsed = sidebar.getAttribute('data-collapsed') === 'true';
+        sidebar.setAttribute('data-collapsed', String(!collapsed));
+      });
+
+      const skeletonToggle = document.getElementById('skeletonToggle');
+      const skeletonPanel = document.getElementById('skeletonPanel');
+      const catalogPanel = document.getElementById('catalogPanel');
+      skeletonToggle.addEventListener('click', () => {
+        const showing = !skeletonPanel.hidden;
+        skeletonPanel.hidden = showing;
+        catalogPanel.hidden = !showing;
+        skeletonToggle.setAttribute('aria-pressed', String(!showing));
+      });
+
+      let levelFilter = 'all';
+      let statusFilter = 'all';
+      const yearSelect = document.getElementById('yearFilter');
+      const visibleCount = document.getElementById('visibleCount');
+
+      function applyFilters() {
+        const yearVal = yearSelect.value;
+        const cards = document.querySelectorAll('.paper-card[data-level]');
+        let shown = 0;
+        cards.forEach((card) => {
+          const okLevel = levelFilter === 'all' || card.dataset.level === levelFilter;
+          const okStatus = statusFilter === 'all' || card.dataset.status === statusFilter;
+          const okYear = yearVal === 'all' || card.dataset.year === yearVal;
+          const visible = okLevel && okStatus && okYear;
+          card.style.display = visible ? '' : 'none';
+          if (visible) shown++;
+        });
+        document.querySelectorAll('.year-section[data-year-group]').forEach((sec) => {
+          const hasVisible = Array.from(sec.querySelectorAll('.paper-card')).some(
+            (c) => c.style.display !== 'none'
+          );
+          sec.style.display = hasVisible ? '' : 'none';
+        });
+        visibleCount.textContent = `显示 ${shown} / 41 套`;
+      }
+
+      document.querySelectorAll('[data-level-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          levelFilter = btn.dataset.levelFilter;
+          document.querySelectorAll('[data-level-filter]').forEach((b) =>
+            b.setAttribute('aria-pressed', String(b === btn))
+          );
+          applyFilters();
+        });
+      });
+
+      document.querySelectorAll('[data-status-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          statusFilter = btn.dataset.statusFilter;
+          document.querySelectorAll('[data-status-filter]').forEach((b) =>
+            b.setAttribute('aria-pressed', String(b === btn))
+          );
+          applyFilters();
+        });
+      });
+
+      yearSelect.addEventListener('change', applyFilters);
+    })();
+  </script>
+</body>
+</html>

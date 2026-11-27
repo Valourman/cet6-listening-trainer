@@ -17,7 +17,7 @@ export interface Sm2Result {
  * @param params 当前记忆状态（reps: 连续答对次数, intervalDays: 当前间隔天数, easeFactor: 难度因子）
  * @param rating 用户自评（0~5 分：0 完全无印象，3 勉强回忆，5 秒答）
  */
-export function calculateSm2(params: Sm2Params, rating: number): Sm2Result {
+export function calculateSm2(params: Sm2Params, rating: number, now: Date = new Date()): Sm2Result {
   const { reps, intervalDays, easeFactor } = params
   let newReps = reps
   let newInterval = intervalDays
@@ -46,7 +46,7 @@ export function calculateSm2(params: Sm2Params, rating: number): Sm2Result {
   if (newEase > 3.0) newEase = 3.0
 
   // 计算到期时间 ISO
-  const dueTime = Date.now() + newInterval * 24 * 60 * 60 * 1000
+  const dueTime = now.getTime() + newInterval * 24 * 60 * 60 * 1000
   const dueAt = new Date(dueTime).toISOString()
 
   return {

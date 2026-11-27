@@ -1,4 +1,5 @@
 /** 主进程 / 渲染进程共享的领域类型。字段命名与数据库列保持一一对应。 */
+import type { TopicCode } from '../topics'
 
 export type SectionCode = 'A' | 'B' | 'C'
 
@@ -201,11 +202,19 @@ export interface WrongBookItem {
 
 // ---- 生词本 ----
 
+export type VocabLevel = 'basic' | 'cet4' | 'cet6' | 'advanced' | 'phrase'
+
 export interface VocabAddInput {
   word: string
   definition: string
   phonetic?: string | null
   sourceQuestionId?: number | null
+  sourceContext?: string | null
+}
+
+export interface VocabBatchAddResult {
+  added: number
+  skipped: number
 }
 
 export interface VocabItem {
@@ -214,6 +223,7 @@ export interface VocabItem {
   phonetic: string | null
   definition: string
   sourceQuestionId: number | null
+  sourceContext?: string | null
   srsEase: number
   srsIntervalDays: number
   srsReps: number
@@ -226,6 +236,39 @@ export interface VocabLookupResult {
   word: string
   phonetic?: string | null
   definition?: string | null
+  level?: VocabLevel | null
+  matchedFrom?: string | null
+}
+
+export interface OptionScanWord {
+  word: string
+  phonetic: string | null
+  definition: string
+  level: VocabLevel
+  occurrences: number
+  firstQuestionId: number
+  firstQNo: number
+  firstSection: SectionCode
+  qNos: number[]
+  sampleOption: string
+  inVocab: boolean
+  mastered: boolean
+}
+
+export interface QuestionOptionFocus {
+  questionId: number
+  qNo: number
+  section: SectionCode
+  /** 同一题 4 个选项共有的骨架词元（小写原型），开启差异焦点模式时柔和淡化 */
+  sharedTokens: string[]
+  /** 每个选项各自独有的核心差异实词（key 为 label 如 'A'，value 为原始/小写词形列表） */
+  focusByLabel: Record<string, string[]>
+}
+
+export interface PaperOptionScanResult {
+  paperId: number
+  words: OptionScanWord[]
+  focusByQuestion: Record<number, QuestionOptionFocus>
 }
 
 export interface VocabReviewInput {
@@ -239,9 +282,412 @@ export interface VocabQuery {
   search?: string
 }
 
+// ---- 考纲词书背诵中心 ----
+
+export type WordbookId = 'cet4_core' | 'cet6_core' | 'cet_phrases'
+
+export type WordbookStudyMode = 'flashcard' | 'choice' | 'spelling'
+
+export type WordbookStatus = 'learning' | 'mastered' | 'familiar'
+
+export interface WordbookSummary {
+  id: WordbookId
+  title: string
+  subtitle: string
+  level: 'CET4' | 'CET6' | 'ALL'
+  totalWords: number
+  learnedCount: number
+  masteredCount: number
+  familiarCount: number
+  dueTodayCount: number
+  remainingNewToday: number
+  dailyNewLimit: number
+}
+
+export interface WordbookChoiceOption {
+  word: string
+  definition: string
+}
+
+export interface WordbookWordCard {
+  bookId: WordbookId
+  word: string
+  phonetic: string
+  pos: string
+  definition: string
+  examFreq: number
+  isHighFreq: boolean
+  exampleEn?: string
+  exampleZh?: string
+  sourcePaper?: string
+  status: WordbookStatus | 'new'
+  srsEase: number
+  srsIntervalDays: number
+  srsReps: number
+  srsDueAt: string | null
+  isNew: boolean
+  choices?: WordbookChoiceOption[]
+}
+
+export interface WordbookStartSessionInput {
+  bookId: WordbookId
+  mode: WordbookStudyMode
+  limit?: number
+  extraNew?: boolean
+}
+
+export interface WordbookSessionResult {
+  book: WordbookSummary
+  mode: WordbookStudyMode
+  queue: WordbookWordCard[]
+}
+
+export interface WordbookReviewInput {
+  bookId: WordbookId
+  word: string
+  rating: number
+  durationMs?: number
+}
+
+export interface WordbookReviewResult {
+  bookId: WordbookId
+  word: string
+  status: WordbookStatus
+  srsEase: number
+  srsIntervalDays: number
+  srsReps: number
+  srsDueAt: string | null
+}
+
+// ---- 四六级阅读理解模块 ----
+
+export type ReadingSectionCode = 'A' | 'B' | 'C1' | 'C2'
+
+export type ReadingPassageType = 'banked_cloze' | 'matching' | 'careful'
+
+export type ReadingScope = 'full' | ReadingSectionCode
+
+export type ReadingAiMode = 'question' | 'long_sentence' | 'cloze_grammar'
+
+export interface ReadingPaperFilter {
+  level?: 'CET4' | 'CET6' | 'all'
+  year?: number
+  status?: 'all' | 'practiced' | 'unpracticed'
+}
+
+export interface ReadingPaperSummary {
+  id: number
+  level: 'CET4' | 'CET6'
+  year: number
+  month: number
+  setNo: number
+  title: string
+  questionCount: number
+  attemptCount: number
+  lastScore: number | null
+  lastCorrectCount: number | null
+  lastAttemptId: number | null
+  sectionAccuracy: {
+    code: ReadingSectionCode
+    correct: number
+    total: number
+  }[]
+}
+
+export interface ReadingParagraphItem {
+  label?: string
+  textEn: string
+  textZh?: string
+}
+
+export interface ReadingWordBankItem {
+  label: string
+  word: string
+  posHint?: string
+  meaningHint?: string
+}
+
+export interface ReadingQuestionDetail {
+  id: number
+  qNo: number
+  sectionCode: ReadingSectionCode
+  stem: string
+  stemZh?: string | null
+  options?: OptionItem[]
+  /** 作答态 IPC 严禁下发答案，交卷后由 reading:submit / reading:result 返回 */
+}
+
+export interface ReadingPassageDetail {
+  id: number
+  sectionCode: ReadingSectionCode
+  passageType: ReadingPassageType
+  title?: string | null
+  paragraphs: ReadingParagraphItem[]
+  wordBank?: ReadingWordBankItem[]
+  questions: ReadingQuestionDetail[]
+}
+
+export interface ReadingPaperDetail {
+  paper: ReadingPaperSummary
+  passages: ReadingPassageDetail[]
+}
+
+export interface ReadingAnswerInput {
+  questionId: number
+  selectedLabel: string | null
+}
+
+export interface ReadingSubmitInput {
+  paperId: number
+  scope: ReadingScope
+  mode: 'mock' | 'practice'
+  durationMs: number
+  answers: ReadingAnswerInput[]
+  startedAt?: string
+}
+
+export interface ReadingResultItem {
+  questionId: number
+  qNo: number
+  sectionCode: ReadingSectionCode
+  selectedLabel: string | null
+  answerLabel: string
+  isCorrect: boolean
+  locatePara: string | null
+  explanation: string | null
+}
+
+export interface ReadingAttemptResult {
+  attemptId: number
+  paperId: number
+  paperTitle: string
+  level: 'CET4' | 'CET6'
+  scope: ReadingScope
+  mode: 'mock' | 'practice'
+  durationMs: number
+  totalCount: number
+  correctCount: number
+  /** 按官方 3.55 / 7.1 / 14.2 权重换算的阅读估算分（满分 248.5） */
+  scaledScore: number
+  maxScaledScore: number
+  startedAt: string
+  finishedAt: string
+  sectionStats: {
+    code: ReadingSectionCode
+    total: number
+    correct: number
+    earnedScore: number
+    maxScore: number
+  }[]
+  items: ReadingResultItem[]
+}
+
+export interface ReadingAiExplainInput {
+  paperId: number
+  passageId?: number
+  questionId?: number
+  mode: ReadingAiMode
+  selectedText?: string
+  requestId?: string
+  forceRefresh?: boolean
+}
+
+export interface ReadingAiExplainResult {
+  requestId: string
+  cached: boolean
+  cachedContent?: string
+}
+
+// ---- 710 分全真整卷模考 ----
+
+export type MockExamMode = 'strict' | 'free'
+
+export type MockExamSourceType = 'official' | 'composed'
+
+export type MockExamStage = 'writing' | 'listening' | 'reading_translation' | 'done'
+
+export type MockExamStatus = 'in_progress' | 'submitted' | 'abandoned'
+
+export interface MockDraftPayload {
+  currentStage: MockExamStage
+  stageElapsedMs: {
+    writing: number
+    listening: number
+    reading_translation: number
+  }
+  listeningBufferRemainingSec?: number
+  listeningAudioTimeSec?: number
+  listeningAudioEnded?: boolean
+  writingText: string
+  translationText: string
+  listeningAnswers: Record<number, string | null>
+  readingAnswers: Record<number, string | null>
+  flaggedQuestions: Record<string, boolean>
+}
+
+export interface MockOfficialPaperCard {
+  level: 'CET4' | 'CET6'
+  year: number
+  month: number
+  setNo: number
+  title: string
+  listeningPaperId: number
+  readingPaperId: number
+  wtSetKey: string
+  sharedListeningAudio: boolean
+  completedCount: number
+  bestTotalScore: number | null
+}
+
+export interface MockIncompleteSessionInfo {
+  sessionId: string
+  level: 'CET4' | 'CET6'
+  mode: MockExamMode
+  sourceType: MockExamSourceType
+  title: string
+  currentStage: MockExamStage
+  startedAt: string
+}
+
+export interface MockSessionSummaryItem {
+  id: string
+  level: 'CET4' | 'CET6'
+  mode: MockExamMode
+  sourceType: MockExamSourceType
+  title: string
+  status: MockExamStatus
+  listeningScore: number | null
+  readingScore: number | null
+  writingScore: number | null
+  translationScore: number | null
+  totalScore: number | null
+  startedAt: string
+  finishedAt: string | null
+}
+
+export interface MockLobbyOverview {
+  papers: MockOfficialPaperCard[]
+  incompleteSession: MockIncompleteSessionInfo | null
+  recentSessions: MockSessionSummaryItem[]
+  bestTotalScore: number | null
+}
+
+export interface MockStartInput {
+  level: 'CET4' | 'CET6'
+  sourceType: MockExamSourceType
+  year?: number
+  month?: number
+  setNo?: number
+  mode: MockExamMode
+  resumeSessionId?: string
+}
+
+export interface MockExamPayload {
+  sessionId: string
+  level: 'CET4' | 'CET6'
+  mode: MockExamMode
+  sourceType: MockExamSourceType
+  title: string
+  sharedListeningAudio: boolean
+  wtSetKey: string
+  startedAt: string
+  draft: MockDraftPayload
+  writing: {
+    topicSummary: string
+    directions: string
+    openingSentence: string
+  }
+  translation: {
+    category: string
+    topicSummary: string
+    sourceCn: string
+  }
+  listening: PaperDetail
+  reading: ReadingPaperDetail
+}
+
+export interface MockSubmitInput {
+  sessionId: string
+  draft: MockDraftPayload
+}
+
+export interface MockScoreReportData {
+  sessionId: string
+  level: 'CET4' | 'CET6'
+  mode: MockExamMode
+  sourceType: MockExamSourceType
+  title: string
+  wtSetKey: string
+  listeningPaperId: number
+  readingPaperId: number
+  startedAt: string
+  finishedAt: string
+  totalDurationMs: number
+  listeningScore: number
+  readingScore: number
+  writingScore: number | null
+  translationScore: number | null
+  totalScore: number | null
+  listeningAttemptId: number | null
+  readingAttemptId: number | null
+  writingSubmissionId: number | null
+  translationSubmissionId: number | null
+  listeningCorrect: number
+  listeningTotal: number
+  readingCorrect: number
+  readingTotal: number
+  writingContent: string
+  writingWordCount: number
+  writingFeedback: string | null
+  writingReference: {
+    directions: string
+    openingSentence: string
+    essay: string
+    essayCn: string
+  }
+  translationContent: string
+  translationWordCount: number
+  translationFeedback: string | null
+  translationReference: {
+    sourceCn: string
+    transEn: string
+  }
+}
+
+export interface MockSetSelfScoreInput {
+  sessionId: string
+  writingScore?: number | null
+  translationScore?: number | null
+}
+
 // ---- 统计 ----
 
 export type StatsRange = '7d' | '30d' | '90d' | 'all'
+
+export interface WtStatsSummary {
+  totalSubmissions: number
+  writingCount: number
+  translationCount: number
+  avgWritingScore: number | null
+  avgTranslationScore: number | null
+  totalStudyMs: number
+}
+
+export interface ReadingStatsSummary {
+  totalAttempts: number
+  avgScaledScore: number | null
+  bestScaledScore: number | null
+  totalStudyMs: number
+  sectionAccuracy: { code: ReadingSectionCode; accuracy: number; total: number }[]
+}
+
+export interface MockExamStatsSummary {
+  totalSessions: number
+  bestTotalScore: number | null
+  avgTotalScore: number | null
+  avgListeningScore: number | null
+  avgReadingScore: number | null
+}
 
 export interface StatsOverview {
   totalAttempts: number
@@ -251,6 +697,9 @@ export interface StatsOverview {
   sectionAccuracy: { code: SectionCode; accuracy: number; total: number }[]
   typeAccuracy: { type: QuestionType; accuracy: number; total: number }[]
   wrongByTag: { tag: string; count: number }[]
+  writingTranslation?: WtStatsSummary
+  reading?: ReadingStatsSummary
+  mockExam?: MockExamStatsSummary
 }
 
 // ---- 导入（Repository 入参） ----
@@ -336,6 +785,10 @@ export interface AiPublicConfig {
   maskedKey: string
   model: string
   temperature: number
+  visionModel?: string
+  visionBaseUrl?: string
+  hasVisionKey?: boolean
+  maskedVisionKey?: string
 }
 
 export interface AiConfigInput {
@@ -343,6 +796,9 @@ export interface AiConfigInput {
   apiKey?: string
   model?: string
   temperature?: number
+  visionModel?: string
+  visionBaseUrl?: string
+  visionApiKey?: string
 }
 
 export interface AiStreamChunk {
@@ -366,6 +822,13 @@ export interface AiAnalyzeTranscriptInput {
   paperId: number
   section: SectionCode
   requestId?: string
+}
+
+export interface AiPreviewOptionsInput {
+  paperId: number
+  section: SectionCode
+  requestId?: string
+  forceRefresh?: boolean
 }
 
 // ---- 逐句听写模式 ----
@@ -412,7 +875,16 @@ export interface DrillFilter {
   sections?: SectionCode[]
   types?: QuestionType[]
   mastered?: MasteredLevel[]
+  topic?: TopicCode
+  source?: 'wrongbook' | 'bank'
   count: number
+}
+
+export interface TopicStat {
+  topic: TopicCode
+  total: number
+  practiced: number
+  accuracy: number | null
 }
 
 export interface DrillItem {
@@ -466,4 +938,204 @@ export interface DrillHistoryItem {
   correctCount: number
   startedAt: string
   finishedAt: string | null
+}
+
+// ---- CET-6 写作与翻译 ----
+
+export type WtTaskType = 'writing' | 'translation'
+
+export type WtAiCoachMode = 'outline' | 'grade' | 'polish' | 'chat'
+
+export interface WtChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface WtTranslationUnit {
+  seq: number
+  sentenceCn: string
+  skeleton: string
+  subordination: string
+  grammar: string
+  translationEn: string
+}
+
+export interface WtWritingData {
+  topicSummary: string
+  directions: string
+  openingSentence: string
+  essay: string
+  essayCn: string
+  breakdowns: string[]
+  paragraphGuides: string[]
+}
+
+export interface WtTranslationData {
+  category: string
+  topicSummary: string
+  topic: string
+  sourceCn: string
+  transEn: string
+  cohesion: string
+  overview: {
+    mainIdea: string
+    tense: string
+    glossary: string
+  }
+  units: WtTranslationUnit[]
+}
+
+export interface WtSetSummary {
+  id: string
+  level?: 'CET4' | 'CET6'
+  year: number
+  month: number
+  setNo: number
+  sessionLabel: string
+  title: string
+  writingTopicSummary: string
+  openingSentence: string
+  translationCategory: string
+  translationTopicSummary: string
+  writingCount: number
+  writingLastScore: number | null
+  translationCount: number
+  translationLastScore: number | null
+}
+
+export interface WtSetDetail {
+  id: string
+  level?: 'CET4' | 'CET6'
+  year: number
+  month: number
+  setNo: number
+  sessionLabel: string
+  title: string
+  writing: WtWritingData
+  translation: WtTranslationData
+}
+
+export type WtGuideLevel = 'CET4' | 'CET6' | 'all'
+
+export interface WtWordReplacement {
+  basic: string
+  advanced: string
+  collocation: string
+  meaning: string
+  level?: WtGuideLevel
+}
+
+export interface WtConnectorGroup {
+  group: string
+  level?: WtGuideLevel
+  items: { en: string; zh: string }[]
+}
+
+export interface WtTemplateItem {
+  title: string
+  en: string
+  zh: string
+  level?: WtGuideLevel
+  genre?: string
+}
+
+export interface WtTranslationThemeGroup {
+  theme: string
+  level?: WtGuideLevel
+  items: { zh: string; en: string; extension: string }[]
+}
+
+export interface WtVocabGuide {
+  writingReplacements: {
+    verbs: WtWordReplacement[]
+    adjectives: WtWordReplacement[]
+    nouns: WtWordReplacement[]
+  }
+  connectors: WtConnectorGroup[]
+  templates: WtTemplateItem[]
+  translationThemes: WtTranslationThemeGroup[]
+}
+
+export interface WtStrategyGuide {
+  writingRules: string[]
+  translationSteps: string[]
+  cet4WritingRules?: string[]
+  cet4TranslationSteps?: string[]
+}
+
+export interface WtDatasetMeta {
+  strategyGuide: WtStrategyGuide
+  vocabGuide: WtVocabGuide
+}
+
+export interface WtSubmissionRecord {
+  id: number
+  setKey: string
+  taskType: WtTaskType
+  content: string
+  wordCount: number
+  durationMs: number
+  aiFeedback: string | null
+  aiScore: number | null
+  aiModel: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface WtSaveSubmissionInput {
+  id?: number
+  setKey: string
+  taskType: WtTaskType
+  content: string
+  wordCount: number
+  durationMs: number
+}
+
+export interface WtAiCoachInput {
+  setKey: string
+  taskType: WtTaskType
+  mode: WtAiCoachMode
+  userText?: string
+  submissionId?: number
+  question?: string
+  history?: WtChatTurn[]
+  requestId?: string
+  forceRefresh?: boolean
+}
+
+export interface WtAiCoachResult {
+  requestId: string
+  cached: boolean
+  cachedContent?: string
+}
+
+export interface WtOcrImageInput {
+  imageDataUrl: string
+  taskType?: WtTaskType
+  setKey?: string
+  requestId?: string
+}
+
+export interface WtOcrImageResult {
+  transcript: string
+  diagnosis: string
+  rawMarkdown: string
+  model: string
+}
+
+export interface WtLanUploadSession {
+  sessionId: string
+  url: string
+  urls: string[]
+  port: number
+  expiresAt: string
+  hasMultipleInterfaces: boolean
+}
+
+export interface WtLanImagePayload {
+  sessionId: string
+  imageDataUrl: string
+  fileName: string
+  byteSize: number
+  receivedAt: string
 }

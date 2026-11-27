@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AttemptMode, AttemptResult, OptionLabel, PaperDetail } from '@shared/types/domain'
+import type {
+  AttemptMode,
+  AttemptResult,
+  OptionLabel,
+  PaperDetail,
+  PaperOptionScanResult,
+  PaperSummary,
+  SectionCode,
+  TranscriptLine
+} from '@shared/types/domain'
 import { buildAudioUrl } from '@shared/audio-url'
 import { call } from '../lib/ipc'
+import { cn } from '../lib/cn'
 import { playerEngine } from '../lib/player-engine'
+import { runCircularThemeTransition, runViewTransition } from '../lib/view-transition'
+import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
 import { findNextStart, findPrevStart, toSentenceStarts } from '../lib/sentences'
 import { useMockRules } from '../lib/mock-rules'
 import { usePlayerStore } from '../stores/player.store'
@@ -16,15 +28,35 @@ import AnswerSheet, { type AnswerSheetItem } from '../components/question/Answer
 import QuestionCard from '../components/question/QuestionCard'
 import ElapsedTimer from '../components/question/ElapsedTimer'
 import CountdownTimer from '../components/question/CountdownTimer'
-import { Badge, Button, Card, Kbd, Spinner } from '../components/ui'
+import {
+  Badge,
+  Button,
+  ChevronLeftIcon,
+  Dialog,
+  InlineAlert,
+  Kbd,
+  LockIcon,
+  MoonIcon,
+  Segmented,
+  Spinner,
+  SunIcon,
+  Surface,
+  toast
+} from '../components/ui'
+import { ContentContainer } from '../components/layout'
+import OptionVocabModal from '../components/vocab/OptionVocabModal'
+import AiOptionPreview from '../components/ai/AiOptionPreview'
 import ResultPage from './ResultPage'
 
 interface PlayerPageProps {
   paperId: number
   mode?: AttemptMode
+  /** 来自真题库列表的首帧刊号缓存，确保进卷 View Transition 第 0ms 不闪烁「加载中…」 */
+  initialPaper?: PaperSummary | null
   onBack: () => void
   onGoWrongBook?: () => void
   onOpenSettings?: () => void
+  onSubmitted?: () => void
 }
 
 type LoadState =
@@ -32,19 +64,30 @@ type LoadState =
   | { status: 'error'; message: string }
   | { status: 'ready'; detail: PaperDetail }
 
+type NarrowTab = 'transcript' | 'questions'
+
 export default function PlayerPage({
   paperId,
   mode = 'practice',
+  initialPaper = null,
   onBack,
   onGoWrongBook,
-  onOpenSettings
+  onOpenSettings,
+  onSubmitted
 }: PlayerPageProps): React.JSX.Element {
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [audioError, setAudioError] = useState<string | null>(null)
   const [isAudioEnded, setIsAudioEnded] = useState(false)
   const [autoConfirmSubmit, setAutoConfirmSubmit] = useState(false)
+  /** 默认进入 Studio 精听暗场；支持切换为跟随全局主题 */
+  const [surfaceMode, setSurfaceMode] = useState<'studio' | undefined>('studio')
+  /** 窄窗口 (<1060px) 下分栏切换 */
+  const [narrowTab, setNarrowTab] = useState<NarrowTab>(mode === 'mock' ? 'questions' : 'transcript')
+  /** 交卷后从成绩单切回原卷精听复盘时，强制切换为 practice 视图 */
+  const [reviewingAfterSubmit, setReviewingAfterSubmit] = useState(false)
 
-  const rules = useMockRules(mode, isAudioEnded)
+  const effectiveMode: AttemptMode = reviewingAfterSubmit ? 'practice' : mode
+  const rules = useMockRules(effectiveMode, isAudioEnded)
 
   /** 浏览模式（只读看题） / 答题模式 */
   const [answering, setAnswering] = useState(false)
@@ -53,6 +96,13 @@ export default function PlayerPage({
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<AttemptResult | null>(null)
+
+  /** 选项扫描与听前辅助弹窗状态 */
+  const [optionScan, setOptionScan] = useState<PaperOptionScanResult | null>(null)
+  const [scanLoading, setScanLoading] = useState(false)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [vocabModalOpen, setVocabModalOpen] = useState(false)
+  const [aiPreviewSection, setAiPreviewSection] = useState<SectionCode | null>(null)
 
   const answers = useAttemptStore((s) => s.answers)
   const currentIndex = useAttemptStore((s) => s.currentIndex)
@@ -67,17 +117,11 @@ export default function PlayerPage({
   /** 全真模考每卷只自动启动一次，避免退出模考或 start 失败时陷入死循环 */
   const autoStartedMockRef = useRef(false)
 
-  /**
-   * 未交卷就离开 → 标记 abandoned，避免库里留 in_progress 僵尸记录。
-   * 用 ref 判定而不是 store，因为清理函数执行时 store 可能已经被 reset。
-   */
   const abandonIfNeeded = useCallback(() => {
     const id = attemptIdRef.current
     if (id === null || submittedRef.current) return
     attemptIdRef.current = null
-    void call(() => window.api.attempt.abandon(id)).catch(() => {
-      // 退出路径上的放弃失败不值得打扰用户：要么进程已经在退出，要么记录已不是 in_progress
-    })
+    void call(() => window.api.attempt.abandon(id)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -89,7 +133,6 @@ export default function PlayerPage({
     }
   }, [abandonIfNeeded])
 
-  // 关窗 / 刷新：invoke 不保证能跑完，属于尽力而为的兜底
   useEffect(() => {
     const onBeforeUnload = (): void => abandonIfNeeded()
     window.addEventListener('beforeunload', onBeforeUnload)
@@ -103,9 +146,15 @@ export default function PlayerPage({
     setIsAudioEnded(false)
     setAutoConfirmSubmit(false)
     setResult(null)
+    setReviewingAfterSubmit(false)
+    setOptionScan(null)
+    setScanError(null)
+    setVocabModalOpen(false)
+    setAiPreviewSection(null)
     setAnswering(false)
     setSubmitError(null)
     setStartError(null)
+    setNarrowTab(mode === 'mock' ? 'questions' : 'transcript')
     attemptIdRef.current = null
     submittedRef.current = false
     autoStartedMockRef.current = false
@@ -127,11 +176,10 @@ export default function PlayerPage({
     return () => {
       cancelled = true
     }
-  }, [paperId])
+  }, [paperId, mode])
 
   const detail = state.status === 'ready' ? state.detail : null
 
-  /** 全卷题目，按 qNo 升序 —— 与后端判分顺序、结果页顺序保持一致 */
   const questions = useMemo(() => {
     if (!detail) return []
     return detail.sections
@@ -154,14 +202,54 @@ export default function PlayerPage({
     }))
   }, [detail, questions])
 
-  const sentenceStarts = useMemo(() => {
+  const allSentences = useMemo<TranscriptLine[]>(() => {
     if (!detail) return []
-    return toSentenceStarts(detail.sections.flatMap((section) => section.transcripts))
+    return detail.sections.flatMap((section) => section.transcripts)
   }, [detail])
 
-  const audioUrl = detail?.audio ? buildAudioUrl(detail.audio.absolutePath) : null
+  const sentenceStarts = useMemo(() => {
+    if (allSentences.length === 0) return []
+    return toSentenceStarts(allSentences)
+  }, [allSentences])
 
+  const audioUrl = detail?.audio ? buildAudioUrl(detail.audio.absolutePath) : null
   const currentQuestion = questions[currentIndex] ?? null
+
+  const loadOptionScan = useCallback(async () => {
+    if (!rules.allowOptionAid) return
+    setScanLoading(true)
+    setScanError(null)
+    try {
+      const res = await call(() => window.api.vocab.scanOptions(paperId))
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setOptionScan(res)
+      }
+    } catch (error) {
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setScanError(error instanceof Error ? error.message : String(error))
+      }
+    } finally {
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setScanLoading(false)
+      }
+    }
+  }, [paperId, rules.allowOptionAid])
+
+  useEffect(() => {
+    if (state.status === 'ready' && rules.allowOptionAid) {
+      void loadOptionScan()
+    }
+  }, [state.status, rules.allowOptionAid, loadOptionScan])
+
+  const currentQuestionSection = useMemo<SectionCode>(() => {
+    if (!detail || !currentQuestion) return 'A'
+    for (const sec of detail.sections) {
+      if (sec.questions.some((q) => q.id === currentQuestion.id)) {
+        return sec.code
+      }
+    }
+    return 'A'
+  }, [detail, currentQuestion])
 
   const startAttempt = useCallback(async () => {
     if (questions.length === 0) return
@@ -171,7 +259,6 @@ export default function PlayerPage({
     setAutoConfirmSubmit(false)
     try {
       const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode }))
-      // 异步返回期间若已卸载或切换了试卷，立刻放弃该会话，避免残留 in_progress 僵尸记录
       if (!mountedRef.current || paperIdRef.current !== paperId) {
         void call(() => window.api.attempt.abandon(attemptId)).catch(() => {})
         return
@@ -184,6 +271,7 @@ export default function PlayerPage({
         questions.map((question) => question.id)
       )
       setAnswering(true)
+      setNarrowTab('questions')
       if (mode === 'mock') {
         playerEngine.setRate(1)
         playerEngine.seekMs(0)
@@ -200,7 +288,6 @@ export default function PlayerPage({
     }
   }, [paperId, mode, questions])
 
-  // 模考模式下就绪后自动启动作答与连播（每卷仅自动触发一次）
   useEffect(() => {
     if (
       mode === 'mock' &&
@@ -249,17 +336,24 @@ export default function PlayerPage({
         window.api.attempt.submit({ attemptId: id, answers: payload })
       )
       submittedRef.current = true
-      setResult(submitted)
-      setAnswering(false)
+      runViewTransition({
+        kind: 'leave-paper',
+        skipIfModalOpen: false,
+        update: () => {
+          setResult(submitted)
+          setAnswering(false)
+          onSubmitted?.()
+        }
+      })
+      toast.success('已交卷，成绩单已生成')
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      // 主进程抛 IpcFailure，guard 原样透传，渲染端解包后 code 即为 'CONFLICT'
       const conflict = (error as { code?: string }).code === 'CONFLICT'
       setSubmitError(conflict ? `交卷被拦截：${message}` : `交卷失败：${message}`)
     } finally {
       setSubmitting(false)
     }
-  }, [submitting])
+  }, [submitting, onSubmitted])
 
   const exitAnswering = useCallback(() => {
     abandonIfNeeded()
@@ -271,7 +365,7 @@ export default function PlayerPage({
     setAnswering(false)
   }, [abandonIfNeeded])
 
-  // 快捷键：挂载时绑定、卸载时解绑，绝不把监听漏在 window 上
+  // 快捷键：挂载时绑定、卸载时解绑，Escape 先检查 hasOpenPopover() 防误清 A-B 复读
   useEffect(() => {
     if (!detail || !audioUrl) return
 
@@ -287,26 +381,18 @@ export default function PlayerPage({
     }
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
-      const target = event.target as HTMLElement | null
-      if (target) {
-        const tag = target.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return
-        }
-      }
+      if (isImeComposing(event) || hasOpenModal()) return
+      if (isTextInputTarget(event.target)) return
       if (event.metaKey || event.ctrlKey || event.altKey) return
 
       switch (event.key) {
         case ' ':
-          // 模考中禁止空格暂停
           event.preventDefault()
           if (rules.canTogglePlay) {
             playerEngine.togglePlay()
           }
           break
         case 'ArrowLeft':
-          // 答题模式下 ←/→ 归 QuestionCard 管（切上一题/下一题），这里让位
           if (answering) break
           event.preventDefault()
           if (rules.canSeek) {
@@ -335,6 +421,7 @@ export default function PlayerPage({
           }
           break
         case 'Escape':
+          if (hasOpenPopover()) break
           event.preventDefault()
           if (rules.showLoopControls) {
             usePlayerStore.getState().clearLoop()
@@ -349,33 +436,92 @@ export default function PlayerPage({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [detail, audioUrl, sentenceStarts, answering, rules])
 
+  // 结果页绝不挂 Studio 暗场
   if (result) {
     return (
       <ResultPage
         result={result}
+        questions={questions}
         paperLabel={
           detail
             ? `${detail.paper.year}年${detail.paper.month}月 第${detail.paper.setNo}套`
             : `试卷 ${result.paperId}`
         }
         onBack={onBack}
+        onReviewInPlayer={() => {
+          runViewTransition({
+            kind: 'enter-paper',
+            update: () => {
+              setReviewingAfterSubmit(true)
+              setResult(null)
+              setAnswering(false)
+              setNarrowTab('questions')
+            }
+          })
+        }}
         onGoWrongBook={onGoWrongBook}
         onOpenSettings={onOpenSettings}
       />
     )
   }
 
+  const shortcutHints = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-3">
+      {rules.canTogglePlay ? (
+        <span className="flex items-center gap-1">
+          <Kbd>Space</Kbd> 播放/暂停
+        </span>
+      ) : (
+        <span className="flex items-center gap-1.5 text-ink-2">
+          <LockIcon size="xs" />
+          全真模考：全卷连播，不可暂停或快进
+        </span>
+      )}
+      <span className="flex items-center gap-1">
+        <Kbd>←</Kbd>
+        <Kbd>→</Kbd> {answering ? '切题' : rules.canSeek ? '跳句' : '切题'}
+      </span>
+      {answering && (
+        <>
+          <span className="flex items-center gap-1">
+            <Kbd>J</Kbd>
+            <Kbd>K</Kbd> 切题
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>A</Kbd>–<Kbd>D</Kbd> 选项
+          </span>
+        </>
+      )}
+      {rules.showLoopControls && (
+        <>
+          <span className="flex items-center gap-1">
+            <Kbd>[</Kbd>
+            <Kbd>]</Kbd> A/B 点
+          </span>
+          <span className="flex items-center gap-1">
+            <Kbd>Esc</Kbd> 清除
+          </span>
+        </>
+      )}
+    </div>
+  )
+
   const playerCard =
     detail && audioUrl ? (
-      <section className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card transition-shadow hover:shadow-md">
-        <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-sky-400" />
-        <div className="px-5 pt-5">
+      <Surface elevation="raised" padding="none" className="relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="studio-console-rule pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-accent"
+        />
+        <div className="px-4 pt-4">
           <Waveform
             url={audioUrl}
             peaks={detail.audio?.peaks ?? null}
             knownDurationMs={detail.audio?.durationMs ?? 0}
             interact={rules.interactWaveform}
             disabled={rules.isPlayerDisabled}
+            sentences={allSentences}
+            showActiveSentence={!rules.isMock}
             onReady={handleAudioReady}
             onFinish={handleAudioFinish}
             onError={(message) => setAudioError(message)}
@@ -383,13 +529,13 @@ export default function PlayerPage({
         </div>
 
         {audioError && (
-          <div className="mx-4 mt-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] leading-relaxed text-bad">
+          <InlineAlert tone="bad" className="mx-4 mt-3">
             音频加载失败：{audioError}
-            <span className="ml-1 break-all text-bad/70">（{detail.audio?.absolutePath}）</span>
-          </div>
+            <span className="ml-1 break-all text-bad/80">（{detail.audio?.absolutePath}）</span>
+          </InlineAlert>
         )}
 
-        <div className="px-4 pb-3 pt-2">
+        <div className="border-t border-line px-4 py-2.5 mt-3">
           <PlayerControls
             sentenceStarts={sentenceStarts}
             canTogglePlay={rules.canTogglePlay}
@@ -400,75 +546,88 @@ export default function PlayerPage({
         </div>
 
         {rules.showLoopControls && (
-          <div className="border-t border-line px-4 py-2.5">
+          <div className="border-t border-line bg-surface-sunken px-4 py-2">
             <LoopControls />
           </div>
         )}
-      </section>
+
+        <div className="border-t border-line px-4 py-1.5">{shortcutHints}</div>
+      </Surface>
     ) : null
 
   const missingAudio = (
-    <Card className="border-warn/25 bg-warn-soft">
-      <h2 className="text-[13px] font-medium text-warn">这套试卷没有音频</h2>
-      <p className="mt-1 text-[12px] leading-relaxed text-warn/80">
+    <Surface elevation="raised" padding="md" className="border-warn/30 bg-warn-soft">
+      <h2 className="text-body font-semibold text-warn">这套试卷没有音频</h2>
+      <p className="mt-1 text-fine leading-relaxed text-warn/85">
         数据库里缺少 audio_assets 记录，播放器无法工作。请重新执行导入流程。
       </p>
-    </Card>
+    </Surface>
   )
 
+  const headerPaper = detail?.paper ?? initialPaper
+  const headerLevelLabel = headerPaper
+    ? (headerPaper.level ?? '').toUpperCase() === 'CET4' ||
+      headerPaper.title.toUpperCase().includes('CET-4')
+      ? 'CET-4'
+      : 'CET-6'
+    : null
+
   return (
-    <div className="flex h-full flex-col bg-canvas text-ink">
-      <header className="shrink-0 border-b border-line bg-surface">
-        <div className="flex items-center gap-3 px-8 py-3">
+    <div
+      data-surface={surfaceMode}
+      data-mode={rules.isMock ? 'mock' : 'practice'}
+      className="vt-studio-stage flex h-full flex-col bg-canvas text-ink"
+    >
+      <header className="app-drag-region app-titlebar-safe-end relative shrink-0 border-b border-line bg-surface">
+        <div className="flex h-14 items-center gap-3 px-6">
           <Button
             variant="ghost"
             size="sm"
+            leftIcon={<ChevronLeftIcon size="sm" />}
             onClick={answering ? exitAnswering : onBack}
-            className="-ml-2 shrink-0"
+            className="app-no-drag -ml-2 shrink-0"
           >
-            <svg
-              viewBox="0 0 16 16"
-              className="h-3.5 w-3.5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M10 3.5L5.5 8L10 12.5" />
-            </svg>
             {answering ? (rules.isMock ? '退出模考' : '退出答题') : '返回'}
           </Button>
 
-          <div className="h-4 w-px bg-line-strong" />
+          <div aria-hidden="true" className="h-4 w-px shrink-0 bg-line-strong" />
 
-          <h1 className="truncate text-[15px] font-medium tracking-tight text-ink">
-            {detail
-              ? `${detail.paper.year}.${String(detail.paper.month).padStart(2, '0')} · 第 ${detail.paper.setNo} 套`
+          <h1
+            tabIndex={-1}
+            style={state.status !== 'error' ? { viewTransitionName: 'vt-paper-title' } : undefined}
+            className="w-fit truncate text-title font-medium tracking-tight text-ink focus:outline-none"
+          >
+            {headerPaper
+              ? `${headerPaper.year}.${String(headerPaper.month).padStart(2, '0')} · 第 ${headerPaper.setNo} 套`
               : '加载中…'}
           </h1>
-          {detail && (
+
+          {headerPaper && headerLevelLabel && (
             <>
-              <Badge tone="neutral" className="shrink-0">
-                {(detail.paper.level ?? '').toUpperCase() === 'CET4' ||
-                detail.paper.title.toUpperCase().includes('CET-4')
-                  ? 'CET-4'
-                  : 'CET-6'}
+              <Badge tone="neutral" className="hidden shrink-0 font-mono sm:inline-flex">
+                {headerLevelLabel}
               </Badge>
-              <span className="hidden shrink-0 text-[12px] text-ink-3 sm:inline">
-                {detail.paper.questionCount} 题
+              <span className="hidden shrink-0 font-mono text-caption text-ink-3 tnum md:inline">
+                {headerPaper.questionCount} 题
               </span>
             </>
           )}
 
-          {rules.isMock && !answering && <Badge tone="brand">全真模考</Badge>}
+          {rules.isMock && (
+            <Badge tone="brand" className="hidden shrink-0 items-center gap-1.5 font-mono sm:inline-flex">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-pill bg-accent" />
+              {answering ? 'MOCK · 模考中' : 'MOCK · 全真模考'}
+            </Badge>
+          )}
 
           {answering && (
             <div className="flex shrink-0 items-center gap-2">
-              <Badge tone={rules.isMock ? 'brand' : 'neutral'}>
-                {rules.isMock ? '全真模考中' : '答题中'}
-              </Badge>
+              {!rules.isMock && (
+                <Badge tone="neutral" className="hidden items-center gap-1.5 font-mono sm:inline-flex">
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-pill bg-accent" />
+                  答题中
+                </Badge>
+              )}
               {rules.useCountdown ? (
                 <CountdownTimer totalDurationMs={detail?.audio?.durationMs ?? 0} />
               ) : (
@@ -477,7 +636,26 @@ export default function PlayerPage({
             </div>
           )}
 
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-pressed={surfaceMode === 'studio'}
+              leftIcon={surfaceMode === 'studio' ? <MoonIcon size="xs" /> : <SunIcon size="xs" />}
+              onClick={(e) =>
+                runCircularThemeTransition({
+                  event: e,
+                  duration: 340,
+                  update: () =>
+                    setSurfaceMode((prev) => (prev === 'studio' ? undefined : 'studio'))
+                })
+              }
+              title="切换 Studio 暗场 / 跟随应用主题"
+              className="hidden sm:inline-flex"
+            >
+              {surfaceMode === 'studio' ? 'Studio 暗场' : '跟随主题'}
+            </Button>
+
             {detail && questions.length > 0 && !answering && (
               <Button
                 variant="primary"
@@ -492,130 +670,199 @@ export default function PlayerPage({
         </div>
 
         {startError && (
-          <div className="px-8 pb-2.5">
-            <div className="rounded-ctl bg-bad-soft px-3 py-1.5 text-[12px] text-bad">
+          <div className="px-6 pb-2.5">
+            <InlineAlert tone="bad" className="py-1.5">
               无法开始作答：{startError}
-            </div>
+            </InlineAlert>
           </div>
         )}
+        <div
+          aria-hidden="true"
+          className="studio-lightoff-rule pointer-events-none absolute inset-x-0 bottom-0 h-px bg-accent"
+        />
       </header>
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-4 lg:overflow-hidden lg:px-8 lg:py-4">
+      <main className="min-h-0 flex-1 overflow-hidden px-6 py-4">
         {state.status === 'loading' && (
-          <div className="flex h-64 items-center justify-center gap-2 text-[13px] text-ink-3">
+          <div className="flex h-64 items-center justify-center gap-2 text-body text-ink-3">
             <Spinner />
             正在载入试卷…
           </div>
         )}
 
         {state.status === 'error' && (
-          <Card className="mx-auto mt-10 max-w-lg border-bad/25 bg-bad-soft">
-            <h2 className="text-[13px] font-medium text-bad">试卷加载失败</h2>
-            <p className="selectable mt-2 break-words font-mono text-[12px] leading-relaxed text-bad/80">
+          <Surface elevation="raised" padding="md" className="mx-auto mt-10 max-w-lg border-bad/30 bg-bad-soft">
+            <h2 className="text-body font-semibold text-bad">试卷加载失败</h2>
+            <p className="selectable mt-2 break-words font-mono text-fine leading-relaxed text-bad/85">
               {state.message}
             </p>
             <Button variant="subtle" size="sm" className="mt-4 bg-surface" onClick={onBack}>
               返回列表
             </Button>
-          </Card>
+          </Surface>
         )}
 
         {state.status === 'ready' && (
-          <div className="rise mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(380px,1fr)] lg:items-stretch">
-            {/* 左列：播放器固定在顶，听力原文自适应填满剩余高度并在内部流畅滚动 */}
-            <div className="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0">
-              <div className="shrink-0">
-                {!state.detail.audio || !audioUrl ? missingAudio : playerCard}
-              </div>
-              <div className="flex flex-1 min-h-0 flex-col">
-                <TranscriptPanel
-                  paperId={paperId}
-                  sections={state.detail.sections}
-                  onSeek={rules.canSeek ? seekTo : () => {}}
-                  onOpenSettings={onOpenSettings}
-                  forceHideTranscript={rules.forceHideTranscript}
-                />
-              </div>
-            </div>
-
-            {/* 右列：大屏下独立滚动，作答和题目浏览绝不影响左侧播放器和原文 */}
-            <div className="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1">
-              {answering && currentQuestion ? (
-                <>
-                  <QuestionCard
-                    question={currentQuestion}
-                    index={currentIndex}
-                    total={questions.length}
-                    record={answers[currentQuestion.id]}
-                    onSelect={(label: OptionLabel) =>
-                      useAttemptStore.getState().select(currentQuestion.id, label)
-                    }
-                    onToggleFlag={() => useAttemptStore.getState().toggleFlag(currentQuestion.id)}
-                    onPrev={() => useAttemptStore.getState().goTo(currentIndex - 1)}
-                    onNext={() => useAttemptStore.getState().goTo(currentIndex + 1)}
-                    forceHideStem={rules.forceHideStem}
-                  />
-
-                  <AnswerSheet
-                    items={sheetItems}
-                    answers={answers}
-                    currentIndex={currentIndex}
-                    submitting={submitting}
-                    submitError={submitError}
-                    isMock={rules.isMock}
-                    isAudioEnded={isAudioEnded}
-                    forceOpenConfirm={autoConfirmSubmit}
-                    onCloseConfirm={() => setAutoConfirmSubmit(false)}
-                    onJump={(index) => useAttemptStore.getState().goTo(index)}
-                    onSubmit={() => void submitAttempt()}
-                  />
-                </>
-              ) : (
-                <QuestionList sections={state.detail.sections} />
+          <ContentContainer
+            width="wide"
+            className="rise @container/player flex h-full min-h-0 flex-col"
+          >
+            {/* 窄窗口 (<1060px) 顶部：模考锁定压缩条 / 分栏切换标签 */}
+            <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 @[1060px]/player:hidden">
+              {rules.isMock && (
+                <div className="flex flex-1 items-center gap-2 rounded-ctl border border-accent/40 bg-accent-soft px-3 py-1.5 text-caption font-medium text-accent">
+                  <LockIcon size="xs" className="shrink-0" />
+                  <span className="truncate">
+                    MOCK · 全真模考锁定中（原文、跳句、倍速与 A-B 复读已禁用）
+                  </span>
+                </div>
               )}
+              <Segmented
+                size="sm"
+                aria-label="窄屏面板切换"
+                value={narrowTab}
+                onChange={setNarrowTab}
+                options={[
+                  { label: rules.isMock ? '考场锁定说明' : '听力原文', value: 'transcript' },
+                  { label: answering ? '当前作答' : '题目预览', value: 'questions' }
+                ]}
+              />
             </div>
-          </div>
+
+            {/* 三区自适应主体：>=1060px 双列独立滚动；<1060px 上方波形常驻 + 下方分栏 */}
+            <div className="flex min-h-0 flex-1 flex-col gap-3 @[1060px]/player:grid @[1060px]/player:grid-cols-[minmax(0,1.38fr)_minmax(380px,1fr)] @[1060px]/player:grid-rows-[minmax(0,1fr)] @[1060px]/player:gap-4">
+              <div
+                className={cn(
+                  'flex min-w-0 flex-col gap-3.5 @[1060px]/player:h-full @[1060px]/player:min-h-0',
+                  narrowTab === 'transcript' && 'min-h-0 flex-1'
+                )}
+              >
+                <div className="shrink-0">
+                  {!state.detail.audio || !audioUrl ? missingAudio : playerCard}
+                </div>
+                <div
+                  className={cn(
+                    'min-h-0 flex-1 flex-col',
+                    narrowTab === 'transcript' ? 'flex' : 'hidden @[1060px]/player:flex'
+                  )}
+                >
+                  <TranscriptPanel
+                    paperId={paperId}
+                    sections={state.detail.sections}
+                    onSeek={rules.canSeek ? seekTo : () => {}}
+                    onOpenSettings={onOpenSettings}
+                    onJumpToAnswer={() => setNarrowTab('questions')}
+                    forceHideTranscript={rules.forceHideTranscript}
+                  />
+                </div>
+              </div>
+
+              <div
+                className={cn(
+                  'min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5 @[1060px]/player:h-full @[1060px]/player:min-h-0',
+                  narrowTab === 'questions'
+                    ? 'flex min-h-0 flex-1'
+                    : 'hidden @[1060px]/player:flex'
+                )}
+              >
+                {answering && currentQuestion ? (
+                  <div className="rise-subtle flex flex-col gap-3">
+                    <QuestionCard
+                      question={currentQuestion}
+                      index={currentIndex}
+                      total={questions.length}
+                      record={answers[currentQuestion.id]}
+                      onSelect={(label: OptionLabel) =>
+                        useAttemptStore.getState().select(currentQuestion.id, label)
+                      }
+                      onToggleFlag={() => useAttemptStore.getState().toggleFlag(currentQuestion.id)}
+                      onPrev={() => useAttemptStore.getState().goTo(currentIndex - 1)}
+                      onNext={() => useAttemptStore.getState().goTo(currentIndex + 1)}
+                      forceHideStem={rules.forceHideStem}
+                      allowOptionAid={rules.allowOptionAid}
+                      questionFocus={optionScan?.focusByQuestion[currentQuestion.id]}
+                      onOpenVocabScan={() => setVocabModalOpen(true)}
+                      onOpenAiPreview={() => setAiPreviewSection(currentQuestionSection)}
+                    />
+
+                    <AnswerSheet
+                      items={sheetItems}
+                      answers={answers}
+                      currentIndex={currentIndex}
+                      submitting={submitting}
+                      submitError={submitError}
+                      isMock={rules.isMock}
+                      isAudioEnded={isAudioEnded}
+                      forceOpenConfirm={autoConfirmSubmit}
+                      onCloseConfirm={() => setAutoConfirmSubmit(false)}
+                      onJump={(index) => useAttemptStore.getState().goTo(index)}
+                      onSubmit={() => void submitAttempt()}
+                    />
+                  </div>
+                ) : (
+                  <QuestionList
+                    paperId={paperId}
+                    sections={state.detail.sections}
+                    allowOptionAid={rules.allowOptionAid}
+                    focusByQuestion={optionScan?.focusByQuestion}
+                    onOpenVocabScan={() => setVocabModalOpen(true)}
+                    onOpenSettings={onOpenSettings}
+                  />
+                )}
+              </div>
+            </div>
+          </ContentContainer>
         )}
       </main>
 
-      <footer className="shrink-0 border-t border-line bg-surface px-8 py-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-4">
-          {rules.canTogglePlay ? (
-            <span className="flex items-center gap-1">
-              <Kbd>空格</Kbd> 播放/暂停
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-ink-3">
-              全真模考：全卷连播，不可暂停或快进
-            </span>
-          )}
-          <span className="flex items-center gap-1">
-            <Kbd>←</Kbd>
-            <Kbd>→</Kbd> {answering ? '切题' : rules.canSeek ? '跳句' : '切题'}
-          </span>
-          {answering && (
-            <span className="flex items-center gap-1">
-              <Kbd>A</Kbd>–<Kbd>D</Kbd> 选项
-            </span>
-          )}
-          {rules.showLoopControls && (
-            <>
-              <span className="flex items-center gap-1">
-                <Kbd>[</Kbd>
-                <Kbd>]</Kbd> A/B 点
-              </span>
-              <span className="flex items-center gap-1">
-                <Kbd>Esc</Kbd> 清除
-              </span>
-            </>
-          )}
-        </div>
-      </footer>
+      {!playerCard && (
+        <footer className="shrink-0 border-t border-line bg-surface px-6 py-2">
+          {shortcutHints}
+        </footer>
+      )}
+
+      {rules.allowOptionAid && detail && (
+        <>
+          <OptionVocabModal
+            open={vocabModalOpen}
+            onClose={() => setVocabModalOpen(false)}
+            paperTitle={detail.paper.title}
+            scanData={optionScan}
+            loading={scanLoading}
+            error={scanError}
+            onReload={() => void loadOptionScan()}
+          />
+
+          <Dialog
+            open={aiPreviewSection !== null}
+            onClose={() => setAiPreviewSection(null)}
+            size="lg"
+            title={aiPreviewSection ? `Section ${aiPreviewSection} · AI 选项速通` : 'AI 选项速通'}
+            description="仅根据 A-D 选项做听前意译与词汇破冰，绝不剧透答案"
+            bodyClassName="max-h-[68vh] py-4"
+          >
+            {aiPreviewSection && (
+              <AiOptionPreview
+                paperId={paperId}
+                section={aiPreviewSection}
+                onOpenSettings={() => {
+                  setAiPreviewSection(null)
+                  onOpenSettings?.()
+                }}
+                onOpenVocabScan={() => {
+                  setAiPreviewSection(null)
+                  setVocabModalOpen(true)
+                }}
+              />
+            )}
+          </Dialog>
+        </>
+      )}
     </div>
   )
 }
 
-/** 模块级函数：身份恒定，不会让 TranscriptPanel 的 96 行因 props 变化而重渲染 */
+/** 模块级函数：身份恒定，不会让 TranscriptPanel 的句行因 props 变化而重渲染 */
 function seekTo(ms: number): void {
   usePlayerStore.getState().seek(ms)
 }

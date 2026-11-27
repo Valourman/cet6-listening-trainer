@@ -1,30 +1,49 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  DrillComposeResult,
+  DrillFilter,
   MasteredLevel,
+  QuestionType,
   SectionCode,
   WrongBookItem,
   WrongBookQuery
 } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
-import { cn } from '../lib/cn'
-import { Button, EmptyState, Spinner } from '../components/ui'
+import { runViewTransition } from '../lib/view-transition'
+import { PageHeader, PageLoadingState } from '../components/layout'
+import {
+  Button,
+  CheckIcon,
+  EmptyState,
+  InlineAlert,
+  PlayIcon,
+  Spinner,
+  toast
+} from '../components/ui'
 import {
   DrillConfigModal,
   FilterBar,
   ReviewMode,
   WrongItemCard,
+  deriveWrongItemMeta,
+  extractYearFromTitle,
   type WrongBookPatchInput
 } from '../components/wrongbook'
 import DrillPage from './DrillPage'
-import type { DrillComposeResult, DrillFilter } from '@shared/types/domain'
 
 interface WrongBookPageProps {
   onGoLibrary: () => void
+  onOpenSettings?: () => void
 }
 
-export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): React.JSX.Element {
+export default function WrongBookPage({
+  onGoLibrary,
+  onOpenSettings
+}: WrongBookPageProps): React.JSX.Element {
   const [mastered, setMastered] = useState<string>('all')
   const [section, setSection] = useState<string>('all')
+  const [year, setYear] = useState<string>('all')
+  const [questionType, setQuestionType] = useState<string>('all')
   const [tag, setTag] = useState<string | null>(null)
 
   const [items, setItems] = useState<WrongBookItem[]>([])
@@ -35,9 +54,11 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
 
   const [showAll, setShowAll] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
   const [mode, setMode] = useState<'list' | 'review' | 'drill'>('list')
   const [reviewQs, setReviewQs] = useState<WrongBookItem[]>([])
   const [isDrillModalOpen, setIsDrillModalOpen] = useState(false)
+  const [quickDrilling, setQuickDrilling] = useState(false)
   const [drillResult, setDrillResult] = useState<DrillComposeResult | null>(null)
   const [lastDrillFilter, setLastDrillFilter] = useState<DrillFilter | null>(null)
 
@@ -50,6 +71,7 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
 
   const query = useMemo<WrongBookQuery>(
     () => ({
+      limit: 200,
       ...(mastered !== 'all' ? { mastered: Number(mastered) as MasteredLevel } : {}),
       ...(section !== 'all' ? { section: section as SectionCode } : {}),
       ...(tag ? { tag } : {})
@@ -84,20 +106,13 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   }, [query, load])
 
   /**
-   * 所有编辑的单一入口。
-   *
-   * 两件事必须同时做，缺一个都还会丢标签：
-   * 1. patch 用函数形式从 itemsRef 的**最新乐观状态**算出（连点两个标签时第二个包含第一个）
-   * 2. 同一题的 IPC 写入排队，保证后算出的 patch 后到达
-   *
-   * 成功后就地更新本地 state，不整页重拉；失败显式提示（不回滚乐观更新，用户可重试）。
+   * 所有编辑的单一入口：函数式乐观更新 + 同题写入串行排队。
    */
   const updateItem = useCallback((questionId: number, input: WrongBookPatchInput): void => {
     const current = itemsRef.current.find((it) => it.questionId === questionId)
     if (!current) return
 
     const patch = typeof input === 'function' ? input(current) : input
-    // 空 patch 会被后端的「至少改一个字段」校验拒绝，别发
     if (patch.mastered === undefined && patch.note === undefined && patch.tags === undefined) {
       return
     }
@@ -138,21 +153,138 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
     return Array.from(set).sort()
   }, [items])
 
+  const availableYears = useMemo(() => {
+    const set = new Set<string>()
+    for (const item of items) {
+      const y = extractYearFromTitle(item.paperTitle)
+      if (y) set.add(y)
+    }
+    return Array.from(set).sort((a, b) => Number(b) - Number(a))
+  }, [items])
+
+  const filteredItems = useMemo(() => {
+    if (year === 'all' && questionType === 'all') return items
+    return items.filter((item) => {
+      const meta = deriveWrongItemMeta(item)
+      if (year !== 'all' && meta.year !== year) return false
+      if (questionType !== 'all' && meta.questionType !== questionType) return false
+      return true
+    })
+  }, [items, year, questionType])
+
+  // 列表过滤变化时剔除不再可见的选中项
+  useEffect(() => {
+    const visibleIds = new Set(filteredItems.map((it) => it.questionId))
+    setSelectedIds((prev) => {
+      let changed = false
+      const next = new Set<number>()
+      for (const id of prev) {
+        if (visibleIds.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [filteredItems])
+
+  const toggleSelect = useCallback((questionId: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(questionId)) next.delete(questionId)
+      else next.add(questionId)
+      return next
+    })
+  }, [])
+
+  const allSelected =
+    filteredItems.length > 0 && filteredItems.every((it) => selectedIds.has(it.questionId))
+
+  const toggleSelectAll = (): void => {
+    if (allSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(filteredItems.map((it) => it.questionId)))
+    }
+  }
+
+  const handleBatchMastered = (): void => {
+    if (selectedIds.size === 0) return
+    const targetIds = Array.from(selectedIds)
+    for (const qId of targetIds) {
+      updateItem(qId, { mastered: 2 })
+    }
+    setSelectedIds(new Set())
+    toast.success(`已将 ${targetIds.length} 道错题标为已掌握`)
+  }
+
+  const handleReviewSelected = (): void => {
+    const picked = filteredItems.filter((it) => selectedIds.has(it.questionId))
+    if (picked.length === 0) return
+    runViewTransition({
+      kind: 'push',
+      update: () => {
+        setReviewQs(picked)
+        setMode('review')
+      }
+    })
+  }
+
   const handleStartDrill = useCallback(async (filter: DrillFilter): Promise<boolean> => {
     const res = await call(() => window.api.drill.compose(filter))
     if (!res.items || res.items.length === 0) {
       return false
     }
-    setLastDrillFilter(filter)
-    setDrillResult(res)
-    setIsDrillModalOpen(false)
-    setMode('drill')
+    runViewTransition({
+      kind: 'push',
+      skipIfModalOpen: false,
+      update: () => {
+        setLastDrillFilter(filter)
+        setDrillResult(res)
+        setIsDrillModalOpen(false)
+        setMode('drill')
+      }
+    })
     return true
   }, [])
 
+  const handleQuickDrill = async (): Promise<void> => {
+    setQuickDrilling(true)
+    setEditError(null)
+    try {
+      const filter: DrillFilter = {
+        count: 10,
+        ...(section !== 'all' ? { sections: [section as SectionCode] } : {}),
+        ...(questionType !== 'all' ? { types: [questionType as QuestionType] } : {}),
+        ...(tag ? { tags: [tag] } : {}),
+        ...(mastered !== 'all' ? { mastered: [Number(mastered) as MasteredLevel] } : {})
+      }
+      const ok = await handleStartDrill(filter)
+      if (!ok) {
+        toast.info('当前筛选条件下暂无可组卷的错题，请调整筛选或使用自定义组卷')
+      }
+    } catch (e: unknown) {
+      setEditError(`一键组卷失败：${toIpcError(e).message}`)
+    } finally {
+      setQuickDrilling(false)
+    }
+  }
+
   const startReview = (): void => {
-    setReviewQs(items.slice())
-    setMode('review')
+    const nextQs = filteredItems.slice()
+    runViewTransition({
+      kind: 'push',
+      update: () => {
+        setReviewQs(nextQs)
+        setMode('review')
+      }
+    })
+  }
+
+  const resetAllFilters = (): void => {
+    setMastered('all')
+    setSection('all')
+    setYear('all')
+    setQuestionType('all')
+    setTag(null)
   }
 
   if (mode === 'drill' && drillResult) {
@@ -160,9 +292,15 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
       <DrillPage
         key={drillResult.sessionId}
         initialDrill={drillResult}
+        onOpenSettings={onOpenSettings}
         onExit={() => {
-          setMode('list')
-          setDrillResult(null)
+          runViewTransition({
+            kind: 'pop',
+            update: () => {
+              setMode('list')
+              setDrillResult(null)
+            }
+          })
           void load(query)
         }}
         onRestart={() => {
@@ -195,88 +333,114 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
   }
 
   if (mode === 'review') {
-    return <ReviewMode questions={reviewQs} onExit={() => setMode('list')} onUpdate={updateItem} />
-  }
-
-  if (loading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-24 text-[13px] text-ink-3">
-        <Spinner />
-        正在读取错题本…
-      </div>
+      <ReviewMode
+        questions={reviewQs}
+        onExit={() =>
+          runViewTransition({
+            kind: 'pop',
+            update: () => setMode('list')
+          })
+        }
+        onUpdate={updateItem}
+        onOpenSettings={onOpenSettings}
+      />
     )
   }
 
+  if (loading) {
+    return <PageLoadingState title="正在读取错题本…" />
+  }
+
+  const hasClientFilter = year !== 'all' || questionType !== 'all'
+
   return (
     <div>
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-[15px] font-medium text-ink">错题本</h2>
-          <p className="mt-0.5 text-[11px] text-ink-3">
-            按掌握度、Section 与标签回顾，重做只更新掌握度
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAll((v) => !v)}
-            aria-pressed={showAll}
-            className={cn(
-              'rounded-ctl px-2.5 py-1.5 text-[12px] transition-colors',
-              showAll ? 'bg-brand-50 font-medium text-brand-600' : 'bg-surface-sunken text-ink-3'
-            )}
-          >
-            显示全部
-          </button>
-          <Button
-            variant="subtle"
-            onClick={() => setIsDrillModalOpen(true)}
-            disabled={items.length === 0}
-          >
-            自适应组卷
-          </Button>
-          <Button variant="primary" onClick={startReview} disabled={items.length === 0}>
-            快速复习
-          </Button>
-        </div>
-      </div>
-
-      <FilterBar
-        mastered={mastered}
-        section={section}
-        tag={tag}
-        count={items.length}
-        refreshing={refreshing}
-        onMastered={setMastered}
-        onSection={setSection}
-        onTag={setTag}
+      <PageHeader
+        eyebrow="Wrong Book"
+        title="错题本"
+        description="按掌握度、Section、年份、题型与标签回顾，重做更新掌握度"
+        actions={
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button
+              variant={showAll ? 'outline' : 'ghost'}
+              size="sm"
+              aria-pressed={showAll}
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? '收起已掌握' : '展开全部'}
+            </Button>
+            <Button
+              variant="subtle"
+              size="sm"
+              onClick={() => setIsDrillModalOpen(true)}
+              disabled={items.length === 0}
+            >
+              自适应组卷
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<PlayIcon size="xs" />}
+              onClick={() => void handleQuickDrill()}
+              loading={quickDrilling}
+              disabled={filteredItems.length === 0}
+            >
+              一键组卷重练
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={startReview}
+              disabled={filteredItems.length === 0}
+            >
+              快速复习
+            </Button>
+          </div>
+        }
       />
 
-      {loadError && (
-        <div className="mt-3 flex items-center gap-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] text-bad">
-          <span className="flex-1">加载失败：{loadError.message}</span>
-          <Button size="sm" variant="ghost" onClick={() => void load(query)}>
-            重试
-          </Button>
+      <div className="space-y-5">
+        <div className="sticky top-0 z-20 -mx-2 border-b border-line bg-canvas px-2 py-2.5">
+          <FilterBar
+            mastered={mastered}
+            section={section}
+            year={year}
+            questionType={questionType}
+            tag={tag}
+            availableYears={availableYears}
+            availableTags={availableTags}
+            filteredCount={filteredItems.length}
+            totalCount={items.length}
+            refreshing={refreshing}
+            onMastered={setMastered}
+            onSection={setSection}
+            onYear={setYear}
+            onQuestionType={setQuestionType}
+            onTag={setTag}
+          />
         </div>
-      )}
 
-      {editError && (
-        <div className="mt-3 flex items-center gap-3 rounded-ctl bg-bad-soft px-3 py-2 text-[12px] text-bad">
-          <span className="flex-1">保存失败：{editError}</span>
-          <button
-            type="button"
-            onClick={() => setEditError(null)}
-            aria-label="关闭"
-            className="text-bad hover:opacity-70"
+        {loadError && (
+          <InlineAlert
+            tone="bad"
+            action={
+              <Button size="sm" variant="ghost" onClick={() => void load(query)}>
+                重试
+              </Button>
+            }
           >
-            ×
-          </button>
-        </div>
-      )}
+            加载失败：{loadError.message}
+          </InlineAlert>
+        )}
 
-      {!loadError && items.length === 0 && (
-        <div className="mt-4">
+        {editError && (
+          <InlineAlert tone="bad" onDismiss={() => setEditError(null)}>
+            操作失败：{editError}
+          </InlineAlert>
+        )}
+
+        {!loadError && items.length === 0 && (
           <EmptyState
             title="错题本还是空的"
             hint="去做一套真题，答错的题目会自动收进这里，方便集中回顾。"
@@ -286,20 +450,79 @@ export default function WrongBookPage({ onGoLibrary }: WrongBookPageProps): Reac
               </Button>
             }
           />
-        </div>
-      )}
+        )}
 
-      <div className="mt-4 space-y-3">
-        {items.map((item) => (
-          <WrongItemCard
-            key={item.questionId}
-            item={item}
-            expanded={showAll || item.mastered !== 2 || expandedIds.has(item.questionId)}
-            collapsible={!showAll && item.mastered === 2}
-            onToggle={() => toggleExpand(item.questionId)}
-            onUpdate={updateItem}
+        {!loadError && items.length > 0 && filteredItems.length === 0 && hasClientFilter && (
+          <EmptyState
+            compact
+            title="当前年份或题型筛选下暂无错题"
+            hint="可以清空年份与题型筛选以查看全部错题。"
+            action={
+              <Button variant="outline" onClick={resetAllFilters}>
+                重置筛选条件
+              </Button>
+            }
           />
-        ))}
+        )}
+
+        {filteredItems.length > 0 && (
+          <>
+            {/* 轻量批量操作栏 */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-4 py-2.5">
+              <div className="flex items-center gap-3">
+                <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-fine text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    className="h-4 w-4 rounded-xs border-line-strong accent-accent"
+                  />
+                  <span>全选当前列表</span>
+                </label>
+                <span className="tnum font-mono text-caption text-ink-3">
+                  已选 {selectedIds.size} / {filteredItems.length} 题
+                </span>
+                {refreshing && <Spinner size="sm" />}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  leftIcon={<CheckIcon size="xs" />}
+                  disabled={selectedIds.size === 0}
+                  onClick={handleBatchMastered}
+                >
+                  批量标为已掌握
+                </Button>
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={selectedIds.size === 0}
+                  onClick={handleReviewSelected}
+                >
+                  重练选中题目
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {filteredItems.map((item) => (
+                <WrongItemCard
+                  key={item.questionId}
+                  item={item}
+                  expanded={showAll || item.mastered !== 2 || expandedIds.has(item.questionId)}
+                  collapsible={!showAll && item.mastered === 2}
+                  selected={selectedIds.has(item.questionId)}
+                  onToggleSelect={() => toggleSelect(item.questionId)}
+                  onToggle={() => toggleExpand(item.questionId)}
+                  onUpdate={updateItem}
+                  onOpenSettings={onOpenSettings}
+                />
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
       <DrillConfigModal

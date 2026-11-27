@@ -1,24 +1,60 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin from 'wavesurfer.js/plugins/regions'
-import type { PeaksPayload } from '@shared/types/domain'
+import type { PeaksPayload, TranscriptLine } from '@shared/types/domain'
+import { observeThemeScope, resolveCssToken } from '../../lib/css-color'
 import { playerEngine } from '../../lib/player-engine'
 import { usePlayerStore } from '../../stores/player.store'
+import { pickActiveSentenceId } from '../transcript/pickActiveSentence'
+import { Skeleton } from '../ui'
 import { cn } from '../../lib/cn'
 
-const WAVE_COLOR = '#cbd5e1'
-const PROGRESS_COLOR = '#2563eb'
 const LOOP_REGION_ID = 'ab-loop'
+const ACTIVE_SENTENCE_REGION_ID = 'active-sentence'
 /** 状态回写节流：10Hz 足够进度条和歌词高亮，再高就是白烧 CPU */
 const TICK_INTERVAL_MS = 100
+
+interface WaveformPalette {
+  waveColor: string
+  progressColor: string
+  cursorColor: string
+  loopRegionColor: string
+  activeSentenceColor: string
+  activeSentenceLineColor: string
+}
+
+function readWaveformPalette(scopeEl: Element): WaveformPalette {
+  const waveColor = resolveCssToken('--color-wave-unplayed', scopeEl)
+  const progressColor = resolveCssToken('--color-wave-played', scopeEl)
+  const cursorColor = resolveCssToken('--color-wave-active', scopeEl)
+  const loopRegionColor = resolveCssToken('--color-wave-active', scopeEl, 0.16)
+  const activeSentenceColor = resolveCssToken('--color-wave-active', scopeEl, 0.14)
+  const activeSentenceLineColor = resolveCssToken('--color-wave-active', scopeEl)
+  return {
+    waveColor,
+    progressColor,
+    cursorColor,
+    loopRegionColor,
+    activeSentenceColor,
+    activeSentenceLineColor
+  }
+}
+
+function styleActiveSentenceRegion(
+  region: { element?: HTMLElement | null },
+  lineColor: string
+): void {
+  const el = region.element
+  if (!el) return
+  el.style.borderTop = `2px solid ${lineColor}`
+  el.style.pointerEvents = 'none'
+}
 
 /**
  * 从库里读出来的 peaks 可能是三种形态，全部在这里收敛成「一串 0–1 的桶值」：
  * 1. number[]                      —— 扁平数组（当前 DB 里的约定）
  * 2. { rms, max, peaks }           —— 中间产物 JSON 原样落库
  * 3. 其它/损坏                     —— 返回 null，让 wavesurfer 自己解码
- *
- * 有 rms 时优先用 rms：实测 max 有 27% 的桶顶到 1.0，画出来是一块实心方块。
  */
 function pickPeakSeries(raw: unknown): number[] | null {
   if (!raw) return null
@@ -55,6 +91,10 @@ interface WaveformProps {
   interact?: boolean
   /** 是否禁用置灰整个波形区域（如模考音频播完后） */
   disabled?: boolean
+  /** 可选逐句时间轴：仅用于订阅当前句 id 与绘制当前句高亮区段（向后兼容 DrillPage） */
+  sentences?: readonly TranscriptLine[]
+  /** 是否在波形上显示当前句高亮区段（模考传 false，练习态传 true） */
+  showActiveSentence?: boolean
   onError: (message: string) => void
   onFinish?: () => void
   onReady?: () => void
@@ -66,6 +106,8 @@ export default function Waveform({
   knownDurationMs,
   interact = true,
   disabled = false,
+  sentences,
+  showActiveSentence = false,
   onError,
   onFinish,
   onReady
@@ -73,6 +115,7 @@ export default function Waveform({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const wsRef = useRef<WaveSurfer | null>(null)
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null)
+  const paletteRef = useRef<WaveformPalette | null>(null)
   const onFinishRef = useRef(onFinish)
   const onReadyRef = useRef(onReady)
   const onErrorRef = useRef(onError)
@@ -83,7 +126,26 @@ export default function Waveform({
   const [phase, setPhase] = useState<Phase>('loading')
   const [percent, setPercent] = useState(0)
 
+  const sortedSentences = useMemo<TranscriptLine[]>(() => {
+    if (!sentences || sentences.length === 0) return []
+    return sentences.slice().sort((a, b) => a.startMs - b.startMs)
+  }, [sentences])
+
+  const sentenceMap = useMemo(() => {
+    const map = new Map<number, TranscriptLine>()
+    for (const line of sortedSentences) {
+      map.set(line.id, line)
+    }
+    return map
+  }, [sortedSentences])
+
   const loopRegion = usePlayerStore((s) => s.loopRegion)
+  // 性能红线：严禁订阅 currentTimeMs，仅订阅当前句 id（句切换时才重渲染）
+  const activeSentenceId = usePlayerStore((s) =>
+    showActiveSentence && sortedSentences.length > 0
+      ? pickActiveSentenceId(s.currentTimeMs, sortedSentences)
+      : null
+  )
 
   useEffect(() => {
     const container = containerRef.current
@@ -91,6 +153,9 @@ export default function Waveform({
 
     setPhase('loading')
     setPercent(0)
+
+    const initialPalette = readWaveformPalette(container)
+    paletteRef.current = initialPalette
 
     const peakSeries = pickPeakSeries(peaks)
     const regions = RegionsPlugin.create()
@@ -100,9 +165,9 @@ export default function Waveform({
       container,
       url,
       height: 76,
-      waveColor: WAVE_COLOR,
-      progressColor: PROGRESS_COLOR,
-      cursorColor: PROGRESS_COLOR,
+      waveColor: initialPalette.waveColor,
+      progressColor: initialPalette.progressColor,
+      cursorColor: initialPalette.cursorColor,
       cursorWidth: 2,
       // 5px 一节：800 个峰值塞进 640px 会糊成实心条码，拉开才有包络感
       barWidth: 3,
@@ -126,7 +191,6 @@ export default function Waveform({
       setPhase('ready')
       setPercent(100)
       usePlayerStore.getState().setDurationMs(duration * 1000)
-      // 倍速可能在 ready 之前就设过，这里补一次，保证换卷后初次播放就是目标速率
       playerEngine.setRate(usePlayerStore.getState().rate)
       onReadyRef.current?.()
     })
@@ -136,7 +200,6 @@ export default function Waveform({
 
     const offFinish = ws.on('finish', () => {
       usePlayerStore.getState().setPlaying(false)
-      // A-B 区间的 B 点正好落在音频结尾时不会触发 region-out，这里兜一次底
       const loop = usePlayerStore.getState().loopRegion
       if (loop) {
         ws.setTime(loop.startMs / 1000)
@@ -161,13 +224,45 @@ export default function Waveform({
       usePlayerStore.getState().setCurrentTimeMs(seconds * 1000)
     })
 
-    // 循环靠 region-out 事件驱动，不用定时器：定时器会和音频时钟累积漂移
+    let destroyed = false
+    let pendingLoopSeek = false
+    let loopReentering = false
+
     const offRegionOut = regions.on('region-out', (region) => {
-      if (region.id !== LOOP_REGION_ID) return
-      ws.setTime(region.start)
+      if (destroyed || loopReentering || region.id !== LOOP_REGION_ID) return
+      if (!regions.getRegions().includes(region)) return
+      const loop = usePlayerStore.getState().loopRegion
+      if (!loop) return
+      if (
+        Math.abs(region.start - loop.startMs / 1000) > 0.05 ||
+        Math.abs(region.end - loop.endMs / 1000) > 0.05
+      ) {
+        return
+      }
+      if (pendingLoopSeek) return
+      pendingLoopSeek = true
+      // 在 RegionsPlugin 的 timeupdate 回调栈外再调度 setTime，防止同步重入触发无限递归
+      queueMicrotask(() => {
+        pendingLoopSeek = false
+        if (destroyed || wsRef.current !== ws || regionsRef.current !== regions) return
+        if (!regions.getRegions().includes(region)) return
+        const currentLoop = usePlayerStore.getState().loopRegion
+        if (!currentLoop) return
+        if (
+          Math.abs(region.start - currentLoop.startMs / 1000) > 0.05 ||
+          Math.abs(region.end - currentLoop.endMs / 1000) > 0.05
+        ) {
+          return
+        }
+        loopReentering = true
+        try {
+          ws.setTime(currentLoop.startMs / 1000)
+        } finally {
+          loopReentering = false
+        }
+      })
     })
 
-    // 拖拽 region 边界后把结果写回 store，保证 UI 和波形一致
     const offRegionUpdated = regions.on('region-updated', (region) => {
       if (region.id !== LOOP_REGION_ID) return
       const store = usePlayerStore.getState()
@@ -183,6 +278,7 @@ export default function Waveform({
     })
 
     return () => {
+      destroyed = true
       offLoading()
       offReady()
       offPlay()
@@ -199,10 +295,47 @@ export default function Waveform({
       ws.destroy()
       usePlayerStore.getState().setPlaying(false)
     }
-    // 波形实例的生命周期只跟音频地址绑定，peaks / 时长在换卷时一起变
   }, [url])
 
-  // 动态同步 interact 状态，避免在模考与非模考切换或播完后仍可拖动
+  // 监听主题或 Studio 暗场变更，实时通过 ws.setOptions / region.setOptions 刷新画布，零音频中断、零重渲染
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+
+    const syncThemePalette = (): void => {
+      const next = readWaveformPalette(container)
+      const prev = paletteRef.current
+      if (
+        prev &&
+        prev.waveColor === next.waveColor &&
+        prev.progressColor === next.progressColor &&
+        prev.cursorColor === next.cursorColor &&
+        prev.loopRegionColor === next.loopRegionColor &&
+        prev.activeSentenceColor === next.activeSentenceColor &&
+        prev.activeSentenceLineColor === next.activeSentenceLineColor
+      ) {
+        return
+      }
+      paletteRef.current = next
+      wsRef.current?.setOptions({
+        waveColor: next.waveColor,
+        progressColor: next.progressColor,
+        cursorColor: next.cursorColor
+      })
+      regionsRef.current?.getRegions().forEach((r) => {
+        if (r.id === LOOP_REGION_ID) {
+          r.setOptions({ color: next.loopRegionColor })
+        } else if (r.id === ACTIVE_SENTENCE_REGION_ID) {
+          r.setOptions({ color: next.activeSentenceColor })
+          styleActiveSentenceRegion(r, next.activeSentenceLineColor)
+        }
+      })
+    }
+
+    return observeThemeScope(container, syncThemePalette)
+  }, [])
+
+  // 动态同步 interact 状态
   useEffect(() => {
     wsRef.current?.setOptions({ interact })
   }, [interact])
@@ -222,15 +355,74 @@ export default function Waveform({
     if (existing) {
       const start = loopRegion.startMs / 1000
       const end = loopRegion.endMs / 1000
-      // 容差内不重设，否则拖拽过程中会被自己写回的值打断
       if (Math.abs(existing.start - start) > 0.01 || Math.abs(existing.end - end) > 0.01) {
         existing.setOptions({ start, end })
       }
       return
     }
 
-    regions.addRegion(regionParams(loopRegion.startMs, loopRegion.endMs))
+    const regionColor =
+      paletteRef.current?.loopRegionColor ??
+      (containerRef.current
+        ? readWaveformPalette(containerRef.current).loopRegionColor
+        : resolveCssToken('--color-wave-active', null, 0.16))
+
+    regions.addRegion(regionParams(loopRegion.startMs, loopRegion.endMs, regionColor))
   }, [loopRegion, phase])
+
+  // 当前句高亮区段同步（只读 Region，随句 id 与主题实时更新）
+  useEffect(() => {
+    const regions = regionsRef.current
+    if (!regions || phase !== 'ready') return
+
+    const existing = regions.getRegions().find((r) => r.id === ACTIVE_SENTENCE_REGION_ID)
+    const activeLine =
+      showActiveSentence && activeSentenceId !== null
+        ? sentenceMap.get(activeSentenceId) ?? null
+        : null
+
+    if (!activeLine || activeLine.endMs <= activeLine.startMs) {
+      existing?.remove()
+      return
+    }
+
+    const start = activeLine.startMs / 1000
+    const end = activeLine.endMs / 1000
+    const palette =
+      paletteRef.current ??
+      (containerRef.current ? readWaveformPalette(containerRef.current) : null)
+    const color =
+      palette?.activeSentenceColor ?? resolveCssToken('--color-wave-active', null, 0.14)
+    const lineColor =
+      palette?.activeSentenceLineColor ?? resolveCssToken('--color-wave-active', null)
+
+    if (existing) {
+      if (Math.abs(existing.start - start) > 0.01 || Math.abs(existing.end - end) > 0.01) {
+        existing.setOptions({ start, end })
+      }
+      styleActiveSentenceRegion(existing, lineColor)
+      return
+    }
+
+    const added = regions.addRegion({
+      id: ACTIVE_SENTENCE_REGION_ID,
+      start,
+      end,
+      color,
+      drag: false,
+      resize: false
+    })
+    styleActiveSentenceRegion(added, lineColor)
+  }, [activeSentenceId, showActiveSentence, phase, sentenceMap])
+
+  const activeLine = activeSentenceId !== null ? sentenceMap.get(activeSentenceId) ?? null : null
+  const metaStatus = !interact
+    ? 'MOCK STREAM · LOCKED'
+    : activeLine
+      ? `SENTENCE #${activeLine.seq}`
+      : sortedSentences.length > 0
+        ? 'READY · SENTENCE SYNC'
+        : 'AUDIO WAVEFORM'
 
   return (
     <div
@@ -240,35 +432,71 @@ export default function Waveform({
         !interact && 'select-none'
       )}
     >
-      <div
-        ref={containerRef}
-        className={cn(
-          'min-h-20 w-full overflow-hidden rounded-ctl bg-surface-sunken',
-          phase === 'error' && 'opacity-30',
-          !interact && 'cursor-default'
-        )}
-      />
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 font-mono text-caption text-ink-3">
+        <span className="flex items-center gap-1.5 tnum">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'h-1.5 w-1.5 rounded-full',
+              activeLine ? 'bg-accent' : 'bg-line-strong'
+            )}
+          />
+          {metaStatus}
+        </span>
 
-      {phase === 'loading' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-ctl bg-surface-sunken/90">
-          <div className="text-[12px] text-ink-3">
-            正在解析音频波形{percent > 0 ? ` ${percent}%` : '…'}
-          </div>
-          <div className="h-1 w-40 overflow-hidden rounded-full bg-line-strong">
-            <div
-              className="h-full rounded-full bg-brand-500 transition-[width] duration-150"
-              style={{ width: `${Math.max(percent, 6)}%` }}
-            />
-          </div>
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-1 w-2.5 rounded-xs bg-wave-played" />
+            <span>已播</span>
+          </span>
+          {showActiveSentence && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-1 w-2.5 rounded-xs bg-wave-active" />
+              <span>当前句</span>
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-1 w-2.5 rounded-xs bg-wave-unplayed" />
+            <span>未播</span>
+          </span>
         </div>
-      )}
+      </div>
+
+      <div className="relative rounded-ctl border border-line bg-surface-sunken px-3 py-2">
+        <div
+          ref={containerRef}
+          className={cn(
+            'min-h-20 w-full overflow-hidden',
+            phase === 'error' && 'opacity-30',
+            !interact && 'cursor-default'
+          )}
+        />
+
+        {phase === 'loading' && (
+          <div className="absolute inset-0 flex flex-col justify-center gap-2 rounded-ctl bg-surface-sunken/95 px-3 py-2">
+            <Skeleton variant="waveform" className="h-14 border-0 bg-transparent px-0 py-0" />
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-mono text-caption text-ink-3 tnum">
+                正在解析音频波形{percent > 0 ? ` · ${percent}%` : '…'}
+              </span>
+              <div className="h-1 w-32 overflow-hidden rounded-pill bg-line-strong">
+                <div
+                  className="h-full rounded-pill bg-accent transition-[width] duration-150"
+                  style={{ width: `${Math.max(percent, 6)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
 function regionParams(
   startMs: number,
-  endMs: number
+  endMs: number,
+  color: string
 ): {
   id: string
   start: number
@@ -282,7 +510,7 @@ function regionParams(
     id: LOOP_REGION_ID,
     start: startMs / 1000,
     end: endMs / 1000,
-    color: 'rgba(74, 108, 247, 0.16)',
+    color,
     drag: true,
     resize: true,
     minLength: 0.5

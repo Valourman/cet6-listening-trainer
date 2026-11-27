@@ -1,6 +1,6 @@
 appId: com.cet6.listeningtrainer
-productName: CET6 听力训练
-copyright: Copyright © 2026
+productName: 声墨四六级
+copyright: Copyright © 2026 Vox & Ink
 electronVersion: 45.2.3
 
 directories:
@@ -25,17 +25,21 @@ extraResources:
   # 迁移 SQL 必须随包分发，运行时从 process.resourcesPath/migrations 读取
   - from: src/main/db/migrations
     to: migrations
-  # 随包分发 CET6 词库（生词本查词用）
+  # 随包分发 CET6 词库、内置纯净题库种子库与应用图标资产
   - from: resources
     to: resources
     filter:
       - '**/*.json'
+      - 'seed.db'
+      - 'icon.ico'
+      - 'icon.png'
 
 asar: true
 asarUnpack:
   - '**/node_modules/better-sqlite3/**'
 
 win:
+  icon: resources/icon.ico
   target:
     - target: nsis
       arch: [x64]
@@ -48,9 +52,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   perMachine: false
   createDesktopShortcut: always
-  shortcutName: CET6 听力训练
+  shortcutName: 声墨四六级
 
 mac:
+  icon: resources/icon.png
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -58,5 +63,6 @@ mac:
   artifactName: ${productName}-${version}-${arch}.${ext}
 
 linux:
+  icon: resources/icon.png
   target: [AppImage]
   category: Education

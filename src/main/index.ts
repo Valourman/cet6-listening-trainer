@@ -1,5 +1,5 @@
-import { app, BrowserWindow, shell } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { app, BrowserWindow, nativeTheme, shell } from 'electron'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { registerAllIpc } from './ipc'
@@ -7,11 +7,36 @@ import {
   registerAudioProtocolHandler,
   registerAudioSchemePrivileges
 } from './protocol/audio.protocol'
+import { stopLanUploadSession } from './services/handwriting/lan-upload.service'
 
 // 必须在 app ready 之前登记：Chromium 只在启动早期接受 scheme 权限声明
 registerAudioSchemePrivileges()
 
+const TITLE_BAR_OVERLAY_HEIGHT = 47
+
+function getWindowBackgroundColor(isDark: boolean): string {
+  return isDark ? '#110e0a' : '#f9f6f1'
+}
+
+function getTitleBarOverlay(isDark: boolean): Electron.TitleBarOverlay {
+  return {
+    color: isDark ? '#00000000' : '#ffffff00',
+    symbolColor: '#787672',
+    height: TITLE_BAR_OVERLAY_HEIGHT
+  }
+}
+
+function resolveWindowIcon(): string | undefined {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'resources', iconFile)]
+    : [join(app.getAppPath(), 'resources', iconFile), join(process.cwd(), 'resources', iconFile)]
+  return candidates.find((p) => existsSync(p))
+}
+
 function createWindow(): void {
+  const isDark = nativeTheme.shouldUseDarkColors
+  const icon = resolveWindowIcon()
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -19,14 +44,29 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#f7f8fa',
-    title: 'CET6 听力训练',
+    backgroundColor: getWindowBackgroundColor(isDark),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: getTitleBarOverlay(isDark),
+    title: '声墨四六级',
+    ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
+  })
+
+  const onThemeUpdated = (): void => {
+    if (win.isDestroyed()) return
+    const dark = nativeTheme.shouldUseDarkColors
+    win.setBackgroundColor(getWindowBackgroundColor(dark))
+    win.setTitleBarOverlay(getTitleBarOverlay(dark))
+  }
+
+  nativeTheme.on('updated', onThemeUpdated)
+  win.on('closed', () => {
+    nativeTheme.removeListener('updated', onThemeUpdated)
   })
 
   win.on('ready-to-show', () => win.show())
@@ -78,4 +118,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  stopLanUploadSession()
 })
