@@ -12,9 +12,24 @@ import type {
   AttemptMode,
   AttemptResult,
   MasteredLevel,
+  MockDraftPayload,
+  MockExamPayload,
+  MockLobbyOverview,
+  MockScoreReportData,
+  MockSetSelfScoreInput,
+  MockStartInput,
+  MockSubmitInput,
   PaperDetail,
   PaperOptionScanResult,
   PaperSummary,
+  ReadingAiExplainInput,
+  ReadingAiExplainResult,
+  ReadingAttemptResult,
+  ReadingPaperDetail,
+  ReadingPaperFilter,
+  ReadingPaperSummary,
+  ReadingScope,
+  ReadingSubmitInput,
   StatsOverview,
   StatsRange,
   SubmitAnswer,
@@ -24,6 +39,12 @@ import type {
   VocabLookupResult,
   VocabQuery,
   VocabReviewInput,
+  WordbookId,
+  WordbookReviewInput,
+  WordbookReviewResult,
+  WordbookSessionResult,
+  WordbookStartSessionInput,
+  WordbookSummary,
   WrongBookItem,
   WrongBookQuery,
   DictationSubmitInput,
@@ -38,6 +59,10 @@ import type {
   WtAiCoachInput,
   WtAiCoachResult,
   WtDatasetMeta,
+  WtLanImagePayload,
+  WtLanUploadSession,
+  WtOcrImageInput,
+  WtOcrImageResult,
   WtSaveSubmissionInput,
   WtSetDetail,
   WtSetSummary,
@@ -103,7 +128,14 @@ const api = {
       ipcRenderer.invoke(IPC.VOCAB_SCAN_OPTIONS, { paperId }),
     review: (input: VocabReviewInput): Promise<VocabItem> =>
       ipcRenderer.invoke(IPC.VOCAB_REVIEW, input),
-    delete: (id: number): Promise<void> => ipcRenderer.invoke(IPC.VOCAB_DELETE, { id })
+    delete: (id: number): Promise<void> => ipcRenderer.invoke(IPC.VOCAB_DELETE, { id }),
+    listBooks: (): Promise<WordbookSummary[]> => ipcRenderer.invoke(IPC.VOCAB_LIST_BOOKS),
+    startSession: (input: WordbookStartSessionInput): Promise<WordbookSessionResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_START_SESSION, input),
+    submitBookReview: (input: WordbookReviewInput): Promise<WordbookReviewResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_SUBMIT_BOOK_REVIEW, input),
+    markFamiliar: (bookId: WordbookId, word: string): Promise<WordbookReviewResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_MARK_FAMILIAR, { bookId, word })
   },
 
   stats: {
@@ -197,7 +229,53 @@ const api = {
       const reqId =
         input.requestId || `wt_${input.setKey}_${input.taskType}_${input.mode}_${Date.now()}`
       return ipcRenderer.invoke(IPC.WT_AI_COACH, { ...input, requestId: reqId })
+    },
+    ocrImage: (input: WtOcrImageInput): Promise<WtOcrImageResult> =>
+      ipcRenderer.invoke(IPC.WT_OCR_IMAGE, input),
+    startLanUpload: (): Promise<WtLanUploadSession> =>
+      ipcRenderer.invoke(IPC.WT_START_LAN_UPLOAD),
+    stopLanUpload: (sessionId?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.WT_STOP_LAN_UPLOAD, sessionId ? { sessionId } : undefined),
+    onLanImageReceived: (callback: (payload: WtLanImagePayload) => void): (() => void) => {
+      const handler = (_event: unknown, payload: WtLanImagePayload) => callback(payload)
+      ipcRenderer.on(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, handler)
+      }
     }
+  },
+
+  reading: {
+    listPapers: (filter?: ReadingPaperFilter): Promise<ReadingPaperSummary[]> =>
+      ipcRenderer.invoke(IPC.READING_LIST_PAPERS, filter),
+    getPaper: (paperId: number, scope?: ReadingScope): Promise<ReadingPaperDetail> =>
+      ipcRenderer.invoke(IPC.READING_GET_PAPER, { paperId, scope }),
+    submit: (input: ReadingSubmitInput): Promise<ReadingAttemptResult> =>
+      ipcRenderer.invoke(IPC.READING_SUBMIT, input),
+    result: (attemptId: number): Promise<ReadingAttemptResult> =>
+      ipcRenderer.invoke(IPC.READING_RESULT, { attemptId }),
+    aiExplain: (input: ReadingAiExplainInput): Promise<ReadingAiExplainResult> => {
+      const reqId = input.requestId || `read_${input.paperId}_${input.mode}_${Date.now()}`
+      return ipcRenderer.invoke(IPC.READING_AI_EXPLAIN, { ...input, requestId: reqId })
+    }
+  },
+
+  mock: {
+    listPapers: (): Promise<MockLobbyOverview> => ipcRenderer.invoke(IPC.MOCK_LIST_PAPERS),
+    start: (input: MockStartInput): Promise<MockExamPayload> =>
+      ipcRenderer.invoke(IPC.MOCK_START, input),
+    saveCheckpoint: (sessionId: string, draft: MockDraftPayload): Promise<void> =>
+      ipcRenderer.invoke(IPC.MOCK_SAVE_CHECKPOINT, { sessionId, draft }),
+    submit: (input: MockSubmitInput): Promise<MockScoreReportData> =>
+      ipcRenderer.invoke(IPC.MOCK_SUBMIT, input),
+    getResult: (sessionId: string): Promise<MockScoreReportData> =>
+      ipcRenderer.invoke(IPC.MOCK_GET_RESULT, { sessionId }),
+    gradeSubjective: (sessionId: string): Promise<MockScoreReportData> =>
+      ipcRenderer.invoke(IPC.MOCK_GRADE_SUBJECTIVE, { sessionId }),
+    setSelfScore: (input: MockSetSelfScoreInput): Promise<MockScoreReportData> =>
+      ipcRenderer.invoke(IPC.MOCK_SET_SELF_SCORE, input),
+    abandon: (sessionId: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.MOCK_ABANDON, { sessionId })
   }
 }
 

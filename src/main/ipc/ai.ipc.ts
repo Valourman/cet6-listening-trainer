@@ -3,6 +3,7 @@ import { IPC, IPC_EVENTS } from '../../shared/ipc-channels'
 import { aiService } from '../services/llm/ai.service'
 import { analyzeService } from '../services/agent/analyze.service'
 import { wtAiService } from '../services/agent/writing-translation-ai.service'
+import { readingAiService } from '../services/agent/reading-ai.service'
 import { testConnection } from '../services/llm/openai.provider'
 import { settingsRepo } from '../db/repositories/settings.repository'
 import { cleanApiKey } from '../../shared/key-sanitizer'
@@ -88,6 +89,7 @@ export function registerAiIpc(): void {
       aiService.abort(requestId)
       analyzeService.abort(requestId)
       wtAiService.abort(requestId)
+      readingAiService.abort(requestId)
     } catch (error) {
       console.warn('[ai] 取消请求失败：', error)
     }

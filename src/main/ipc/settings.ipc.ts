@@ -12,7 +12,15 @@ import type { AiConfigInput } from '../../shared/types/domain'
  * `ai.apiKey` 必须经 `settings:setAiConfig` 的 encryptSecret 路径落库，
  * 否则渲染层可写入明文密钥，也能塞任意 key 把 settings 表当键值存储用。
  */
-const DIRECT_WRITABLE_KEYS = new Set(['ai.baseUrl', 'ai.model', 'ai.temperature'])
+const DIRECT_WRITABLE_KEYS = new Set([
+  'ai.baseUrl',
+  'ai.model',
+  'ai.temperature',
+  'ai.visionModel',
+  'ai.visionBaseUrl',
+  'vocab.activeBook',
+  'vocab.dailyNewLimit'
+])
 const UI_KEY_PREFIX = 'ui.'
 
 function assertValidHttpUrl(raw: string, fieldName: string): void {
@@ -33,15 +41,18 @@ const aiConfigInputSchema = z.object({
   baseUrl: z.string().optional(),
   apiKey: z.string().optional(),
   model: z.string().optional(),
-  temperature: z.number().finite().min(0).max(2).optional()
+  temperature: z.number().finite().min(0).max(2).optional(),
+  visionModel: z.string().optional(),
+  visionBaseUrl: z.string().optional(),
+  visionApiKey: z.string().optional()
 })
 
 function assertReadableSetting(key: unknown): asserts key is string {
   if (typeof key !== 'string' || key.length === 0) {
     ipcFail('VALIDATION', 'settings:get 需要非空字符串 key')
   }
-  if (key === 'ai.apiKey') {
-    ipcFail('VALIDATION', 'ai.apiKey 不允许直读，请使用 settings:getPublicAiConfig')
+  if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
+    ipcFail('VALIDATION', `${key} 不允许直读，请使用 settings:getPublicAiConfig`)
   }
 }
 
@@ -49,8 +60,8 @@ function assertWritableSetting(key: string, value: unknown): void {
   if (typeof key !== 'string' || key.length === 0) {
     ipcFail('VALIDATION', 'settings:set 需要非空字符串 key')
   }
-  if (key === 'ai.apiKey') {
-    ipcFail('VALIDATION', 'ai.apiKey 不允许直写，请使用 settings:setAiConfig')
+  if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
+    ipcFail('VALIDATION', `${key} 不允许直写，请使用 settings:setAiConfig`)
   }
   const isUiKey = key.startsWith(UI_KEY_PREFIX) && key.length > UI_KEY_PREFIX.length
   if (!DIRECT_WRITABLE_KEYS.has(key) && !isUiKey) {
@@ -59,8 +70,8 @@ function assertWritableSetting(key: string, value: unknown): void {
   if (typeof value !== 'string') {
     ipcFail('VALIDATION', `设置项 ${key} 的值必须是字符串`)
   }
-  if (key === 'ai.baseUrl') {
-    assertValidHttpUrl(value, 'ai.baseUrl')
+  if (key === 'ai.baseUrl' || key === 'ai.visionBaseUrl') {
+    assertValidHttpUrl(value, key)
   }
 }
 
@@ -92,6 +103,9 @@ export function registerSettingsIpc(): void {
       const input: AiConfigInput = parsed.data
       if (input.baseUrl !== undefined) {
         assertValidHttpUrl(input.baseUrl, 'baseUrl')
+      }
+      if (input.visionBaseUrl !== undefined) {
+        assertValidHttpUrl(input.visionBaseUrl, 'visionBaseUrl')
       }
       settingsRepo.setAiConfig(input)
       return settingsRepo.getPublicAiConfig()

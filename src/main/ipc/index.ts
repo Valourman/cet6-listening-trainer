@@ -9,6 +9,8 @@ import { registerVocabIpc } from './vocab.ipc'
 import { registerDictationIpc } from './dictation.ipc'
 import { registerDrillIpc } from './drill.ipc'
 import { registerWritingTranslationIpc } from './writing-translation.ipc'
+import { registerReadingIpc } from './reading.ipc'
+import { registerMockExamIpc } from './mock-exam.ipc'
 
 /**
  * IPC 注册总入口。
@@ -25,4 +27,6 @@ export function registerAllIpc(): void {
   registerDictationIpc()
   registerDrillIpc()
   registerWritingTranslationIpc()
+  registerReadingIpc()
+  registerMockExamIpc()
 }

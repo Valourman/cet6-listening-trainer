@@ -325,6 +325,130 @@ function parseVocabGuide(vocabMd: string) {
   }
 }
 
+const CET4_PRACTICAL_TEMPLATES = [
+  {
+    title: '通知/告示（Notice / Announcement）标准框架',
+    level: 'CET4',
+    genre: '通知告示',
+    en: 'Notice\nJune 15, 2026\nTo enrich students\' campus life and promote ..., our Students\' Union will organize ... at [Location] from [Time] to [Time] on [Date]. All students who are interested in ... are warmly welcome to participate. Those who intend to attend are requested to sign up at ... before [Deadline]. Come and join us for an unforgettable experience!\nThe Students\' Union',
+    zh: '四级高频应用文「通知/告示」完整结构：居中标题 + 日期 + 目的/时间/地点 + 报名要求 + 呼吁 + 落款'
+  },
+  {
+    title: '邀请信（Invitation Letter）黄金模板',
+    level: 'CET4',
+    genre: '书信应用',
+    en: 'Dear [Name],\nI am writing to cordially invite you to attend ... scheduled to take place at [Location] on [Date]. The event will feature ..., which will surely offer a great opportunity for us to ... I would be more than delighted if you could accept my invitation. Please let me know your decision at your earliest convenience.\nYours sincerely,\nLi Ming',
+    zh: '四级高频书信「邀请信」：直陈邀请目的 + 活动时间地点与亮点 + 礼貌期待回复'
+  },
+  {
+    title: '建议信（Suggestion Letter）三段架',
+    level: 'CET4',
+    genre: '书信应用',
+    en: 'Dear [Title/Name],\nI am writing to offer some constructive suggestions on how to improve ... First of all, it would be advisable to ... In addition, we might as well ..., which can help ... I sincerely hope these suggestions will be of some help to you.\nYours sincerely,\nLi Ming',
+    zh: '四级高频书信「建议信」：礼貌说明写信意图 + First of all / In addition 分条建议 + 表达期许'
+  },
+  {
+    title: '道歉信（Apology Letter）诚恳架',
+    level: 'CET4',
+    genre: '书信应用',
+    en: 'Dear [Name],\nI am writing to express my sincere apology for failing to ... due to an unexpected ... I truly understand how much inconvenience this may have caused you. To make up for it, I would like to ... Once again, please accept my heartfelt apologies.\nYours sincerely,\nLi Ming',
+    zh: '四级书信「道歉信」：直接致歉 + 简述客观原因（不推卸）+ 提出补救方案 + 再次致歉'
+  },
+  {
+    title: '投诉/求助信（Complaint / Request Letter）',
+    level: 'CET4',
+    genre: '书信应用',
+    en: 'Dear Sir or Madam,\nI am writing to bring to your attention a problem I recently encountered regarding ... To be specific, ... Therefore, I would appreciate it if you could look into this matter and arrange for ... Thank you for your prompt attention and assistance.\nYours faithfully,\nLi Ming',
+    zh: '四级书信「投诉/求助信」：客气引出问题 + 具体说明细节 + 提出合理诉求（不失礼貌）'
+  },
+  {
+    title: '申请信（Application Letter）',
+    level: 'CET4',
+    genre: '书信应用',
+    en: 'Dear Sir or Madam,\nLearning from your advertisement that you are recruiting a volunteer/assistant for ..., I am writing to apply for this position. I believe I am well qualified for it because ... I would be grateful if you could grant me an interview.\nYours sincerely,\nLi Ming',
+    zh: '四级书信「申请信」：信息来源 + 申请岗位 + 核心优势（语言/经验）+ 期待面试'
+  },
+  {
+    title: '倡议书（Initiative Proposal）',
+    level: 'CET4',
+    genre: '倡议书',
+    en: 'Dear fellow students,\nWith ..., it is high time that we took immediate action to ... To begin with, we are supposed to ... Moreover, we can encourage those around us to ... Let\'s join hands and make a joint effort to build a better ...!',
+    zh: '四级高频「倡议书」：点明倡议背景 + It is high time that 呼吁行动 + 两条具体践行举措 + 号召共勉'
+  },
+  {
+    title: '图表描述（Chart / Graph）四级数据破题架',
+    level: 'CET4',
+    genre: '图表作文',
+    en: 'As is clearly illustrated in the bar/line chart, dramatic changes have taken place in ... over the past few years. Specifically, the percentage of ... rose sharply from ... to ..., whereas ... witnessed a noticeable decline. Several reasons can explain this phenomenon.',
+    zh: '四级图表作文首段：客观转述上升/下降核心数据趋势 + 引出原因分析'
+  },
+  {
+    title: '校园活动报道（Campus Report）',
+    level: 'CET4',
+    genre: '报道新闻',
+    en: 'Last weekend witnessed a meaningful activity themed "..." organized by our university. Aimed at ..., the event attracted hundreds of participants and included ... Not only did it broaden our horizons, but it also strengthened our sense of ...',
+    zh: '四级校园新闻/活动报道：时间地点事件 + 活动目的与亮点 + Not only 倒装句总结收获'
+  }
+]
+
+const CET4_EXTRA_REPLACEMENTS = {
+  verbs: [
+    {
+      basic: 'want to / hope to',
+      advanced: 'be eager to / look forward to / strive to',
+      collocation: 'strive to build a harmonious campus',
+      meaning: '渴望，力求（四级书信/议论提分）',
+      level: 'CET4'
+    },
+    {
+      basic: 'help',
+      advanced: 'assist / facilitate / contribute to',
+      collocation: 'contribute to personal growth',
+      meaning: '协助，促进，有助于（四级高频）',
+      level: 'CET4'
+    },
+    {
+      basic: 'solve',
+      advanced: 'tackle / address / cope with',
+      collocation: 'cope with daily pressure effectively',
+      meaning: '应对，解决（四级议论常用）',
+      level: 'CET4'
+    }
+  ],
+  adjectives: [
+    {
+      basic: 'happy / glad',
+      advanced: 'delighted / thrilled / grateful',
+      collocation: 'be more than delighted to accept your invitation',
+      meaning: '欣喜的，感激的（四级书信高频）',
+      level: 'CET4'
+    },
+    {
+      basic: 'helpful / useful',
+      advanced: 'beneficial / rewarding / practical',
+      collocation: 'a rewarding campus experience',
+      meaning: '有益的，有收获的（四级作文常考）',
+      level: 'CET4'
+    }
+  ],
+  nouns: [
+    {
+      basic: 'chance',
+      advanced: 'opportunity / platform / occasion',
+      collocation: 'provide a valuable platform for communication',
+      meaning: '机会，平台（四级应用文高频）',
+      level: 'CET4'
+    },
+    {
+      basic: 'way / method',
+      advanced: 'approach / measure / strategy',
+      collocation: 'take practical measures to reduce waste',
+      meaning: '措施，方法，途径（四级对策段必背）',
+      level: 'CET4'
+    }
+  ]
+}
+
 function main() {
   const { sourceDir, outPath } = parseArgs()
   const datasetFile = join(sourceDir, 'cet6_dataset.json')
@@ -335,69 +459,202 @@ function main() {
     throw new Error(`找不到源数据文件：${datasetFile}`)
   }
 
+  const existing = existsSync(outPath)
+    ? (JSON.parse(readFileSync(outPath, 'utf-8')) as {
+        sets?: Array<{ id: string; level?: string; year: number; month: number; setNo: number }>
+        strategyGuide?: Record<string, unknown>
+        vocabGuide?: {
+          writingReplacements?: Record<
+            string,
+            Array<{
+              basic: string
+              advanced: string
+              collocation: string
+              meaning: string
+              level?: string
+            }>
+          >
+          connectors?: Array<{ group: string; level?: string; items: { en: string; zh: string }[] }>
+          templates?: Array<{
+            title: string
+            en: string
+            zh: string
+            level?: string
+            genre?: string
+          }>
+          translationThemes?: Array<{
+            theme: string
+            level?: string
+            items: { zh: string; en: string; extension: string }[]
+          }>
+        }
+      })
+    : null
+
   const rawDataset = JSON.parse(readFileSync(datasetFile, 'utf-8')) as Record<string, RawEntry>
   const readmeText = existsSync(readmeFile) ? readFileSync(readmeFile, 'utf-8') : ''
   const vocabText = existsSync(vocabFile) ? readFileSync(vocabFile, 'utf-8') : ''
 
   const matrixMap = parseReadmeMatrix(readmeText)
-  const strategyGuide = parseStrategyGuide(readmeText)
-  const vocabGuide = parseVocabGuide(vocabText)
+  const parsedStrategyGuide = parseStrategyGuide(readmeText)
+  const parsedVocabGuide = parseVocabGuide(vocabText)
 
-  const sets = Object.entries(rawDataset)
-    .map(([key, entry]) => {
-      const parts = key.split('-')
-      const year = Number(parts[0])
-      const month = Number(parts[1])
-      const setNo = Number(parts[2])
-      const meta = matrixMap.get(key)
-      const sessionLabel =
-        meta?.sessionText ?? (month === 3 ? '3月延考' : `${month}月`)
+  const cet6Sets = Object.entries(rawDataset).map(([key, entry]) => {
+    const parts = key.split('-')
+    const year = Number(parts[0])
+    const month = Number(parts[1])
+    const setNo = Number(parts[2])
+    const meta = matrixMap.get(key)
+    const sessionLabel = meta?.sessionText ?? (month === 3 ? '3月延考' : `${month}月`)
 
-      const w = entry.writing ?? {}
-      const directions = (w.directions ?? '').trim()
-      const rawPguides = Array.isArray(w.pguides) ? w.pguides : []
-      const paragraphGuides = rawPguides.length > 1 ? rawPguides.slice(1) : rawPguides
+    const w = entry.writing ?? {}
+    const directions = (w.directions ?? '').trim()
+    const rawPguides = Array.isArray(w.pguides) ? w.pguides : []
+    const paragraphGuides = rawPguides.length > 1 ? rawPguides.slice(1) : rawPguides
 
-      const t = entry.translation ?? {}
-      const parsedTrans = parseTranslationSource(t.source_cn ?? '')
-      const rawUnits = Array.isArray(t.units) ? t.units : []
+    const t = entry.translation ?? {}
+    const parsedTrans = parseTranslationSource(t.source_cn ?? '')
+    const rawUnits = Array.isArray(t.units) ? t.units : []
 
-      return {
-        id: key,
-        year,
-        month,
-        setNo,
-        sessionLabel,
-        title: `${year}年${sessionLabel} CET-6 第${setNo}套`,
-        writing: {
-          topicSummary: meta?.writingTopicSummary ?? '',
-          directions,
-          openingSentence: extractOpeningSentence(directions),
-          essay: stripMarkTags(w.essay ?? ''),
-          essayCn: (w.essay_cn ?? '').trim(),
-          breakdowns: Array.isArray(w.breakdowns) ? w.breakdowns : [],
-          paragraphGuides
-        },
-        translation: {
-          category: meta?.translationCategory ?? '综合专题',
-          topicSummary: meta?.translationTopicSummary ?? '',
-          topic: (t.topic ?? '').trim(),
-          sourceCn: parsedTrans.sourceCn,
-          transEn: stripMarkTags(t.trans_en ?? ''),
-          cohesion: parsedTrans.cohesion,
-          overview: parsedTrans.overview,
-          units: rawUnits.map((u, idx) => parseTranslationUnit(u, idx + 1))
-        }
+    return {
+      id: key,
+      level: 'CET6',
+      year,
+      month,
+      setNo,
+      sessionLabel,
+      title: `${year}年${sessionLabel} CET-6 第${setNo}套`,
+      writing: {
+        topicSummary: meta?.writingTopicSummary ?? '',
+        directions,
+        openingSentence: extractOpeningSentence(directions),
+        essay: stripMarkTags(w.essay ?? ''),
+        essayCn: (w.essay_cn ?? '').trim(),
+        breakdowns: Array.isArray(w.breakdowns) ? w.breakdowns : [],
+        paragraphGuides
+      },
+      translation: {
+        category: meta?.translationCategory ?? '综合专题',
+        topicSummary: meta?.translationTopicSummary ?? '',
+        topic: (t.topic ?? '').trim(),
+        sourceCn: parsedTrans.sourceCn,
+        transEn: stripMarkTags(t.trans_en ?? ''),
+        cohesion: parsedTrans.cohesion,
+        overview: parsedTrans.overview,
+        units: rawUnits.map((u, idx) => parseTranslationUnit(u, idx + 1))
       }
-    })
-    .sort((a, b) => {
-      if (b.year !== a.year) return b.year - a.year
-      if (b.month !== a.month) return b.month - a.month
-      return a.setNo - b.setNo
-    })
+    }
+  })
+
+  // 无损合并既有 CET-6 与 CET-4 套卷，避免重跑脚本冲掉已补全的历史套卷
+  const setMap = new Map<string, { id: string; level?: string; year: number; month: number; setNo: number }>()
+  for (const s of existing?.sets ?? []) {
+    setMap.set(s.id, s)
+  }
+  for (const s of cet6Sets) {
+    setMap.set(s.id, s)
+  }
+
+  const sets = Array.from(setMap.values()).sort((a, b) => {
+    if (b.year !== a.year) return b.year - a.year
+    if (b.month !== a.month) return b.month - a.month
+    if (a.setNo !== b.setNo) return a.setNo - b.setNo
+    return (a.level ?? 'CET6').localeCompare(b.level ?? 'CET6')
+  })
+  const finalCet4Count = sets.filter((s) => s.level === 'CET4' || s.id.startsWith('cet4-')).length
+  const finalCet6Count = sets.length - finalCet4Count
+
+  const strategyGuide = {
+    writingRules:
+      (existing?.strategyGuide?.writingRules as string[] | undefined)?.length
+        ? existing!.strategyGuide!.writingRules
+        : parsedStrategyGuide.writingRules,
+    translationSteps:
+      (existing?.strategyGuide?.translationSteps as string[] | undefined)?.length
+        ? existing!.strategyGuide!.translationSteps
+        : parsedStrategyGuide.translationSteps,
+    cet4WritingRules: existing?.strategyGuide?.cet4WritingRules ?? [],
+    cet4TranslationSteps: existing?.strategyGuide?.cet4TranslationSteps ?? []
+  }
+
+  // 合并基础词库 + CET-4 专属实用模板与高频替换词
+  const baseVocabGuide = existing?.vocabGuide ?? parsedVocabGuide
+  const mergeUniqueBy = <T>(base: T[], extra: T[], keyFn: (x: T) => string): T[] => {
+    const map = new Map<string, T>()
+    for (const item of base) map.set(keyFn(item), item)
+    for (const item of extra) {
+      if (!map.has(keyFn(item))) map.set(keyFn(item), item)
+    }
+    return Array.from(map.values())
+  }
+
+  const taggedTemplates = mergeUniqueBy(
+    (baseVocabGuide.templates ?? parsedVocabGuide.templates).map(
+      (t: { title: string; en: string; zh: string; level?: string; genre?: string }) => ({
+        ...t,
+        level: t.level ?? (t.title.includes('书信') ? 'all' : 'CET6')
+      })
+    ),
+    CET4_PRACTICAL_TEMPLATES,
+    (t) => t.title
+  )
+
+  type ReplacementRow = {
+    basic: string
+    advanced: string
+    collocation: string
+    meaning: string
+    level?: string
+  }
+
+  const vocabGuide = {
+    writingReplacements: {
+      verbs: mergeUniqueBy(
+        (
+          (baseVocabGuide.writingReplacements?.verbs as ReplacementRow[] | undefined) ??
+          parsedVocabGuide.writingReplacements.verbs
+        ).map((x: ReplacementRow) => ({ ...x, level: x.level ?? 'CET6' })),
+        CET4_EXTRA_REPLACEMENTS.verbs,
+        (x) => x.basic
+      ),
+      adjectives: mergeUniqueBy(
+        (
+          (baseVocabGuide.writingReplacements?.adjectives as ReplacementRow[] | undefined) ??
+          parsedVocabGuide.writingReplacements.adjectives
+        ).map((x: ReplacementRow) => ({ ...x, level: x.level ?? 'CET6' })),
+        CET4_EXTRA_REPLACEMENTS.adjectives,
+        (x) => x.basic
+      ),
+      nouns: mergeUniqueBy(
+        (
+          (baseVocabGuide.writingReplacements?.nouns as ReplacementRow[] | undefined) ??
+          parsedVocabGuide.writingReplacements.nouns
+        ).map((x: ReplacementRow) => ({ ...x, level: x.level ?? 'CET6' })),
+        CET4_EXTRA_REPLACEMENTS.nouns,
+        (x) => x.basic
+      )
+    },
+    connectors: (baseVocabGuide.connectors ?? parsedVocabGuide.connectors).map(
+      (c: { group: string; level?: string; items: { en: string; zh: string }[] }) => ({
+        ...c,
+        level: c.level ?? 'all'
+      })
+    ),
+    templates: taggedTemplates,
+    translationThemes: (baseVocabGuide.translationThemes ?? parsedVocabGuide.translationThemes).map(
+      (th: {
+        theme: string
+        level?: string
+        items: { zh: string; en: string; extension: string }[]
+      }) => ({
+        ...th,
+        level: th.level ?? 'all'
+      })
+    )
+  }
 
   const output = {
-    version: '1.0.0',
+    version: '1.1.0',
     generatedAt: new Date().toISOString(),
     totalSets: sets.length,
     sets,
@@ -409,7 +666,7 @@ function main() {
   writeFileSync(outPath, JSON.stringify(output, null, 2), 'utf-8')
 
   console.log(
-    `[ingest:wt] 成功导出 ${sets.length} 套写作与翻译真题至 ${outPath}（词库替换：动词 ${vocabGuide.writingReplacements.verbs.length} / 形容词 ${vocabGuide.writingReplacements.adjectives.length} / 名词 ${vocabGuide.writingReplacements.nouns.length}；主题词库 ${vocabGuide.translationThemes.length} 类）`
+    `[ingest:wt] 成功导出 ${sets.length} 套写作与翻译真题（CET-6 ${finalCet6Count} 套 + CET-4 ${finalCet4Count} 套）至 ${outPath}（模板 ${vocabGuide.templates.length} 条；词库替换：动词 ${vocabGuide.writingReplacements.verbs.length} / 形容词 ${vocabGuide.writingReplacements.adjectives.length} / 名词 ${vocabGuide.writingReplacements.nouns.length}；主题词库 ${vocabGuide.translationThemes.length} 类）`
   )
 }
 

@@ -27,7 +27,7 @@ export const IPC = {
   WRONGBOOK_UPDATE: 'wrongbook:update',
   WRONGBOOK_ADD_BATCH: 'wrongbook:add-batch',
 
-  // ---- 生词本 ----
+  // ---- 生词本与词书 ----
   VOCAB_ADD: 'vocab:add',
   VOCAB_ADD_BATCH: 'vocab:add-batch',
   VOCAB_LIST: 'vocab:list',
@@ -35,6 +35,10 @@ export const IPC = {
   VOCAB_SCAN_OPTIONS: 'vocab:scan-options',
   VOCAB_REVIEW: 'vocab:review',
   VOCAB_DELETE: 'vocab:delete',
+  VOCAB_LIST_BOOKS: 'vocab:list-books',
+  VOCAB_START_SESSION: 'vocab:start-session',
+  VOCAB_SUBMIT_BOOK_REVIEW: 'vocab:submit-book-review',
+  VOCAB_MARK_FAMILIAR: 'vocab:mark-familiar',
 
   // ---- 统计 ----
   STATS_OVERVIEW: 'stats:overview',
@@ -69,7 +73,27 @@ export const IPC = {
   WT_SAVE_SUBMISSION: 'wt:save-submission',
   WT_LIST_SUBMISSIONS: 'wt:list-submissions',
   WT_DELETE_SUBMISSION: 'wt:delete-submission',
-  WT_AI_COACH: 'wt:ai-coach'
+  WT_AI_COACH: 'wt:ai-coach',
+  WT_OCR_IMAGE: 'wt:ocr-image',
+  WT_START_LAN_UPLOAD: 'wt:start-lan-upload',
+  WT_STOP_LAN_UPLOAD: 'wt:stop-lan-upload',
+
+  // ---- 四六级阅读理解 ----
+  READING_LIST_PAPERS: 'reading:list-papers',
+  READING_GET_PAPER: 'reading:get-paper',
+  READING_SUBMIT: 'reading:submit',
+  READING_RESULT: 'reading:result',
+  READING_AI_EXPLAIN: 'reading:ai-explain',
+
+  // ---- 710 分全真整卷模考 ----
+  MOCK_LIST_PAPERS: 'mock:list-papers',
+  MOCK_START: 'mock:start',
+  MOCK_SAVE_CHECKPOINT: 'mock:save-checkpoint',
+  MOCK_SUBMIT: 'mock:submit',
+  MOCK_GET_RESULT: 'mock:get-result',
+  MOCK_GRADE_SUBJECTIVE: 'mock:grade-subjective',
+  MOCK_SET_SELF_SCORE: 'mock:set-self-score',
+  MOCK_ABANDON: 'mock:abandon'
 } as const
 
 /**
@@ -78,7 +102,8 @@ export const IPC = {
  */
 export const IPC_EVENTS = {
   AI_CHUNK: 'ai:chunk',
-  AI_DONE: 'ai:done'
+  AI_DONE: 'ai:done',
+  WT_LAN_IMAGE_RECEIVED: 'wt:lan-image-received'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

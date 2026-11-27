@@ -8,6 +8,11 @@ import {
   listWtSets
 } from '../services/writing-translation/dataset.service'
 import { wtAiService } from '../services/agent/writing-translation-ai.service'
+import { recognizeHandwritingImage } from '../services/agent/handwriting-ocr.service'
+import {
+  startLanUploadSession,
+  stopLanUploadSession
+} from '../services/handwriting/lan-upload.service'
 import { IpcFailure, guard, ipcFail } from '../utils/errors'
 import type {
   AiStreamChunk,
@@ -15,6 +20,10 @@ import type {
   WtAiCoachInput,
   WtAiCoachResult,
   WtDatasetMeta,
+  WtLanImagePayload,
+  WtLanUploadSession,
+  WtOcrImageInput,
+  WtOcrImageResult,
   WtSetDetail,
   WtSetSummary,
   WtSubmissionRecord
@@ -73,7 +82,20 @@ function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
   return parsed.data
 }
 
-const CONFIG_ERROR_TAGS = new Set(['NO_API_KEY', 'CONFIG', 'NOT_CONFIGURED'])
+const ocrImageSchema = z.object({
+  imageDataUrl: z.string().min(32).max(15 * 1024 * 1024),
+  taskType: z.enum(['writing', 'translation']).optional(),
+  setKey: z.string().trim().max(32).optional(),
+  requestId: z.string().max(128).optional()
+})
+
+const stopLanUploadSchema = z
+  .object({
+    sessionId: z.string().max(64).optional()
+  })
+  .optional()
+
+const CONFIG_ERROR_TAGS = new Set(['NO_API_KEY', 'CONFIG', 'NOT_CONFIGURED', 'VISION_NOT_SUPPORTED'])
 const UPSTREAM_ERROR_TAGS = new Set(['API_ERROR', 'STREAM_ERROR'])
 const NETWORK_ERROR_MESSAGE =
   /fetch failed|socket hang up|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i
@@ -202,4 +224,32 @@ export function registerWritingTranslationIpc(): void {
       cached: false
     }
   })
+
+  ipcMain.handle(IPC.WT_OCR_IMAGE, async (_e, raw: unknown): Promise<WtOcrImageResult> => {
+    const input = parseOrFail(ocrImageSchema, raw, '手写识图参数不合法') as WtOcrImageInput
+    try {
+      return await recognizeHandwritingImage(input)
+    } catch (err) {
+      const failure = toAiFailure(err)
+      if (failure) throw failure
+      throw err
+    }
+  })
+
+  ipcMain.handle(IPC.WT_START_LAN_UPLOAD, (event): Promise<WtLanUploadSession> =>
+    guard(() =>
+      startLanUploadSession((payload: WtLanImagePayload) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, payload)
+        }
+      })
+    )
+  )
+
+  ipcMain.handle(IPC.WT_STOP_LAN_UPLOAD, (_e, raw?: unknown): void =>
+    guard(() => {
+      const parsed = parseOrFail(stopLanUploadSchema, raw, '停止局域网传图参数不合法')
+      stopLanUploadSession(parsed?.sessionId)
+    })
+  )
 }

@@ -1,8 +1,12 @@
 import { cleanApiKey, formatApiErrorMessage } from '../../../shared/key-sanitizer'
 
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: 'auto' | 'low' | 'high' } }
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
-  content: string
+  content: string | ChatContentPart[]
 }
 
 export interface StreamChatParams {
@@ -13,6 +17,16 @@ export interface StreamChatParams {
   temperature?: number
   signal?: AbortSignal
   onChunk: (delta: string) => void
+}
+
+export interface CompleteChatParams {
+  baseUrl: string
+  apiKey: string
+  model: string
+  messages: ChatMessage[]
+  temperature?: number
+  maxTokens?: number
+  signal?: AbortSignal
 }
 
 export function normalizeBaseUrl(url: string): string {
@@ -132,6 +146,58 @@ export async function streamChat(params: StreamChatParams): Promise<string> {
   }
 
   return fullText
+}
+
+export async function completeChat(params: CompleteChatParams): Promise<string> {
+  const { baseUrl, apiKey, model, messages, temperature = 0.1, maxTokens = 4096, signal } = params
+
+  const sanitizedKey = cleanApiKey(apiKey)
+  if (!sanitizedKey) {
+    throw new Error('[CONFIG] 未配置 API Key，请先在设置中填写')
+  }
+
+  const endpoint = normalizeBaseUrl(baseUrl)
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sanitizedKey}`
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature,
+      max_tokens: maxTokens,
+      stream: false
+    }),
+    signal
+  })
+
+  if (!res.ok) {
+    let errText = ''
+    try {
+      const errJson = (await res.json()) as any
+      errText = errJson?.error?.message || JSON.stringify(errJson)
+    } catch {
+      errText = await res.text()
+    }
+    const formatted = formatApiErrorMessage(res.status, errText, baseUrl)
+    throw new Error(`[API_ERROR] ${formatted}`)
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{
+      message?: { content?: string | Array<{ type?: string; text?: string }> }
+    }>
+  }
+  const rawContent = data.choices?.[0]?.message?.content
+  if (typeof rawContent === 'string') return rawContent
+  if (Array.isArray(rawContent)) {
+    return rawContent
+      .map((part) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : ''))
+      .join('')
+  }
+  return ''
 }
 
 export async function testConnection(config: {
