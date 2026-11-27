@@ -742,7 +742,14 @@ export default function MockExamArena({
                         }
                       }}
                       onPause={(e) => {
-                        if (isStrict && !e.currentTarget.ended && stage === 'listening' && !audioEnded) {
+                        if (
+                          isStrict &&
+                          !e.currentTarget.ended &&
+                          stage === 'listening' &&
+                          !audioEnded &&
+                          !exitedRef.current &&
+                          !submittingRef.current
+                        ) {
                           void e.currentTarget.play().catch(() => {})
                         }
                       }}
