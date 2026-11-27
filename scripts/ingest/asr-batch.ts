@@ -464,7 +464,8 @@ async function processOne(
   }
 
   // ---- 2. aligned.json（可选 LLM 上下文纠错 + 角色标定 + 中文翻译） ----
-  let payload = buildTranscribedPayload(asr, candidate.key)
+  const examLevel = candidate.level.toUpperCase() === 'CET4' ? 'CET4' : 'CET6'
+  let payload = buildTranscribedPayload(asr, candidate.key, examLevel)
   let refineSummary = ''
   if (options.refine && llmCredentials) {
     const refined = await refineTranscriptPayload(db, candidate.paperId, payload, {

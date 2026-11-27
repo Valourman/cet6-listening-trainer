@@ -19,13 +19,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { SectionCode } from '../../src/shared/types/domain'
 import {
   buildAlignedPayload,
-  checkAlignment,
   formatAlignSummary,
   toAsrWords,
   type AlignedPayload,
   type AsrPayload,
   type ParsedPaper
 } from './align-timestamps'
+import {
+  buildResegmentedPayload,
+  inferSectionMonotonic,
+  type ExamLevel,
+  type SentenceSeed
+} from './resegment-transcript'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const PARSED_DIR = join(ROOT, 'assets', 'raw', 'cet6', '_parsed')
@@ -102,25 +107,30 @@ export function parsePaperKey(key: string): { dir: string; file: string } {
 }
 
 /** 卷号 → 试卷元信息（transcribe 模式没有 _parsed，只能从卷号推） */
-function paperMetaOf(key: string, durationMs: number): AlignedPayload['paper'] {
+function paperMetaOf(
+  key: string,
+  durationMs: number,
+  level: ExamLevel = 'CET6'
+): AlignedPayload['paper'] {
   const match = /^(\d{4})-(\d{2})-set(\d+)$/.exec(key.trim())
   if (match === null) throw new Error(`卷号格式不对：${key}`)
   const year = Number(match[1])
   const month = Number(match[2])
   const setNo = Number(match[3])
-  const base = `${year}年${month}月 CET-6 听力`
+  const label = level === 'CET4' ? 'CET-4' : 'CET-6'
+  const base = `${year}年${month}月 ${label} 听力`
   return {
     year,
     month,
     setNo,
     title: setNo > 1 ? `${base}（第${setNo}套）` : base,
-    level: 'CET6',
+    level,
     durationMs
   }
 }
 
 // ---------------------------------------------------------------------------
-// transcribe 模式：ASR 分段直接当原文
+// transcribe 模式：ASR 分段重组为完整句子，并按词级时间重算句级边界
 // ---------------------------------------------------------------------------
 
 export interface AsrSegment {
@@ -133,43 +143,22 @@ export interface AsrFile extends AsrPayload {
   segments?: AsrSegment[]
 }
 
-/**
- * 从 ASR 文本里认 Section。
- *
- * 音频里的口播标记很规律：`Conversation 1.` / `Passage 2.` / `Recording 3.` /
- * `Questions 19 to 21 are based on the recording…`，靠它们把段落归到 A/B/C。
- * 认不出来就沿用上一句的 Section（首句兜底 A）。
- */
-const SECTION_MARKER =
-  /^\s*(?:section\s+([abc])\b|(conversation|passage|recording|lecture)\b|questions?\s+(\d+)\s*(?:to|through|[-–])\s*\d+)/i
-
-export function inferSection(text: string, current: SectionCode): SectionCode {
-  const match = SECTION_MARKER.exec(text)
-  if (match === null) return current
-  if (match[1] !== undefined) return match[1].toUpperCase() as SectionCode
-
-  const keyword = match[2]
-  if (keyword !== undefined) {
-    const lower = keyword.toLowerCase()
-    if (lower === 'conversation') return 'A'
-    if (lower === 'passage') return 'B'
-    return 'C'
-  }
-
-  // 题目区间：Q1–8 → A，Q9–15 → B，Q16–25 → C
-  const from = Number(match[3])
-  if (from <= 8) return 'A'
-  if (from <= 15) return 'B'
-  return 'C'
+export function inferSection(
+  text: string,
+  current: SectionCode,
+  level: ExamLevel = 'CET6'
+): SectionCode {
+  return inferSectionMonotonic(text, current, level)
 }
 
 /**
- * 把 ASR 分段转成 aligned.json。
- *
- * `matched` 全为 true：时间戳直接来自模型，没有插值成分。
- * 分段之间强制不重叠（后段起点不早于前段终点），否则 backfill 的「不重叠」校验会拦。
+ * 把 ASR 分段按完整句重组并重算词级时间戳。
  */
-export function buildTranscribedPayload(asr: AsrFile, key: string): AlignedPayload {
+export function buildTranscribedPayload(
+  asr: AsrFile,
+  key: string,
+  level: ExamLevel = 'CET6'
+): AlignedPayload {
   const segments = (asr.segments ?? []).filter((segment) => segment.text.trim() !== '')
   if (segments.length === 0) {
     throw new Error('ASR 文件里没有 segments，无法当原文使用')
@@ -178,50 +167,31 @@ export function buildTranscribedPayload(asr: AsrFile, key: string): AlignedPaylo
   const durationMs = asr.durationMs ?? 0
   let section: SectionCode = 'A'
   let cursor = 0
-  const sentences = segments.map((segment, index) => {
-    section = inferSection(segment.text, section)
+  const seeds: SentenceSeed[] = segments.map((segment) => {
+    section = inferSection(segment.text, section, level)
     const startMs = Math.max(segment.startMs, cursor)
     const endMs = Math.max(segment.endMs, startMs + MIN_SENTENCE_MS)
     cursor = endMs
     return {
-      seq: index + 1,
       section,
-      speaker: null as string | null,
+      speaker: null,
       textEn: segment.text.trim(),
+      textZh: null,
       startMs,
-      endMs,
-      matched: true
+      endMs
     }
   })
 
-  const stats = checkAlignment(
-    sentences.map((s) => ({
-      seq: s.seq,
-      textEn: s.textEn,
-      startMs: s.startMs,
-      endMs: s.endMs,
-      matched: true
-    }))
+  const asrWords = Array.isArray(asr.words) && asr.words.length > 0 ? toAsrWords(asr.words) : []
+  const model = `faster-whisper ${asr.model ?? 'small'} ${asr.computeType ?? 'int8'}`
+  return buildResegmentedPayload(
+    paperMetaOf(key, durationMs, level),
+    'asr-transcribe',
+    model,
+    seeds,
+    asrWords,
+    durationMs
   )
-
-  return {
-    paper: paperMetaOf(key, durationMs),
-    source: 'asr-transcribe',
-    model: `faster-whisper ${asr.model ?? 'small'} ${asr.computeType ?? 'int8'}`,
-    stats: {
-      total: stats.total,
-      matched: stats.matched,
-      matchRate: Number(stats.matchRate.toFixed(3)),
-      // 方案 B 没有「对齐」这回事，词命中恒为 1；写 0 会被 backfill 的质量门槛误杀
-      wordHitRate: 1,
-      medianDurMs: stats.medianDurMs,
-      minDurMs: stats.minDurMs,
-      maxDurMs: stats.maxDurMs,
-      overlaps: stats.overlaps,
-      overWarnMs: stats.overWarnMs
-    },
-    sentences
-  }
 }
 
 // ---------------------------------------------------------------------------

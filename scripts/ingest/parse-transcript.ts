@@ -26,8 +26,8 @@ export interface ParsedTranscriptLine {
   questionId: null
 }
 
-/** 单句字符上限，超过按 , / ; 二次切分 */
-export const MAX_SENTENCE_CHARS = 200
+/** 单句字符上限，超过按 , / ; 二次切分（只针对缺少句末标点的超长连续文本，避免误切正常复合长句） */
+export const MAX_SENTENCE_CHARS = 400
 /** 少于该词数的句子与相邻句合并 */
 export const MIN_SENTENCE_WORDS = 3
 /** 重复块最少句数。低于 3 句的重合（两段对话都说 "Yes, I agree."）不算重复块 */
@@ -42,9 +42,10 @@ export const DUPLICATE_MIN_BLOCK_WORDS = 15
 /** 单次比对的最大块长，避免在超长 Section 上做无谓的全量 DP */
 const DUPLICATE_MAX_BLOCK = 40
 
-const SENTENCE_END = /(?<=[.!?])\s+(?=[A-Z"'(])/
+const SENTENCE_END = /(?<=[.!?]|[.!?]["'”’)\]])\s+(?=[A-Z"'“‘(\[])/
 /** 缩写里的点先用占位符挡住，避免被当句末 */
-const ABBREVIATION = /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|etc|vs|No|e\.g|i\.e|a\.m|p\.m|U\.S)\./g
+const ABBREVIATION =
+  /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|etc|vs|No|e\.g|i\.e|a\.m|p\.m|U\.S|U\.K|U\.N|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec)\./g
 const DOT_PLACEHOLDER = '\u0000'
 
 const SECTION_HEADER = /^\s*#*\s*Section\s+([ABC])\b/i
@@ -52,18 +53,20 @@ const SECTION_HEADER = /^\s*#*\s*Section\s+([ABC])\b/i
 const SUBSECTION_HEADER =
   /^[\u4e00-\u9fff\s]*?(长对话|短文|讲座|演讲|短新闻|新闻)\s*\d*\s*|^[\u4e00-\u9fff\s]*?(Conversation|Passage|Recording|Lecture|News\s*Report)\b\s*(?:One|Two|Three|Four|Five|\d)?\s*/i
 const META_LINE = /^\s*(?:Source:|Collected:|Note:|▌|#|>|\|)/
-/** 整段都是题干/答案（`Question 1: ...` / `Q1 What ...` / `A1 ...`），不属于原文 */
-const QUESTION_TEXT = /^(?:Questions?\s*\d+|Q\s*\d+|A\s*\d+)\b/i
+/** 整段都是题干/答案（`Question 1: ...` / `Q1 What ...` / `A1 ...` / `A 1: ...`），注意不误伤 `A 9-year-old...` */
+const QUESTION_TEXT = /^(?:Questions?\s*\d+|Q\s*\d+|A\d+\b|A\s+\d+\s*[:：.)）])/i
 /** 题干标记与正文粘连：`Q8,But the arts have value.` → 去掉标记保留正文 */
 const GLUED_QUESTION_MARK = /^Q\s*\d+\s*[,.]\s*/i
 /** 正文里夹带题干标记（`... a bit later Q1: What did Sara think ...`），其后内容不是原文 */
 const INLINE_QUESTION = /\s(?:Questions?\s*\d+|Q\s*\d+)\s*[:：.]/i
-/** 微信文章残留的 JS 对象行 */
-const JS_OBJECT_LINE = /^\s*[a-z_][a-z0-9_]*\s*:\s/
+/** 微信文章残留的 JS 对象行（仅匹配 JS 字面量值，避免误删 `negotiation: get to know...` 等英语正文） */
+const JS_OBJECT_LINE = /^\s*[a-z_][a-z0-9_]*\s*:\s*(?:['"`{[\]]|(?:true|false|null|\d+)\s*,?\s*$)/
 const PUNCT_ONLY_LINE = /^[\s{}()[\];,.'"*+=:<>|\\/&%@#~`^-]*$/
 
 const SPEAKER_WORD = /(?:^|(?<=\s))(M|W|Man|Woman|Narrator)\s*[:：]/g
 const SPEAKER_LETTER = /(?:^|(?<=\s))(A|B)\s*[:：]/g
+const LEADING_SPEAKER_WORD = /^\s*(?:M|W|Man|Woman|Narrator)\s*[:：]/
+const LEADING_SPEAKER_LETTER = /^\s*(?:A|B)\s*[:：]/
 
 interface Segment {
   speaker: string | null
@@ -365,52 +368,46 @@ export interface ParsedTranscript {
   dedupe: DedupeReport
 }
 
+function joinParagraphLines(parts: string[]): string {
+  let out = ''
+  for (const raw of parts) {
+    const part = raw.trim()
+    if (part === '') continue
+    if (out === '') {
+      out = part
+      continue
+    }
+    // PDF 折行时复合词连字符在行尾（如 `part-\ntime` / `4-foot-\nlong`），直接拼接不插空格
+    if (/[A-Za-z0-9]-$/.test(out) && /^[A-Za-z0-9]/.test(part)) {
+      out += part
+    } else {
+      out += ` ${part}`
+    }
+  }
+  return out
+}
+
 export function parseTranscript(text: string): ParsedTranscript {
   const lines = text.split(/\r?\n/)
   const useLetterSpeakers = /^(?:A|B)\s*[:：]/m.test(text)
+  const leadingSpeakerPattern = useLetterSpeakers
+    ? new RegExp(`${LEADING_SPEAKER_WORD.source}|${LEADING_SPEAKER_LETTER.source}`)
+    : LEADING_SPEAKER_WORD
   const result: ParsedTranscriptLine[] = []
   let section: SectionCode | null = null
+  let paragraphLines: string[] = []
 
-  for (const raw of lines) {
-    const line = raw.trimEnd()
-    if (line.trim() === '') continue
+  const flushParagraph = (): void => {
+    if (paragraphLines.length === 0) return
+    const joined = cutAtInlineQuestion(joinParagraphLines(paragraphLines)).trim()
+    paragraphLines = []
+    if (joined === '') return
 
-    // Section 头要先于注释行判断，`## Section A` 既是标题也是注释
-    let body = line
-    const sectionMatch = SECTION_HEADER.exec(body)
-    if (sectionMatch) {
-      section = sectionMatch[1].toUpperCase() as SectionCode
-      body = body.slice(sectionMatch[0].length)
-      if (body.trim() === '') continue
-    }
-
-    if (META_LINE.test(body)) continue
-    if (JS_OBJECT_LINE.test(body)) continue
-    if (PUNCT_ONLY_LINE.test(body)) continue
-
-    const latinChars = (body.match(/[A-Za-z]/g) ?? []).length
-    const cjkChars = (body.match(/[\u4e00-\u9fff]/g) ?? []).length
-    // 中文占主导的行是页面标题/公众号文案，不是听力正文
-    if (latinChars < 2 || (cjkChars > 0 && cjkChars * 2 > latinChars)) continue
-
-    if (QUESTION_TEXT.test(body)) continue
-
-    const subMatch = SUBSECTION_HEADER.exec(body)
-    if (subMatch) {
-      section = sectionOfSubsection(subMatch[1] ?? subMatch[2] ?? '')
-      body = body.slice(subMatch[0].length)
-      // 只剩标题残留（`(mjch)` 之类）则整行丢弃
-      if (wordCount(body) < 3) continue
-    }
-
-    body = cutAtInlineQuestion(body).trim()
-    if (body === '') continue
-
-    for (const segment of splitSpeakers(body, useLetterSpeakers)) {
+    for (const segment of splitSpeakers(joined, useLetterSpeakers)) {
       const glued = GLUED_QUESTION_MARK.exec(segment.text)
-      const text = glued === null ? segment.text : segment.text.slice(glued[0].length)
-      if (text === '' || QUESTION_TEXT.test(text)) continue
-      for (const sentence of normalizeSentences(text)) {
+      const clean = glued === null ? segment.text : segment.text.slice(glued[0].length)
+      if (clean === '' || QUESTION_TEXT.test(clean)) continue
+      for (const sentence of normalizeSentences(clean)) {
         result.push({
           seq: result.length + 1,
           section,
@@ -423,6 +420,59 @@ export function parseTranscript(text: string): ParsedTranscript {
       }
     }
   }
+
+  for (const raw of lines) {
+    const line = raw.trimEnd()
+    if (line.trim() === '') {
+      flushParagraph()
+      continue
+    }
+
+    // Section 头要先于注释行判断，`## Section A` 既是标题也是注释
+    let body = line
+    const sectionMatch = SECTION_HEADER.exec(body)
+    if (sectionMatch) {
+      flushParagraph()
+      section = sectionMatch[1].toUpperCase() as SectionCode
+      body = body.slice(sectionMatch[0].length)
+      if (body.trim() === '') continue
+    }
+
+    if (META_LINE.test(body) || JS_OBJECT_LINE.test(body) || PUNCT_ONLY_LINE.test(body)) {
+      flushParagraph()
+      continue
+    }
+
+    const latinChars = (body.match(/[A-Za-z]/g) ?? []).length
+    const cjkChars = (body.match(/[\u4e00-\u9fff]/g) ?? []).length
+    // 中文占主导的行是页面标题/公众号文案，不是听力正文
+    if (latinChars < 2 || (cjkChars > 0 && cjkChars * 2 > latinChars)) {
+      flushParagraph()
+      continue
+    }
+
+    if (QUESTION_TEXT.test(body)) {
+      flushParagraph()
+      continue
+    }
+
+    const subMatch = SUBSECTION_HEADER.exec(body)
+    if (subMatch) {
+      flushParagraph()
+      section = sectionOfSubsection(subMatch[1] ?? subMatch[2] ?? '')
+      body = body.slice(subMatch[0].length)
+      // 只剩标题残留（`(mjch)` 之类）则整行丢弃
+      if (wordCount(body) < 3) continue
+    }
+
+    const trimmed = body.trim()
+    if (leadingSpeakerPattern.test(trimmed)) {
+      flushParagraph()
+    }
+    paragraphLines.push(trimmed)
+  }
+
+  flushParagraph()
 
   const deduped = dedupeTranscript(result)
   return { lines: deduped.lines, dedupe: deduped.report }
