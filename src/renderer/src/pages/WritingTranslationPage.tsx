@@ -6,6 +6,7 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
+import { runViewTransition } from '../lib/view-transition'
 import {
   ContentContainer,
   PageErrorState,
@@ -15,6 +16,7 @@ import {
 import {
   Badge,
   Button,
+  Collapsible,
   EmptyState,
   Input,
   PenLineIcon,
@@ -34,6 +36,18 @@ interface WritingTranslationPageProps {
 }
 
 type SubView = 'sets' | 'vocab'
+type LevelFilter = 'all' | 'CET6' | 'CET4'
+
+const LEVEL_FILTERS: readonly SegmentedOption<LevelFilter>[] = [
+  { value: 'all', label: '全部级别' },
+  { value: 'CET6', label: 'CET-6' },
+  { value: 'CET4', label: 'CET-4' }
+]
+
+function normalizeWtLevel(item: Pick<WtSetSummary, 'id' | 'level'>): 'CET4' | 'CET6' {
+  if (item.level === 'CET4' || item.id.startsWith('cet4-')) return 'CET4'
+  return 'CET6'
+}
 
 export default function WritingTranslationPage({
   onOpenSettings,
@@ -44,6 +58,7 @@ export default function WritingTranslationPage({
   const [error, setError] = useState<string | null>(null)
 
   const [subView, setSubView] = useState<SubView>('sets')
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>('all')
   const [yearFilter, setYearFilter] = useState<number | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
@@ -94,6 +109,7 @@ export default function WritingTranslationPage({
     if (!sets) return null
     const q = searchQuery.trim().toLowerCase()
     return sets.filter((s) => {
+      if (levelFilter !== 'all' && normalizeWtLevel(s) !== levelFilter) return false
       if (yearFilter !== 'all' && s.year !== yearFilter) return false
       if (categoryFilter !== 'all' && s.translationCategory !== categoryFilter) return false
       if (q) {
@@ -103,12 +119,12 @@ export default function WritingTranslationPage({
       }
       return true
     })
-  }, [sets, yearFilter, categoryFilter, searchQuery])
+  }, [sets, levelFilter, yearFilter, categoryFilter, searchQuery])
 
-  const yearOptions = useMemo<SegmentedOption<string>[]>(
+  const yearOptions = useMemo<SelectOption[]>(
     () => [
       { value: 'all', label: '全部年份' },
-      ...years.map((y) => ({ value: String(y), label: String(y) }))
+      ...years.map((y) => ({ value: String(y), label: `${y} 年` }))
     ],
     [years]
   )
@@ -128,7 +144,12 @@ export default function WritingTranslationPage({
         initialTaskType={activePractice.taskType}
         vocabGuide={meta.vocabGuide}
         onBack={() => {
-          setActivePractice(null)
+          runViewTransition({
+            kind: 'pop',
+            update: () => {
+              setActivePractice(null)
+            }
+          })
           void loadData()
         }}
         onOpenSettings={onOpenSettings}
@@ -140,7 +161,11 @@ export default function WritingTranslationPage({
     <PageHeader
       eyebrow="03 · WRITING & TRANSLATION"
       title="写作与翻译"
-      description="30 套真题精练 · 30 分钟考场计时 · 范文与逐句精析 · AI 批改"
+      description={
+        sets
+          ? `2016–2026 年共 ${sets.length} 套真题（CET-4 / CET-6） · 30 分钟考场计时 · 范文与逐句精析 · AI 批改`
+          : '2016–2026 年真题精练 · 30 分钟考场计时 · 范文与逐句精析 · AI 批改'
+      }
       aside={sets ? `共 ${sets.length} 套真题` : undefined}
     />
   )
@@ -162,7 +187,7 @@ export default function WritingTranslationPage({
     return (
       <div>
         {baseHeader}
-        <PageLoadingState title="正在加载 CET-6 写作与翻译真题库…" />
+        <PageLoadingState title="正在加载 CET-4/6 写作与翻译真题库…" />
       </div>
     )
   }
@@ -172,7 +197,7 @@ export default function WritingTranslationPage({
       <PageHeader
         eyebrow="03 · WRITING & TRANSLATION"
         title="写作与翻译"
-        description="30 套真题精练 · 30 分钟考场计时 · 范文与逐句精析 · AI 批改"
+        description={`2016–2026 年共 ${sets.length} 套真题（CET-4 / CET-6） · 30 分钟考场计时 · 范文与逐句精析 · AI 批改`}
         actions={
           <div className="flex flex-wrap items-center gap-3">
             <Segmented
@@ -194,8 +219,8 @@ export default function WritingTranslationPage({
 
       <div className="space-y-6">
         {/* 可折叠的写作守则与翻译破题三步法 */}
-        {showStrategy && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Collapsible open={showStrategy}>
+          <div className="grid grid-cols-1 gap-4 pb-1 md:grid-cols-2">
             <Surface elevation="raised" padding="md" className="space-y-2.5">
               <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
                 <h2 className="text-title font-semibold text-ink">CET-6 给定首句写作核心守则</h2>
@@ -234,20 +259,33 @@ export default function WritingTranslationPage({
               </ContentContainer>
             </Surface>
           </div>
-        )}
+        </Collapsible>
 
         {subView === 'vocab' ? (
-          <WtVocabGuidePanel vocabGuide={meta.vocabGuide} />
+          <div className="rise-subtle">
+            <WtVocabGuidePanel vocabGuide={meta.vocabGuide} />
+          </div>
         ) : (
-          <>
+          <div className="rise-subtle space-y-6">
             {/* 筛选条 */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <Segmented
+                  aria-label="按级别筛选"
+                  options={LEVEL_FILTERS}
+                  value={levelFilter}
+                  onChange={setLevelFilter}
+                />
+
+                <Select
                   aria-label="按年份筛选"
-                  options={yearOptions}
+                  size="sm"
                   value={yearFilter === 'all' ? 'all' : String(yearFilter)}
-                  onChange={(v) => setYearFilter(v === 'all' ? 'all' : Number(v))}
+                  onChange={(e) =>
+                    setYearFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                  }
+                  options={yearOptions}
+                  containerClassName="w-32"
                 />
 
                 <Select
@@ -256,7 +294,7 @@ export default function WritingTranslationPage({
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
                   options={categoryOptions}
-                  containerClassName="w-44"
+                  containerClassName="w-40"
                 />
               </div>
 
@@ -286,6 +324,7 @@ export default function WritingTranslationPage({
                     size="sm"
                     variant="subtle"
                     onClick={() => {
+                      setLevelFilter('all')
                       setYearFilter('all')
                       setCategoryFilter('all')
                       setSearchQuery('')
@@ -299,6 +338,7 @@ export default function WritingTranslationPage({
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {filteredSets?.map((item) => {
                   const mm = String(item.month).padStart(2, '0')
+                  const lv = normalizeWtLevel(item)
                   return (
                     <article
                       key={item.id}
@@ -309,10 +349,13 @@ export default function WritingTranslationPage({
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-baseline gap-2">
+                          <div className="flex flex-wrap items-baseline gap-2">
                             <span className="tnum font-display text-heading leading-none tracking-tight text-ink">
                               {item.year}.{mm}
                             </span>
+                            <Badge tone={lv === 'CET4' ? 'sectionA' : 'sectionB'}>
+                              {lv === 'CET4' ? 'CET-4' : 'CET-6'}
+                            </Badge>
                             <Badge tone="brand">第 {item.setNo} 套</Badge>
                             {item.month === 3 && <Badge tone="warn">延考</Badge>}
                           </div>
@@ -358,7 +401,11 @@ export default function WritingTranslationPage({
                           variant="outline"
                           leftIcon={<PenLineIcon size="xs" />}
                           onClick={() =>
-                            setActivePractice({ setKey: item.id, taskType: 'writing' })
+                            runViewTransition({
+                              kind: 'push',
+                              update: () =>
+                                setActivePractice({ setKey: item.id, taskType: 'writing' })
+                            })
                           }
                           className="min-h-9"
                         >
@@ -368,7 +415,11 @@ export default function WritingTranslationPage({
                           size="sm"
                           variant="subtle"
                           onClick={() =>
-                            setActivePractice({ setKey: item.id, taskType: 'translation' })
+                            runViewTransition({
+                              kind: 'push',
+                              update: () =>
+                                setActivePractice({ setKey: item.id, taskType: 'translation' })
+                            })
                           }
                           className="min-h-9 border border-accent/35 bg-accent-soft text-accent hover:bg-accent! hover:text-accent-ink!"
                         >
@@ -380,7 +431,7 @@ export default function WritingTranslationPage({
                 })}
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>

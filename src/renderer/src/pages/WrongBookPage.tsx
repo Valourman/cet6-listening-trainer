@@ -9,6 +9,7 @@ import type {
   WrongBookQuery
 } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
+import { runViewTransition } from '../lib/view-transition'
 import { PageHeader, PageLoadingState } from '../components/layout'
 import {
   Button,
@@ -218,8 +219,13 @@ export default function WrongBookPage({
   const handleReviewSelected = (): void => {
     const picked = filteredItems.filter((it) => selectedIds.has(it.questionId))
     if (picked.length === 0) return
-    setReviewQs(picked)
-    setMode('review')
+    runViewTransition({
+      kind: 'push',
+      update: () => {
+        setReviewQs(picked)
+        setMode('review')
+      }
+    })
   }
 
   const handleStartDrill = useCallback(async (filter: DrillFilter): Promise<boolean> => {
@@ -227,10 +233,16 @@ export default function WrongBookPage({
     if (!res.items || res.items.length === 0) {
       return false
     }
-    setLastDrillFilter(filter)
-    setDrillResult(res)
-    setIsDrillModalOpen(false)
-    setMode('drill')
+    runViewTransition({
+      kind: 'push',
+      skipIfModalOpen: false,
+      update: () => {
+        setLastDrillFilter(filter)
+        setDrillResult(res)
+        setIsDrillModalOpen(false)
+        setMode('drill')
+      }
+    })
     return true
   }, [])
 
@@ -257,8 +269,14 @@ export default function WrongBookPage({
   }
 
   const startReview = (): void => {
-    setReviewQs(filteredItems.slice())
-    setMode('review')
+    const nextQs = filteredItems.slice()
+    runViewTransition({
+      kind: 'push',
+      update: () => {
+        setReviewQs(nextQs)
+        setMode('review')
+      }
+    })
   }
 
   const resetAllFilters = (): void => {
@@ -276,8 +294,13 @@ export default function WrongBookPage({
         initialDrill={drillResult}
         onOpenSettings={onOpenSettings}
         onExit={() => {
-          setMode('list')
-          setDrillResult(null)
+          runViewTransition({
+            kind: 'pop',
+            update: () => {
+              setMode('list')
+              setDrillResult(null)
+            }
+          })
           void load(query)
         }}
         onRestart={() => {
@@ -313,7 +336,12 @@ export default function WrongBookPage({
     return (
       <ReviewMode
         questions={reviewQs}
-        onExit={() => setMode('list')}
+        onExit={() =>
+          runViewTransition({
+            kind: 'pop',
+            update: () => setMode('list')
+          })
+        }
         onUpdate={updateItem}
         onOpenSettings={onOpenSettings}
       />

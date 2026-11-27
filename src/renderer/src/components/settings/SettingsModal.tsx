@@ -75,7 +75,16 @@ export default function SettingsModal({
   lockPreferences = false
 }: SettingsModalProps): React.JSX.Element {
   const [config, setConfig] = useState<AiPublicConfig | null>(null)
-  const { hideTranscript, setHideTranscript, hideStem, setHideStem } = useSettingsStore()
+  const {
+    hideTranscript,
+    setHideTranscript,
+    hideStem,
+    setHideStem,
+    highlightOptionFocus,
+    setHighlightOptionFocus,
+    clickWordLookup,
+    setClickWordLookup
+  } = useSettingsStore()
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -377,6 +386,22 @@ export default function SettingsModal({
             checked={lockPreferences ? true : hideStem}
             disabled={lockPreferences}
             onCheckedChange={setHideStem}
+          />
+
+          <Switch
+            label="选项差异焦点词高亮（自主练习）"
+            description="自主练习时淡化同题 4 个选项的共有骨架，突出各自独有核心实词，培养考场扫读习惯。"
+            checked={lockPreferences ? false : highlightOptionFocus}
+            disabled={lockPreferences}
+            onCheckedChange={setHighlightOptionFocus}
+          />
+
+          <Switch
+            label="选项点击查词（自主练习与复盘）"
+            description="点击选项中任意英文单词或划选短语即可弹出释义与发音，不会误触改选答案。"
+            checked={lockPreferences ? false : clickWordLookup}
+            disabled={lockPreferences}
+            onCheckedChange={setClickWordLookup}
           />
         </section>
 

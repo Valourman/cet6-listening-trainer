@@ -54,6 +54,11 @@ function loadDataset(): RawDatasetFile {
   throw new Error('[NOT_FOUND] 未找到写作与翻译数据集 resources/cet6-writing-translation.json')
 }
 
+function normalizeSetLevel(item: Pick<WtSetDetail, 'id' | 'level'>): 'CET4' | 'CET6' {
+  if (item.level === 'CET4' || item.id.startsWith('cet4-')) return 'CET4'
+  return 'CET6'
+}
+
 export function listWtSets(): WtSetSummary[] {
   const dataset = loadDataset()
   const statsMap = wtSubmissionRepo.listSetStats()
@@ -62,6 +67,7 @@ export function listWtSets(): WtSetSummary[] {
     const stat = statsMap[item.id]
     return {
       id: item.id,
+      level: normalizeSetLevel(item),
       year: item.year,
       month: item.month,
       setNo: item.setNo,
@@ -81,7 +87,12 @@ export function listWtSets(): WtSetSummary[] {
 
 export function getWtSetById(setKey: string): WtSetDetail | null {
   const dataset = loadDataset()
-  return dataset.sets.find((s) => s.id === setKey) ?? null
+  const found = dataset.sets.find((s) => s.id === setKey)
+  if (!found) return null
+  return {
+    ...found,
+    level: normalizeSetLevel(found)
+  }
 }
 
 export function getWtVocabAndStrategy(): WtDatasetMeta {

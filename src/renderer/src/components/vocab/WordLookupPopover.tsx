@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import type { VocabLookupResult } from '@shared/types/domain'
+import type { VocabLevel, VocabLookupResult } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
+
+const LEVEL_LABELS: Record<VocabLevel, { text: string; tone: 'neutral' | 'brand' | 'warn' | 'ok' }> = {
+  basic: { text: '基础', tone: 'neutral' },
+  cet4: { text: 'CET-4', tone: 'ok' },
+  cet6: { text: 'CET-6', tone: 'brand' },
+  advanced: { text: '进阶', tone: 'warn' },
+  phrase: { text: '短语', tone: 'brand' }
+}
 import {
   Badge,
   Button,
@@ -26,6 +34,7 @@ interface WordLookupPopoverProps {
   y?: number
   onClose: () => void
   sourceQuestionId?: number | null
+  sourceContext?: string | null
 }
 
 function supportsPositionArea(): boolean {
@@ -39,7 +48,8 @@ export default function WordLookupPopover({
   x = 0,
   y = 0,
   onClose,
-  sourceQuestionId
+  sourceQuestionId,
+  sourceContext
 }: WordLookupPopoverProps): React.JSX.Element {
   const rawId = useId()
   const anchorName = `--word-lookup-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
@@ -164,19 +174,21 @@ export default function WordLookupPopover({
   }
 
   const handleAddToVocab = async (): Promise<void> => {
-    if (!word) return
+    const targetWord = result?.found ? result.word : word
+    if (!targetWord) return
     setAdding(true)
     try {
       await call(() =>
         window.api.vocab.add({
-          word,
+          word: targetWord,
           definition: customDef || result?.definition || '暂无释义',
           phonetic: result?.phonetic,
-          sourceQuestionId
+          sourceQuestionId,
+          sourceContext
         })
       )
       setAdded(true)
-      toast.success(`已将 "${word}" 加入生词本`)
+      toast.success(`已将 "${targetWord}" 加入生词本`)
     } catch (err) {
       toast.error(`加入生词本失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -226,16 +238,26 @@ export default function WordLookupPopover({
       >
         <div className="flex items-start justify-between gap-2 border-b border-line pb-2.5">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <strong lang="en" className="selectable font-display text-heading leading-none text-ink">
                 {result?.word || word}
               </strong>
               <IconButton label="朗读发音" size="sm" onClick={handlePronounce}>
                 <VolumeIcon size="sm" />
               </IconButton>
+              {result?.level && LEVEL_LABELS[result.level] && (
+                <Badge tone={LEVEL_LABELS[result.level].tone} className="text-micro">
+                  {LEVEL_LABELS[result.level].text}
+                </Badge>
+              )}
             </div>
             {result?.phonetic && (
               <p className="selectable mt-1 font-mono text-caption text-ink-3">{result.phonetic}</p>
+            )}
+            {result?.matchedFrom && (
+              <p className="mt-0.5 text-micro text-ink-3">
+                原形匹配：{result.matchedFrom} → {result.word}
+              </p>
             )}
           </div>
 

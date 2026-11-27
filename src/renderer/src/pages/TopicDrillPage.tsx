@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { TOPIC_CODES, TOPIC_TITLES, type TopicCode } from '@shared/topics'
 import type { DrillComposeResult, TopicStat } from '@shared/types/domain'
 import { call, toIpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
+import { runViewTransition } from '../lib/view-transition'
 import { PageHeader, PageLoadingState, PageErrorState } from '../components/layout'
 import {
   AtomIcon,
@@ -142,8 +143,13 @@ export default function TopicDrillPage({
         setActionError('该主题暂无可用题目')
         return
       }
-      setLastConfig(config)
-      setDrillResult(res)
+      runViewTransition({
+        kind: 'push',
+        update: () => {
+          setLastConfig(config)
+          setDrillResult(res)
+        }
+      })
     } catch (e: unknown) {
       setDrillResult(null)
       setActionError(toIpcError(e).message)
@@ -159,7 +165,12 @@ export default function TopicDrillPage({
         initialDrill={drillResult}
         onOpenSettings={onOpenSettings}
         onExit={() => {
-          setDrillResult(null)
+          runViewTransition({
+            kind: 'pop',
+            update: () => {
+              setDrillResult(null)
+            }
+          })
           loadTopics()
         }}
         onRestart={() => {
@@ -243,7 +254,7 @@ export default function TopicDrillPage({
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          {topicCards.map((card) => {
+          {topicCards.map((card, idx) => {
             const meta = TOPIC_META[card.topic]
             const TopicIcon = meta.Icon
             const disabled = card.total === 0
@@ -256,13 +267,14 @@ export default function TopicDrillPage({
                 type="button"
                 aria-pressed={selected}
                 disabled={disabled || composing}
+                style={{ '--stagger-i': idx } as CSSProperties}
                 onClick={() => {
                   setSelectedTopic(card.topic)
                   setActionError(null)
                 }}
                 className={cn(
-                  'group flex min-h-28 flex-col justify-between rounded-card border p-4 text-left transition-colors duration-150',
-                  'motion-safe:transition-[transform,border-color,box-shadow]',
+                  'rise-stagger group flex min-h-28 flex-col justify-between rounded-card border p-4 text-left transition-colors duration-150',
+                  'motion-safe:transition-[transform,border-color,box-shadow] motion-safe:active:scale-[0.99]',
                   disabled
                     ? 'cursor-not-allowed border-line bg-surface-sunken opacity-50'
                     : selected

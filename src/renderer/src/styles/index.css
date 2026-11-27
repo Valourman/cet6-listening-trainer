@@ -214,6 +214,7 @@
   --dur-slow: 380ms;
   --dur-cinematic: 520ms;
   --ease-standard: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-snappy: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 
@@ -474,6 +475,63 @@ h1[tabindex='-1']:focus-visible {
   }
 }
 
+@keyframes rise-subtle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes card-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes progress-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -495,12 +553,138 @@ h1[tabindex='-1']:focus-visible {
   }
 }
 
+@keyframes brand-wave-ping {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  45% {
+    transform: scaleY(0.58);
+  }
+}
+
 .rise {
   @media (prefers-reduced-motion: no-preference) {
-    animation: rise var(--dur-base) var(--ease-standard) both;
+    animation: rise var(--dur-base) var(--ease-snappy) both;
   }
   @media (prefers-reduced-motion: reduce) {
     animation: fade-in var(--dur-fast) var(--ease-standard) both;
+  }
+}
+
+.rise-subtle {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rise-subtle 170ms var(--ease-snappy) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in var(--dur-fast) var(--ease-standard) both;
+  }
+}
+
+.card-slide-in {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: card-slide-in 180ms var(--ease-snappy) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in var(--dur-fast) var(--ease-standard) both;
+  }
+}
+
+.pop-in {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: pop-in 260ms var(--ease-emphasized) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in var(--dur-fast) var(--ease-standard) both;
+  }
+}
+
+.rise-stagger {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rise 220ms var(--ease-snappy) both;
+    animation-delay: calc(min(var(--stagger-i, 0), 8) * 26ms);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in var(--dur-fast) var(--ease-standard) both;
+    animation-delay: 0ms;
+  }
+}
+
+.ui-progress-fill {
+  transform-origin: left center;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: progress-grow-x 420ms var(--ease-emphasized) 80ms both;
+  }
+}
+
+/* 可折叠容器（CSS Grid 0fr -> 1fr + opacity，零高度测量，可中断） */
+.ui-collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-snappy),
+    opacity 180ms var(--ease-standard);
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: opacity var(--dur-instant) var(--ease-standard);
+  }
+}
+
+.ui-collapsible[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+
+  @starting-style {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+.ui-collapsible-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Segmented / Tabs 滑动指示器（仅在 data-ready="true" 后启用过渡，避免首帧闪动） */
+.ui-segmented-indicator {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-line);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+  will-change: transform, width, height;
+}
+
+.ui-segmented-indicator[data-ready='true'] {
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      transform 190ms var(--ease-snappy),
+      width 190ms var(--ease-snappy),
+      height 190ms var(--ease-snappy);
+  }
+}
+
+.ui-tab-indicator {
+  pointer-events: none;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-accent);
+  will-change: transform, width;
+}
+
+.ui-tab-indicator[data-ready='true'] {
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      transform 190ms var(--ease-snappy),
+      width 190ms var(--ease-snappy);
   }
 }
 
@@ -512,22 +696,50 @@ h1[tabindex='-1']:focus-visible {
   }
 }
 
-/* 原生 <dialog>：scroll containment + @starting-style 进退场 */
+/* 顶栏声波徽标悬停轻量律动（平时静止） */
+.brand-wave-line {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brand-mark:hover .brand-wave-line {
+    animation: brand-wave-ping 360ms var(--ease-snappy) 1;
+  }
+  .brand-mark:hover .brand-wave-line:nth-child(2) {
+    animation-delay: 45ms;
+  }
+  .brand-mark:hover .brand-wave-line:nth-child(3) {
+    animation-delay: 90ms;
+  }
+  .brand-mark:hover .brand-wave-line:nth-child(4) {
+    animation-delay: 135ms;
+  }
+}
+
+/* 原生 <dialog>：scroll containment + @starting-style 进退场（非对称时长：进场优雅、退场干脆） */
 dialog.ui-dialog {
   opacity: 0;
   color: var(--color-ink);
   background-color: var(--color-surface);
   transition-property: opacity, transform, display, overlay;
-  transition-duration: var(--dur-base);
-  transition-timing-function: var(--ease-standard);
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-exit);
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: no-preference) {
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(8px) scale(0.975);
   }
 
   @media (prefers-reduced-motion: reduce) {
     transition-duration: var(--dur-fast);
+  }
+}
+
+dialog.ui-dialog[data-fast-dialog='true'] {
+  transition-duration: 110ms;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(-4px) scale(0.99);
   }
 }
 
@@ -540,8 +752,8 @@ dialog.ui-dialog::backdrop {
   overscroll-behavior: contain;
   background-color: transparent;
   transition-property: background-color, display, overlay;
-  transition-duration: var(--dur-base);
-  transition-timing-function: var(--ease-standard);
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-exit);
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: reduce) {
@@ -549,8 +761,14 @@ dialog.ui-dialog::backdrop {
   }
 }
 
+dialog.ui-dialog[data-fast-dialog='true']::backdrop {
+  transition-duration: 110ms;
+}
+
 dialog.ui-dialog[open]:where(:not([data-closing])) {
   opacity: 1;
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-emphasized);
 
   @starting-style {
     opacity: 0;
@@ -560,17 +778,34 @@ dialog.ui-dialog[open]:where(:not([data-closing])) {
     transform: none;
 
     @starting-style {
-      transform: translateY(6px) scale(0.98);
+      transform: translateY(8px) scale(0.975);
+    }
+  }
+}
+
+dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing])) {
+  transition-duration: 130ms;
+  transition-timing-function: var(--ease-snappy);
+
+  @media (prefers-reduced-motion: no-preference) {
+    @starting-style {
+      transform: translateY(-4px) scale(0.99);
     }
   }
 }
 
 dialog.ui-dialog[open]:where(:not([data-closing]))::backdrop {
   background-color: var(--color-backdrop);
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-standard);
 
   @starting-style {
     background-color: transparent;
   }
+}
+
+dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing]))::backdrop {
+  transition-duration: 130ms;
 }
 
 /* 原生 Popover API + Anchor Positioning（仅在支持 position-area 时覆盖 inset） */
@@ -717,16 +952,25 @@ input[type='range'].ui-slider::-moz-range-thumb {
   background: var(--color-accent);
 }
 
-/* Tabs 指示条：不改变尺寸，border 绘制兼容 Forced Colors Mode */
+/* Tabs 指示条：支持滑动指示线（.ui-tabs-animated），同时保留 Forced Colors Mode 兼容 */
 .ui-tab[role='tab'] {
   position: relative;
 }
 
-.ui-tab[role='tab'][aria-selected='true']::after {
+.ui-tabs:not(.ui-tabs-animated) .ui-tab[role='tab'][aria-selected='true']::after {
   content: '';
   position: absolute;
   inset: auto 0 0;
   border-block-end: 2px solid var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .ui-tab[role='tab'][aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 2px solid Highlight;
+  }
 }
 
 /* Spinner 无障碍旋转：reduced-motion 降级为慢速而非骤停 */
@@ -743,9 +987,9 @@ input[type='range'].ui-slider::-moz-range-thumb {
   }
 }
 
-/* ProgressRing 进度条平滑过渡（reduced-motion 下瞬切） */
+/* ProgressRing 进度条平滑绘制（reduced-motion 下瞬切） */
 .ui-ring-progress {
-  transition: stroke-dashoffset var(--dur-base) var(--ease-standard);
+  transition: stroke-dashoffset 440ms var(--ease-emphasized);
   @media (prefers-reduced-motion: reduce) {
     transition: none;
   }
@@ -756,12 +1000,19 @@ input[type='range'].ui-slider::-moz-range-thumb {
   transition:
     opacity var(--dur-fast) var(--ease-exit),
     transform var(--dur-fast) var(--ease-exit);
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: toast-in var(--dur-base) var(--ease-snappy) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    animation: fade-in var(--dur-fast) var(--ease-standard) both;
+  }
 }
 
 .ui-toast[data-closing='true'] {
   opacity: 0;
   @media (prefers-reduced-motion: no-preference) {
-    transform: translateY(6px) scale(0.98);
+    transform: translateY(8px) scale(0.96);
   }
 }
 
@@ -869,7 +1120,95 @@ input[type='range'].ui-slider::-moz-range-thumb {
 @keyframes vt-main-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vt-tab-forward-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes vt-tab-forward-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vt-tab-backward-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes vt-tab-backward-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vt-push-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985) translateY(-4px);
+  }
+}
+
+@keyframes vt-push-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vt-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.988);
+  }
+}
+
+@keyframes vt-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.99) translateY(-4px);
   }
   to {
     opacity: 1;
@@ -900,16 +1239,57 @@ input[type='range'].ui-slider::-moz-range-thumb {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']))::view-transition-group(app-main) {
-    animation-duration: var(--dur-fast);
+  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']):not([data-vt-kind='push']):not([data-vt-kind='pop']))::view-transition-group(app-main) {
+    animation-duration: 180ms;
+    animation-timing-function: var(--ease-snappy);
   }
 
-  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']))::view-transition-old(app-main) {
+  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']):not([data-vt-kind='push']):not([data-vt-kind='pop']))::view-transition-old(app-main) {
     animation: vt-main-out var(--dur-instant) var(--ease-exit) both;
   }
 
-  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']))::view-transition-new(app-main) {
-    animation: vt-main-in var(--dur-fast) var(--ease-standard) both;
+  :where(:root:not([data-vt-kind='enter-paper']):not([data-vt-kind='leave-paper']):not([data-vt-kind='filter']):not([data-vt-kind='push']):not([data-vt-kind='pop']))::view-transition-new(app-main) {
+    animation: vt-main-in 170ms var(--ease-snappy) both;
+  }
+
+  /* 方向性 Tab 转场：沿侧边栏上下空间顺序平滑滑动 */
+  :root:not([data-vt-kind])[data-vt-dir='forward']::view-transition-old(app-main) {
+    animation: vt-tab-forward-out 100ms var(--ease-exit) both;
+  }
+
+  :root:not([data-vt-kind])[data-vt-dir='forward']::view-transition-new(app-main) {
+    animation: vt-tab-forward-in 190ms var(--ease-snappy) 30ms both;
+  }
+
+  :root:not([data-vt-kind])[data-vt-dir='backward']::view-transition-old(app-main) {
+    animation: vt-tab-backward-out 100ms var(--ease-exit) both;
+  }
+
+  :root:not([data-vt-kind])[data-vt-dir='backward']::view-transition-new(app-main) {
+    animation: vt-tab-backward-in 190ms var(--ease-snappy) 30ms both;
+  }
+
+  /* 子视图深入/返回转场（专项刷题、错题复习、写作工作台、生词复习卡） */
+  :root[data-vt-kind='push']::view-transition-group(app-main),
+  :root[data-vt-kind='pop']::view-transition-group(app-main) {
+    animation-duration: 240ms;
+    animation-timing-function: var(--ease-emphasized);
+  }
+
+  :root[data-vt-kind='push']::view-transition-old(app-main) {
+    animation: vt-push-out 130ms var(--ease-exit) both;
+  }
+
+  :root[data-vt-kind='push']::view-transition-new(app-main) {
+    animation: vt-push-in 230ms var(--ease-emphasized) 35ms both;
+  }
+
+  :root[data-vt-kind='pop']::view-transition-old(app-main) {
+    animation: vt-pop-out 130ms var(--ease-exit) both;
+  }
+
+  :root[data-vt-kind='pop']::view-transition-new(app-main) {
+    animation: vt-pop-in 220ms var(--ease-snappy) 30ms both;
   }
 
   /* 招牌时刻 #1：进卷关灯 / 出卷开灯（520ms 电影感，仅合成器 transform/opacity） */
@@ -1089,7 +1469,7 @@ input[type='range'].ui-slider::-moz-range-thumb {
 /* 可折叠侧栏与当前导航指示条动效 */
 .app-sidebar-panel {
   @media (prefers-reduced-motion: no-preference) {
-    transition: width var(--dur-base) var(--ease-standard);
+    transition: width var(--dur-base) var(--ease-emphasized);
   }
 }
 

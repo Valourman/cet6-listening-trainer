@@ -25,11 +25,14 @@ export const IPC = {
   // ---- 错题本 ----
   WRONGBOOK_LIST: 'wrongbook:list',
   WRONGBOOK_UPDATE: 'wrongbook:update',
+  WRONGBOOK_ADD_BATCH: 'wrongbook:add-batch',
 
   // ---- 生词本 ----
   VOCAB_ADD: 'vocab:add',
+  VOCAB_ADD_BATCH: 'vocab:add-batch',
   VOCAB_LIST: 'vocab:list',
   VOCAB_LOOKUP: 'vocab:lookup',
+  VOCAB_SCAN_OPTIONS: 'vocab:scan-options',
   VOCAB_REVIEW: 'vocab:review',
   VOCAB_DELETE: 'vocab:delete',
 
@@ -39,6 +42,7 @@ export const IPC = {
   // ---- AI ----
   AI_EXPLAIN_QUESTION: 'ai:explain-question',
   AI_ANALYZE_TRANSCRIPT: 'ai:analyze-transcript',
+  AI_PREVIEW_OPTIONS: 'ai:preview-options',
   AI_ABORT: 'ai:abort',
   AI_TEST_CONNECTION: 'ai:test-connection',
 

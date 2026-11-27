@@ -112,7 +112,7 @@ export default function AnswerSheet({
                 }`}
                 aria-current={isCurrent ? 'true' : undefined}
                 className={cn(
-                  'relative flex h-9 items-center justify-center rounded-ctl border font-mono text-caption font-semibold tnum transition-colors duration-150',
+                  'relative flex h-9 items-center justify-center rounded-ctl border font-mono text-caption font-semibold tnum transition-[transform,color,background-color,border-color] duration-150 motion-safe:active:scale-95',
                   isAnswered
                     ? 'border-accent bg-accent text-accent-ink hover:bg-accent-hover'
                     : 'border-line bg-surface-sunken text-ink-3 hover:border-line-strong hover:text-ink',

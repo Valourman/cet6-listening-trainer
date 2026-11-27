@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import type {
   DrillComposeResult,
   DrillItem,
@@ -12,9 +12,11 @@ import { cn } from '../lib/cn'
 import { formatClock } from '../lib/format'
 import { playerEngine } from '../lib/player-engine'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import { runViewTransition } from '../lib/view-transition'
 import { usePlayerStore } from '../stores/player.store'
 import Waveform from '../components/player/Waveform'
 import AiExplanation from '../components/ai/AiExplanation'
+import LookupableText, { isRecentWordLookupInteraction } from '../components/vocab/LookupableText'
 import { ContentContainer } from '../components/layout'
 import {
   AlertCircleIcon,
@@ -186,7 +188,10 @@ export default function DrillPage({
         }))
       }
       const res = await call(() => window.api.drill.submit(payload))
-      setResult(res)
+      runViewTransition({
+        kind: 'push',
+        update: () => setResult(res)
+      })
     } catch (e) {
       setSubmitError(e instanceof Error ? e.message : '交卷失败，请重试')
     } finally {
@@ -269,12 +274,16 @@ export default function DrillPage({
             const sec = SECTION_BADGES[item.section]
 
             return (
-              <Surface
+              <div
                 key={item.questionId}
-                elevation="raised"
-                padding="none"
-                className={cn(!isCorrect && 'border-bad/40')}
+                className="rise-stagger"
+                style={{ '--stagger-i': idx } as CSSProperties}
               >
+                <Surface
+                  elevation="raised"
+                  padding="none"
+                  className={cn(!isCorrect && 'border-bad/40')}
+                >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="tnum font-mono text-body font-semibold text-ink">
@@ -351,12 +360,12 @@ export default function DrillPage({
                           )}
                         >
                           <span className="font-mono font-semibold">{opt.label}.</span>
-                          <span
-                            lang="en"
-                            className="selectable max-w-[68ch] flex-1 text-reading leading-[1.68]"
-                          >
-                            {opt.content}
-                          </span>
+                          <LookupableText
+                            text={opt.content}
+                            questionId={item.questionId}
+                            clickLookup
+                            className="max-w-[68ch] flex-1 text-reading leading-[1.68]"
+                          />
                         </li>
                       )
                     })}
@@ -364,7 +373,8 @@ export default function DrillPage({
 
                   <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
                 </div>
-              </Surface>
+                </Surface>
+              </div>
             )
           })}
         </div>
@@ -500,9 +510,10 @@ export default function DrillPage({
         )}
       </Surface>
 
-      {/* 题目卡片（视觉对齐 QuestionCard.tsx） */}
+      {/* 题目卡片（视觉对齐 QuestionCard.tsx，切题时克制滑入） */}
       <Surface elevation="raised" padding="none" className="mt-4">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+        <div key={currentItem.questionId} className="card-slide-in">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-3.5">
           <div className="min-w-0">
             <div className="flex items-baseline gap-2">
               <span className="tnum font-display text-display leading-none text-ink">
@@ -541,17 +552,31 @@ export default function DrillPage({
             </p>
           )}
 
-          <ul className="mt-4 space-y-2">
+          <ul role="radiogroup" aria-label={`第 ${currentItem.qNo} 题选项`} className="mt-4 space-y-2">
             {currentItem.options.map((option) => {
               const isSelected = selected === option.label
+              const handleRowClick = (): void => {
+                const selText = window.getSelection()?.toString().trim()
+                if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
+                  return
+                }
+                selectAnswer(option.label as OptionLabel)
+              }
               return (
                 <li key={option.label}>
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => selectAnswer(option.label as OptionLabel)}
+                  <div
+                    role="radio"
+                    tabIndex={0}
+                    aria-checked={isSelected}
+                    onClick={handleRowClick}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        selectAnswer(option.label as OptionLabel)
+                      }
+                    }}
                     className={cn(
-                      'flex min-h-11 w-full items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
+                      'flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
                       isSelected
                         ? 'border-accent bg-accent-soft text-ink'
                         : 'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink'
@@ -567,16 +592,16 @@ export default function DrillPage({
                     >
                       {option.label}
                     </span>
-                    <span
-                      lang="en"
+                    <LookupableText
+                      text={option.content}
+                      questionId={currentItem.questionId}
+                      clickLookup
                       className={cn(
-                        'selectable max-w-[68ch] text-reading leading-[1.68]',
+                        'max-w-[68ch] flex-1 text-reading leading-[1.68]',
                         isSelected ? 'font-medium text-ink' : 'text-ink-2'
                       )}
-                    >
-                      {option.content}
-                    </span>
-                  </button>
+                    />
+                  </div>
                 </li>
               )
             })}
@@ -619,6 +644,7 @@ export default function DrillPage({
               <Kbd>→ / K</Kbd>
             </Button>
           )}
+        </div>
         </div>
       </Surface>
 

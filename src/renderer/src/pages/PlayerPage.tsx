@@ -4,13 +4,16 @@ import type {
   AttemptResult,
   OptionLabel,
   PaperDetail,
+  PaperOptionScanResult,
   PaperSummary,
+  SectionCode,
   TranscriptLine
 } from '@shared/types/domain'
 import { buildAudioUrl } from '@shared/audio-url'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { playerEngine } from '../lib/player-engine'
+import { runCircularThemeTransition, runViewTransition } from '../lib/view-transition'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
 import { findNextStart, findPrevStart, toSentenceStarts } from '../lib/sentences'
 import { useMockRules } from '../lib/mock-rules'
@@ -29,6 +32,7 @@ import {
   Badge,
   Button,
   ChevronLeftIcon,
+  Dialog,
   InlineAlert,
   Kbd,
   LockIcon,
@@ -40,6 +44,8 @@ import {
   toast
 } from '../components/ui'
 import { ContentContainer } from '../components/layout'
+import OptionVocabModal from '../components/vocab/OptionVocabModal'
+import AiOptionPreview from '../components/ai/AiOptionPreview'
 import ResultPage from './ResultPage'
 
 interface PlayerPageProps {
@@ -77,8 +83,11 @@ export default function PlayerPage({
   const [surfaceMode, setSurfaceMode] = useState<'studio' | undefined>('studio')
   /** 窄窗口 (<1060px) 下分栏切换 */
   const [narrowTab, setNarrowTab] = useState<NarrowTab>(mode === 'mock' ? 'questions' : 'transcript')
+  /** 交卷后从成绩单切回原卷精听复盘时，强制切换为 practice 视图 */
+  const [reviewingAfterSubmit, setReviewingAfterSubmit] = useState(false)
 
-  const rules = useMockRules(mode, isAudioEnded)
+  const effectiveMode: AttemptMode = reviewingAfterSubmit ? 'practice' : mode
+  const rules = useMockRules(effectiveMode, isAudioEnded)
 
   /** 浏览模式（只读看题） / 答题模式 */
   const [answering, setAnswering] = useState(false)
@@ -87,6 +96,13 @@ export default function PlayerPage({
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<AttemptResult | null>(null)
+
+  /** 选项扫描与听前辅助弹窗状态 */
+  const [optionScan, setOptionScan] = useState<PaperOptionScanResult | null>(null)
+  const [scanLoading, setScanLoading] = useState(false)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [vocabModalOpen, setVocabModalOpen] = useState(false)
+  const [aiPreviewSection, setAiPreviewSection] = useState<SectionCode | null>(null)
 
   const answers = useAttemptStore((s) => s.answers)
   const currentIndex = useAttemptStore((s) => s.currentIndex)
@@ -130,6 +146,11 @@ export default function PlayerPage({
     setIsAudioEnded(false)
     setAutoConfirmSubmit(false)
     setResult(null)
+    setReviewingAfterSubmit(false)
+    setOptionScan(null)
+    setScanError(null)
+    setVocabModalOpen(false)
+    setAiPreviewSection(null)
     setAnswering(false)
     setSubmitError(null)
     setStartError(null)
@@ -193,6 +214,42 @@ export default function PlayerPage({
 
   const audioUrl = detail?.audio ? buildAudioUrl(detail.audio.absolutePath) : null
   const currentQuestion = questions[currentIndex] ?? null
+
+  const loadOptionScan = useCallback(async () => {
+    if (!rules.allowOptionAid) return
+    setScanLoading(true)
+    setScanError(null)
+    try {
+      const res = await call(() => window.api.vocab.scanOptions(paperId))
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setOptionScan(res)
+      }
+    } catch (error) {
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setScanError(error instanceof Error ? error.message : String(error))
+      }
+    } finally {
+      if (mountedRef.current && paperIdRef.current === paperId) {
+        setScanLoading(false)
+      }
+    }
+  }, [paperId, rules.allowOptionAid])
+
+  useEffect(() => {
+    if (state.status === 'ready' && rules.allowOptionAid) {
+      void loadOptionScan()
+    }
+  }, [state.status, rules.allowOptionAid, loadOptionScan])
+
+  const currentQuestionSection = useMemo<SectionCode>(() => {
+    if (!detail || !currentQuestion) return 'A'
+    for (const sec of detail.sections) {
+      if (sec.questions.some((q) => q.id === currentQuestion.id)) {
+        return sec.code
+      }
+    }
+    return 'A'
+  }, [detail, currentQuestion])
 
   const startAttempt = useCallback(async () => {
     if (questions.length === 0) return
@@ -279,10 +336,16 @@ export default function PlayerPage({
         window.api.attempt.submit({ attemptId: id, answers: payload })
       )
       submittedRef.current = true
-      setResult(submitted)
-      setAnswering(false)
+      runViewTransition({
+        kind: 'leave-paper',
+        skipIfModalOpen: false,
+        update: () => {
+          setResult(submitted)
+          setAnswering(false)
+          onSubmitted?.()
+        }
+      })
       toast.success('已交卷，成绩单已生成')
-      onSubmitted?.()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const conflict = (error as { code?: string }).code === 'CONFLICT'
@@ -378,12 +441,24 @@ export default function PlayerPage({
     return (
       <ResultPage
         result={result}
+        questions={questions}
         paperLabel={
           detail
             ? `${detail.paper.year}年${detail.paper.month}月 第${detail.paper.setNo}套`
             : `试卷 ${result.paperId}`
         }
         onBack={onBack}
+        onReviewInPlayer={() => {
+          runViewTransition({
+            kind: 'enter-paper',
+            update: () => {
+              setReviewingAfterSubmit(true)
+              setResult(null)
+              setAnswering(false)
+              setNarrowTab('questions')
+            }
+          })
+        }}
         onGoWrongBook={onGoWrongBook}
         onOpenSettings={onOpenSettings}
       />
@@ -567,8 +642,13 @@ export default function PlayerPage({
               size="sm"
               aria-pressed={surfaceMode === 'studio'}
               leftIcon={surfaceMode === 'studio' ? <MoonIcon size="xs" /> : <SunIcon size="xs" />}
-              onClick={() =>
-                setSurfaceMode((prev) => (prev === 'studio' ? undefined : 'studio'))
+              onClick={(e) =>
+                runCircularThemeTransition({
+                  event: e,
+                  duration: 340,
+                  update: () =>
+                    setSurfaceMode((prev) => (prev === 'studio' ? undefined : 'studio'))
+                })
               }
               title="切换 Studio 暗场 / 跟随应用主题"
               className="hidden sm:inline-flex"
@@ -686,7 +766,7 @@ export default function PlayerPage({
                 )}
               >
                 {answering && currentQuestion ? (
-                  <>
+                  <div className="rise-subtle flex flex-col gap-3">
                     <QuestionCard
                       question={currentQuestion}
                       index={currentIndex}
@@ -699,6 +779,10 @@ export default function PlayerPage({
                       onPrev={() => useAttemptStore.getState().goTo(currentIndex - 1)}
                       onNext={() => useAttemptStore.getState().goTo(currentIndex + 1)}
                       forceHideStem={rules.forceHideStem}
+                      allowOptionAid={rules.allowOptionAid}
+                      questionFocus={optionScan?.focusByQuestion[currentQuestion.id]}
+                      onOpenVocabScan={() => setVocabModalOpen(true)}
+                      onOpenAiPreview={() => setAiPreviewSection(currentQuestionSection)}
                     />
 
                     <AnswerSheet
@@ -714,9 +798,16 @@ export default function PlayerPage({
                       onJump={(index) => useAttemptStore.getState().goTo(index)}
                       onSubmit={() => void submitAttempt()}
                     />
-                  </>
+                  </div>
                 ) : (
-                  <QuestionList sections={state.detail.sections} />
+                  <QuestionList
+                    paperId={paperId}
+                    sections={state.detail.sections}
+                    allowOptionAid={rules.allowOptionAid}
+                    focusByQuestion={optionScan?.focusByQuestion}
+                    onOpenVocabScan={() => setVocabModalOpen(true)}
+                    onOpenSettings={onOpenSettings}
+                  />
                 )}
               </div>
             </div>
@@ -728,6 +819,44 @@ export default function PlayerPage({
         <footer className="shrink-0 border-t border-line bg-surface px-6 py-2">
           {shortcutHints}
         </footer>
+      )}
+
+      {rules.allowOptionAid && detail && (
+        <>
+          <OptionVocabModal
+            open={vocabModalOpen}
+            onClose={() => setVocabModalOpen(false)}
+            paperTitle={detail.paper.title}
+            scanData={optionScan}
+            loading={scanLoading}
+            error={scanError}
+            onReload={() => void loadOptionScan()}
+          />
+
+          <Dialog
+            open={aiPreviewSection !== null}
+            onClose={() => setAiPreviewSection(null)}
+            size="lg"
+            title={aiPreviewSection ? `Section ${aiPreviewSection} · AI 选项速通` : 'AI 选项速通'}
+            description="仅根据 A-D 选项做听前意译与词汇破冰，绝不剧透答案"
+            bodyClassName="max-h-[68vh] py-4"
+          >
+            {aiPreviewSection && (
+              <AiOptionPreview
+                paperId={paperId}
+                section={aiPreviewSection}
+                onOpenSettings={() => {
+                  setAiPreviewSection(null)
+                  onOpenSettings?.()
+                }}
+                onOpenVocabScan={() => {
+                  setAiPreviewSection(null)
+                  setVocabModalOpen(true)
+                }}
+              />
+            )}
+          </Dialog>
+        </>
       )}
     </div>
   )

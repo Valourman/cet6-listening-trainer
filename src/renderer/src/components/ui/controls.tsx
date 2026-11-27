@@ -1,6 +1,10 @@
 import {
+  useCallback,
+  useEffect,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
@@ -411,11 +415,48 @@ export function Tabs<T extends string = string>({
   panelClassName
 }: TabsProps<T>): React.JSX.Element {
   const baseId = useId()
+  const listRef = useRef<HTMLDivElement | null>(null)
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null)
+  const [ready, setReady] = useState(false)
 
   const enabledIndexes = items
     .map((item, idx) => (item.disabled ? -1 : idx))
     .filter((idx) => idx !== -1)
+
+  const activeIndex = items.findIndex((i) => i.value === value)
+
+  const syncIndicator = useCallback(() => {
+    const activeEl = activeIndex >= 0 ? tabRefs.current[activeIndex] : null
+    if (!activeEl || activeEl.offsetWidth === 0) {
+      setIndicator(null)
+      return
+    }
+    const next = { left: activeEl.offsetLeft, width: activeEl.offsetWidth }
+    setIndicator((prev) =>
+      prev && prev.left === next.left && prev.width === next.width ? prev : next
+    )
+  }, [activeIndex])
+
+  useLayoutEffect(() => {
+    syncIndicator()
+  }, [syncIndicator, items])
+
+  useEffect(() => {
+    if (!indicator || ready) return
+    const raf = requestAnimationFrame(() => setReady(true))
+    return () => cancelAnimationFrame(raf)
+  }, [indicator, ready])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => syncIndicator())
+    ro.observe(list)
+    const activeEl = activeIndex >= 0 ? tabRefs.current[activeIndex] : null
+    if (activeEl) ro.observe(activeEl)
+    return () => ro.disconnect()
+  }, [activeIndex, syncIndicator])
 
   const handleKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
     if (enabledIndexes.length === 0) return
@@ -448,10 +489,12 @@ export function Tabs<T extends string = string>({
   return (
     <div className={cn('flex flex-col', className)}>
       <div
+        ref={listRef}
         role="tablist"
         aria-label={ariaLabel}
         className={cn(
-          'flex items-center gap-1 overflow-x-auto border-b border-line',
+          'ui-tabs relative flex items-center gap-1 overflow-x-auto border-b border-line',
+          indicator && 'ui-tabs-animated',
           listClassName
         )}
       >
@@ -482,13 +525,25 @@ export function Tabs<T extends string = string>({
             </button>
           )
         })}
+        {indicator && (
+          <span
+            aria-hidden="true"
+            data-ready={ready ? 'true' : undefined}
+            className="ui-tab-indicator"
+            style={{
+              width: indicator.width,
+              transform: `translate3d(${indicator.left}px, 0, 0)`
+            }}
+          />
+        )}
       </div>
       {hasPanels && activeItem && (
         <div
+          key={activeItem.value}
           role="tabpanel"
           aria-labelledby={`${baseId}-tab-${activeItem.value}`}
           tabIndex={0}
-          className={cn('pt-4 focus:outline-none', panelClassName)}
+          className={cn('rise-subtle pt-4 focus:outline-none', panelClassName)}
         >
           {activeItem.content}
         </div>

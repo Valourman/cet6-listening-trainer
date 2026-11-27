@@ -97,27 +97,38 @@ export function registerAiIpc(): void {
     IPC.AI_EXPLAIN_QUESTION,
     async (
       event,
-      { questionId, requestId }: { questionId: number; requestId: string }
+      {
+        questionId,
+        requestId,
+        forceRefresh
+      }: { questionId: number; requestId: string; forceRefresh?: boolean }
     ): Promise<AiExplainResult> => {
       // 1. 先探测缓存
-      const cached = guard(() => aiService.getCachedQuestionExplanation(questionId), 'DB')
-      if (cached) {
-        return {
-          requestId,
-          cached: true,
-          cachedContent: cached
+      if (!forceRefresh) {
+        const cached = guard(() => aiService.getCachedQuestionExplanation(questionId), 'DB')
+        if (cached) {
+          return {
+            requestId,
+            cached: true,
+            cachedContent: cached
+          }
         }
       }
 
       // 2. 异步流式启动
       ;(async () => {
         try {
-          await aiService.explainQuestion(questionId, requestId, (delta) => {
-            if (!event.sender.isDestroyed()) {
-              const chunkPayload: AiStreamChunk = { requestId, delta }
-              event.sender.send(IPC_EVENTS.AI_CHUNK, chunkPayload)
-            }
-          })
+          await aiService.explainQuestion(
+            questionId,
+            requestId,
+            (delta) => {
+              if (!event.sender.isDestroyed()) {
+                const chunkPayload: AiStreamChunk = { requestId, delta }
+                event.sender.send(IPC_EVENTS.AI_CHUNK, chunkPayload)
+              }
+            },
+            Boolean(forceRefresh)
+          )
           if (!event.sender.isDestroyed()) {
             const donePayload: AiStreamDone = { requestId, ok: true }
             event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
@@ -134,6 +145,68 @@ export function registerAiIpc(): void {
 
       return {
         requestId,
+        cached: false
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC.AI_PREVIEW_OPTIONS,
+    async (
+      event,
+      {
+        paperId,
+        section,
+        requestId,
+        forceRefresh
+      }: { paperId: number; section: SectionCode; requestId?: string; forceRefresh?: boolean }
+    ): Promise<AiExplainResult> => {
+      const reqId = requestId || `opt_${paperId}_${section}_${Date.now()}`
+      if (!forceRefresh) {
+        const cached = guard(() => aiService.getCachedOptionsPreview(paperId, section), 'DB')
+        if (cached) {
+          return {
+            requestId: reqId,
+            cached: true,
+            cachedContent: cached
+          }
+        }
+      }
+
+      ;(async () => {
+        try {
+          await aiService.previewSectionOptions(
+            paperId,
+            section,
+            reqId,
+            (delta) => {
+              if (!event.sender.isDestroyed()) {
+                const chunkPayload: AiStreamChunk = { requestId: reqId, delta }
+                event.sender.send(IPC_EVENTS.AI_CHUNK, chunkPayload)
+              }
+            },
+            Boolean(forceRefresh)
+          )
+          if (!event.sender.isDestroyed()) {
+            const donePayload: AiStreamDone = { requestId: reqId, ok: true }
+            event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
+          }
+        } catch (err) {
+          const failure = toAiFailure(err)
+          if (!failure) return
+          if (!event.sender.isDestroyed()) {
+            const donePayload: AiStreamDone = {
+              requestId: reqId,
+              ok: false,
+              error: failure.message
+            }
+            event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
+          }
+        }
+      })()
+
+      return {
+        requestId: reqId,
         cached: false
       }
     }

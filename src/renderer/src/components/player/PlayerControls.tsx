@@ -173,7 +173,7 @@ export default function PlayerControls({
                 onClick={() => usePlayerStore.getState().setRate(value)}
                 aria-pressed={active}
                 className={cn(
-                  'min-h-7 rounded-sm border px-2 font-mono text-caption tnum transition-colors duration-150',
+                  'min-h-7 rounded-sm border px-2 font-mono text-caption tnum transition-[transform,color,background-color,border-color] duration-150 motion-safe:active:scale-95',
                   active
                     ? 'border-line-strong bg-surface font-semibold text-accent shadow-sm'
                     : 'border-transparent text-ink-3 hover:text-ink'

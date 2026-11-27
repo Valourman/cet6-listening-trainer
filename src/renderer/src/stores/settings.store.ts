@@ -26,6 +26,10 @@ interface SettingsState {
   hideTranscript: boolean
   /** 是否隐藏题干（考场真题模拟） */
   hideStem: boolean
+  /** 自主练习时是否高亮同题选项差异焦点词 */
+  highlightOptionFocus: boolean
+  /** 自主练习与复盘时是否开启选项点击查词 */
+  clickWordLookup: boolean
   /** 界面外观主题偏好（与模考偏好锁定相互独立） */
   theme: ThemePreference
   /** 侧边导航是否折叠为图标栏（与模考偏好锁定相互独立） */
@@ -34,6 +38,8 @@ interface SettingsState {
   lastPractice: LastPracticeRecord | null
   setHideTranscript: (hide: boolean) => void
   setHideStem: (hide: boolean) => void
+  setHighlightOptionFocus: (enabled: boolean) => void
+  setClickWordLookup: (enabled: boolean) => void
   setTheme: (theme: ThemePreference) => void
   setSidebarCollapsed: (collapsed: boolean) => void
   toggleSidebar: () => void
@@ -45,11 +51,15 @@ export const useSettingsStore = create<SettingsState>()(
     (set) => ({
       hideTranscript: false,
       hideStem: false,
+      highlightOptionFocus: true,
+      clickWordLookup: true,
       theme: 'system',
       sidebarCollapsed: false,
       lastPractice: null,
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
+      setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
+      setClickWordLookup: (clickWordLookup) => set({ clickWordLookup }),
       setTheme: (theme) => set({ theme }),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
@@ -78,6 +88,14 @@ export const useSettingsStore = create<SettingsState>()(
               ? raw.hideTranscript
               : currentState.hideTranscript,
           hideStem: typeof raw.hideStem === 'boolean' ? raw.hideStem : currentState.hideStem,
+          highlightOptionFocus:
+            typeof raw.highlightOptionFocus === 'boolean'
+              ? raw.highlightOptionFocus
+              : currentState.highlightOptionFocus,
+          clickWordLookup:
+            typeof raw.clickWordLookup === 'boolean'
+              ? raw.clickWordLookup
+              : currentState.clickWordLookup,
           theme,
           sidebarCollapsed:
             typeof raw.sidebarCollapsed === 'boolean'

@@ -440,6 +440,7 @@ export function CommandPalette({
   return (
     <dialog
       ref={setDialogRef}
+      data-fast-dialog="true"
       aria-label="全局命令面板"
       className="ui-dialog m-auto mt-16 w-full max-w-2xl rounded-lg border border-line-strong bg-surface p-0 text-ink shadow-lg"
       {...closedByAttr}

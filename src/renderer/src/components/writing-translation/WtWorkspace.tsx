@@ -14,6 +14,7 @@ import {
   Badge,
   Button,
   ClockIcon,
+  Collapsible,
   Segmented,
   Surface,
   Textarea,
@@ -245,13 +246,21 @@ export default function WtWorkspace({
     return normalizedDraft.startsWith(normalizedTarget) ? 'ok' : 'mismatch'
   }, [setDetail, taskType, draft])
 
+  const isCet4 = setDetail?.level === 'CET4' || setKey.startsWith('cet4-')
+  const minWords = isCet4 ? 120 : 150
+  const maxWords = isCet4 ? 180 : 200
+
   const wordStatus = useMemo(() => {
     if (taskType !== 'writing') return null
-    if (wordCount === 0) return { label: '建议 150–200 词', tone: 'neutral' as const }
-    if (wordCount < 150) return { label: `偏短（还差 ${150 - wordCount} 词）`, tone: 'warn' as const }
-    if (wordCount <= 200) return { label: '黄金篇幅区间（150–200）', tone: 'ok' as const }
-    return { label: `略超字数（超出 ${wordCount - 200} 词）`, tone: 'warn' as const }
-  }, [taskType, wordCount])
+    if (wordCount === 0) return { label: `建议 ${minWords}–${maxWords} 词`, tone: 'neutral' as const }
+    if (wordCount < minWords) {
+      return { label: `偏短（还差 ${minWords - wordCount} 词）`, tone: 'warn' as const }
+    }
+    if (wordCount <= maxWords) {
+      return { label: `黄金篇幅区间（${minWords}–${maxWords}）`, tone: 'ok' as const }
+    }
+    return { label: `略超字数（超出 ${wordCount - maxWords} 词）`, tone: 'warn' as const }
+  }, [taskType, wordCount, minWords, maxWords])
 
   const persistSubmission = async (): Promise<WtSubmissionRecord | null> => {
     if (!draft.trim()) return null
@@ -411,7 +420,9 @@ export default function WtWorkspace({
             {taskType === 'writing' ? (
               <>
                 <div className="flex items-center justify-between gap-2">
-                  <Badge tone="sectionB">Part I Writing（30 分钟 · 150–200 词）</Badge>
+                  <Badge tone="sectionB">
+                    Part I Writing（30 分钟 · {minWords}–{maxWords} 词）
+                  </Badge>
                 </div>
                 <p className="selectable text-body leading-relaxed text-ink">
                   {setDetail.writing.directions}
@@ -463,7 +474,9 @@ export default function WtWorkspace({
               rows={taskType === 'writing' ? 14 : 11}
               placeholder={
                 taskType === 'writing'
-                  ? '建议先点上方「填入首句」，按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
+                  ? setDetail.writing.openingSentence
+                    ? '建议先点上方「填入首句」，按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
+                    : '请按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
                   : '请在此输入完整英语译文，注意先定主干、再做分词/从句降级并统一全篇时态…'
               }
               className="resize-y border-line bg-canvas p-4 font-sans text-reading leading-[1.68] text-ink focus:bg-surface"
@@ -542,7 +555,7 @@ export default function WtWorkspace({
           </Surface>
 
           {/* 历史练习记录 */}
-          {showHistory && (
+          <Collapsible open={showHistory} unmountOnClose>
             <Surface elevation="raised" padding="sm" className="space-y-2.5 p-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-body font-semibold text-ink">本题历史作答与批改记录</h2>
@@ -589,7 +602,7 @@ export default function WtWorkspace({
                 </div>
               )}
             </Surface>
-          )}
+          </Collapsible>
         </div>
 
         {/* 右栏：AI 名师指导 / 范文精析 / 提分词库 */}
@@ -610,31 +623,37 @@ export default function WtWorkspace({
           />
 
           {rightTab === 'ai' && (
-            <WtAiCoachPanel
-              setDetail={setDetail}
-              taskType={taskType}
-              userText={draft}
-              submissionId={currentSubId}
-              loadedGradeFeedback={loadedFeedback}
-              loadedGradeScore={loadedScore}
-              externalTrigger={aiTrigger}
-              onGradeCompleted={() => {
-                void loadHistory()
-              }}
-              onOpenSettings={onOpenSettings}
-            />
+            <div className="rise-subtle">
+              <WtAiCoachPanel
+                setDetail={setDetail}
+                taskType={taskType}
+                userText={draft}
+                submissionId={currentSubId}
+                loadedGradeFeedback={loadedFeedback}
+                loadedGradeScore={loadedScore}
+                externalTrigger={aiTrigger}
+                onGradeCompleted={() => {
+                  void loadHistory()
+                }}
+                onOpenSettings={onOpenSettings}
+              />
+            </div>
           )}
 
           {rightTab === 'reference' && (
-            <WtReferencePanel key={`${setDetail.id}-${taskType}`} setDetail={setDetail} taskType={taskType} />
+            <div className="rise-subtle">
+              <WtReferencePanel key={`${setDetail.id}-${taskType}`} setDetail={setDetail} taskType={taskType} />
+            </div>
           )}
 
           {rightTab === 'vocab' && (
-            <WtVocabGuidePanel
-              vocabGuide={vocabGuide}
-              compact
-              onInsertText={handleInsertVocab}
-            />
+            <div className="rise-subtle">
+              <WtVocabGuidePanel
+                vocabGuide={vocabGuide}
+                compact
+                onInsertText={handleInsertVocab}
+              />
+            </div>
           )}
         </div>
       </div>

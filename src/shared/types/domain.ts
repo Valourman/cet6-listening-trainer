@@ -202,11 +202,19 @@ export interface WrongBookItem {
 
 // ---- 生词本 ----
 
+export type VocabLevel = 'basic' | 'cet4' | 'cet6' | 'advanced' | 'phrase'
+
 export interface VocabAddInput {
   word: string
   definition: string
   phonetic?: string | null
   sourceQuestionId?: number | null
+  sourceContext?: string | null
+}
+
+export interface VocabBatchAddResult {
+  added: number
+  skipped: number
 }
 
 export interface VocabItem {
@@ -215,6 +223,7 @@ export interface VocabItem {
   phonetic: string | null
   definition: string
   sourceQuestionId: number | null
+  sourceContext?: string | null
   srsEase: number
   srsIntervalDays: number
   srsReps: number
@@ -227,6 +236,39 @@ export interface VocabLookupResult {
   word: string
   phonetic?: string | null
   definition?: string | null
+  level?: VocabLevel | null
+  matchedFrom?: string | null
+}
+
+export interface OptionScanWord {
+  word: string
+  phonetic: string | null
+  definition: string
+  level: VocabLevel
+  occurrences: number
+  firstQuestionId: number
+  firstQNo: number
+  firstSection: SectionCode
+  qNos: number[]
+  sampleOption: string
+  inVocab: boolean
+  mastered: boolean
+}
+
+export interface QuestionOptionFocus {
+  questionId: number
+  qNo: number
+  section: SectionCode
+  /** 同一题 4 个选项共有的骨架词元（小写原型），开启差异焦点模式时柔和淡化 */
+  sharedTokens: string[]
+  /** 每个选项各自独有的核心差异实词（key 为 label 如 'A'，value 为原始/小写词形列表） */
+  focusByLabel: Record<string, string[]>
+}
+
+export interface PaperOptionScanResult {
+  paperId: number
+  words: OptionScanWord[]
+  focusByQuestion: Record<number, QuestionOptionFocus>
 }
 
 export interface VocabReviewInput {
@@ -367,6 +409,13 @@ export interface AiAnalyzeTranscriptInput {
   paperId: number
   section: SectionCode
   requestId?: string
+}
+
+export interface AiPreviewOptionsInput {
+  paperId: number
+  section: SectionCode
+  requestId?: string
+  forceRefresh?: boolean
 }
 
 // ---- 逐句听写模式 ----
@@ -525,6 +574,7 @@ export interface WtTranslationData {
 
 export interface WtSetSummary {
   id: string
+  level?: 'CET4' | 'CET6'
   year: number
   month: number
   setNo: number
@@ -542,6 +592,7 @@ export interface WtSetSummary {
 
 export interface WtSetDetail {
   id: string
+  level?: 'CET4' | 'CET6'
   year: number
   month: number
   setNo: number

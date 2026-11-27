@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import type { AppHealth, AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
 import type { LastPracticeRecord } from '../stores/settings.store'
 import { cn } from '../lib/cn'
+import { runViewTransition } from '../lib/view-transition'
 import { PageErrorState } from '../components/layout'
 import {
   Badge,
@@ -41,13 +41,6 @@ const STATUS_FILTERS: readonly SegmentedOption<StatusFilter>[] = [
 ]
 
 const SKELETON_CARD_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const
-
-function nextVtSeq(): string {
-  const next = Number(document.documentElement.dataset.vtSeq || '0') + 1
-  const token = String(next)
-  document.documentElement.dataset.vtSeq = token
-  return token
-}
 
 function normalizePaperLevel(paper: PaperSummary): 'CET4' | 'CET6' {
   const lv = (paper.level ?? '').toUpperCase()
@@ -413,37 +406,10 @@ export default function PaperLibraryPage({
   }, [filteredPapers])
 
   const runWithFilterTransition = useCallback((applyUpdate: () => void) => {
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const token = nextVtSeq()
-    if (!reduceMotion && typeof document.startViewTransition === 'function') {
-      document.documentElement.dataset.vtKind = 'filter'
-      const cleanup = (): void => {
-        if (
-          document.documentElement.dataset.vtSeq === token &&
-          document.documentElement.dataset.vtKind === 'filter'
-        ) {
-          delete document.documentElement.dataset.vtKind
-        }
-      }
-      try {
-        const transition = document.startViewTransition(() => {
-          flushSync(applyUpdate)
-        })
-        void transition.ready.catch(() => {})
-        void transition.updateCallbackDone.catch(() => {})
-        void transition.finished.then(cleanup, cleanup)
-      } catch {
-        cleanup()
-        applyUpdate()
-      }
-    } else {
-      if (document.documentElement.dataset.vtKind === 'filter') {
-        delete document.documentElement.dataset.vtKind
-      }
-      applyUpdate()
-    }
+    runViewTransition({
+      kind: 'filter',
+      update: applyUpdate
+    })
   }, [])
 
   const resetAllFilters = useCallback(() => {

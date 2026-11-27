@@ -28,6 +28,8 @@ export interface MockRules {
   readonly disableAudioJumpOnQuestionSelect: boolean
   /** 顶部是否显示剩余时间倒计时（非正向累计计时） */
   readonly useCountdown: boolean
+  /** 是否允许选项辅助（点词/划词查词、差异焦点词高亮、生词扫盲、AI选项速通） */
+  readonly allowOptionAid: boolean
 }
 
 /**
@@ -48,7 +50,8 @@ export function getMockRules(mode: AttemptMode, isAudioEnded = false): MockRules
     forceHideStem: isMock,
     lockSettingsPreferences: isMock,
     disableAudioJumpOnQuestionSelect: isMock,
-    useCountdown: isMock
+    useCountdown: isMock,
+    allowOptionAid: !isMock
   }
 }
 

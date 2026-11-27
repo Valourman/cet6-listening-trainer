@@ -3,6 +3,7 @@ import { calculateSm2 } from '../../services/srs/sm2.service'
 import { ipcFail } from '../../utils/errors'
 import type {
   VocabAddInput,
+  VocabBatchAddResult,
   VocabItem,
   VocabQuery,
   VocabReviewInput
@@ -10,6 +11,7 @@ import type {
 
 export interface VocabRepository {
   add(input: VocabAddInput): number
+  addBatch(inputs: VocabAddInput[]): VocabBatchAddResult
   list(q?: VocabQuery): VocabItem[]
   listDue(nowIso: string, limit?: number): VocabItem[]
   review(input: VocabReviewInput): VocabItem
@@ -23,6 +25,7 @@ interface VocabRow {
   phonetic: string | null
   definition: string
   source_question_id: number | null
+  source_context: string | null
   srs_ease: number
   srs_interval_days: number
   srs_reps: number
@@ -37,6 +40,7 @@ function mapRow(row: VocabRow): VocabItem {
     phonetic: row.phonetic,
     definition: row.definition,
     sourceQuestionId: row.source_question_id,
+    sourceContext: row.source_context,
     srsEase: row.srs_ease,
     srsIntervalDays: row.srs_interval_days,
     srsReps: row.srs_reps,
@@ -52,21 +56,27 @@ export const vocabRepo: VocabRepository = {
     if (!word) {
       ipcFail('VALIDATION', '单词不能为空')
     }
-    const existing = db.prepare('SELECT id FROM vocab WHERE word = ?').get(word) as
-      | { id: number }
-      | undefined
+    const existing = db
+      .prepare('SELECT id, source_context FROM vocab WHERE word = ?')
+      .get(word) as { id: number; source_context: string | null } | undefined
 
     if (existing) {
+      if (!existing.source_context && input.sourceContext?.trim()) {
+        db.prepare('UPDATE vocab SET source_context = ? WHERE id = ?').run(
+          input.sourceContext.trim().slice(0, 500),
+          existing.id
+        )
+      }
       return existing.id
     }
 
     const now = new Date().toISOString()
     const stmt = db.prepare(`
       INSERT INTO vocab (
-        word, phonetic, definition, source_question_id,
+        word, phonetic, definition, source_question_id, source_context,
         srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
       )
-      VALUES (?, ?, ?, ?, 2.5, 0, 0, ?, ?)
+      VALUES (?, ?, ?, ?, ?, 2.5, 0, 0, ?, ?)
     `)
 
     const info = stmt.run(
@@ -74,11 +84,65 @@ export const vocabRepo: VocabRepository = {
       input.phonetic ?? null,
       input.definition.trim(),
       input.sourceQuestionId ?? null,
+      input.sourceContext ? input.sourceContext.trim().slice(0, 500) : null,
       now, // 默认初次加入即到期可复习
       now
     )
 
     return Number(info.lastInsertRowid)
+  },
+
+  addBatch(inputs: VocabAddInput[]): VocabBatchAddResult {
+    const db = getDb()
+    const now = new Date().toISOString()
+    const selectStmt = db.prepare('SELECT id FROM vocab WHERE word = ?')
+    const insertStmt = db.prepare(`
+      INSERT INTO vocab (
+        word, phonetic, definition, source_question_id, source_context,
+        srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, 2.5, 0, 0, ?, ?)
+    `)
+
+    let added = 0
+    let skipped = 0
+
+    const tx = db.transaction(() => {
+      const seen = new Set<string>()
+      for (const item of inputs) {
+        const word = item.word.trim()
+        if (!word) {
+          skipped += 1
+          continue
+        }
+        const key = word.toLowerCase()
+        if (seen.has(key)) {
+          skipped += 1
+          continue
+        }
+        seen.add(key)
+
+        const existing = selectStmt.get(word) as { id: number } | undefined
+        if (existing) {
+          skipped += 1
+          continue
+        }
+
+        insertStmt.run(
+          word,
+          item.phonetic ?? null,
+          (item.definition || '暂无释义').trim(),
+          item.sourceQuestionId ?? null,
+          item.sourceContext ? item.sourceContext.trim().slice(0, 500) : null,
+          now,
+          now
+        )
+        added += 1
+      }
+    })
+    tx()
+
+    return { added, skipped }
   },
 
   list(q?: VocabQuery): VocabItem[] {
@@ -104,7 +168,7 @@ export const vocabRepo: VocabRepository = {
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
     const sql = `
-      SELECT id, word, phonetic, definition, source_question_id,
+      SELECT id, word, phonetic, definition, source_question_id, source_context,
              srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
       FROM vocab
       ${whereClause}
@@ -122,7 +186,7 @@ export const vocabRepo: VocabRepository = {
   listDue(nowIso: string, limit = 50): VocabItem[] {
     const db = getDb()
     const sql = `
-      SELECT id, word, phonetic, definition, source_question_id,
+      SELECT id, word, phonetic, definition, source_question_id, source_context,
              srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
       FROM vocab
       WHERE srs_due_at IS NOT NULL AND srs_due_at <= ?
@@ -173,7 +237,7 @@ export const vocabRepo: VocabRepository = {
   findById(id: number): VocabItem | null {
     const db = getDb()
     const sql = `
-      SELECT id, word, phonetic, definition, source_question_id,
+      SELECT id, word, phonetic, definition, source_question_id, source_context,
              srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
       FROM vocab
       WHERE id = ?

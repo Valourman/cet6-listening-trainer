@@ -9,6 +9,7 @@ export {
   Spinner,
   Kbd,
   Segmented,
+  Collapsible,
   InlineAlert,
   Divider,
   Skeleton,

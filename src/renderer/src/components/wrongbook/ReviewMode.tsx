@@ -16,6 +16,7 @@ import {
 } from '../ui'
 import { ContentContainer } from '../layout'
 import AiExplanation from '../ai/AiExplanation'
+import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 import { deriveWrongItemMeta } from './derive'
 import type { WrongBookPatch } from './m4-api'
 
@@ -198,6 +199,7 @@ export function ReviewMode({
       </div>
 
       <Surface elevation="raised" padding="none">
+        <div key={current.questionId} className="card-slide-in">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="tnum font-mono text-body font-semibold text-ink">
@@ -215,32 +217,45 @@ export function ReviewMode({
 
         <div className="px-5 py-5">
           {current.stem ? (
-            <p
-              lang="en"
-              className="selectable max-w-[68ch] text-reading leading-[1.68] text-ink"
-            >
-              {current.stem}
+            <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
+              <LookupableText text={current.stem} questionId={current.questionId} clickLookup />
             </p>
           ) : (
             <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
-              本题题干在音频中朗读，请根据选项回顾记忆
+              本题题干在音频中朗读，请根据选项回顾记忆（点击英文可查词）
             </p>
           )}
 
-          <ul className="mt-4 space-y-2">
+          <ul role="radiogroup" aria-label={`第 ${current.qNo} 题选项`} className="mt-4 space-y-2">
             {current.options.map((o) => {
               const isChosen = selected === o.label
               const isAnswer = o.label === current.answerLabel
+              const handleRowClick = (): void => {
+                if (revealed) return
+                const selText = window.getSelection()?.toString().trim()
+                if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
+                  return
+                }
+                choose(o.label)
+              }
               return (
                 <li key={o.label}>
-                  <button
-                    type="button"
-                    disabled={revealed}
-                    onClick={() => choose(o.label)}
+                  <div
+                    role="radio"
+                    tabIndex={revealed ? -1 : 0}
+                    aria-checked={isChosen}
+                    aria-disabled={revealed}
+                    onClick={handleRowClick}
+                    onKeyDown={(e) => {
+                      if (!revealed && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        choose(o.label)
+                      }
+                    }}
                     className={cn(
-                      'flex min-h-11 w-full items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
+                      'flex min-h-11 w-full items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)]',
                       !revealed &&
-                        'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink',
+                        'cursor-pointer border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink motion-safe:active:scale-[0.995]',
                       revealed && isAnswer && 'border-ok bg-ok-soft text-ok',
                       revealed && isChosen && !isAnswer && 'border-bad bg-bad-soft text-bad',
                       revealed &&
@@ -260,16 +275,16 @@ export function ReviewMode({
                     >
                       {o.label}
                     </span>
-                    <span
-                      lang="en"
+                    <LookupableText
+                      text={o.content}
+                      questionId={current.questionId}
+                      clickLookup
                       className={cn(
-                        'selectable max-w-[68ch] text-reading leading-[1.68]',
+                        'max-w-[68ch] flex-1 text-reading leading-[1.68]',
                         revealed && isAnswer ? 'font-medium text-ok' : 'text-ink-2'
                       )}
-                    >
-                      {o.content}
-                    </span>
-                  </button>
+                    />
+                  </div>
                 </li>
               )
             })}
@@ -277,7 +292,7 @@ export function ReviewMode({
         </div>
 
         {revealed && (
-          <div className="border-t border-line bg-surface-sunken/50 px-5 py-4 space-y-4">
+          <div className="rise-subtle border-t border-line bg-surface-sunken/50 px-5 py-4 space-y-4">
             {/* 双栏对比：你的作答 vs 正确答案（颜色 + 图标 + 文字） */}
             <div className="grid grid-cols-1 gap-3 border-b border-line pb-4 sm:grid-cols-2">
               <div className="flex items-center gap-2.5">
@@ -329,6 +344,7 @@ export function ReviewMode({
             </div>
           </div>
         )}
+        </div>
       </Surface>
     </ContentContainer>
   )

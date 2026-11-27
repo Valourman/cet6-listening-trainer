@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { cn } from '../lib/cn'
 import { PageHeader } from '../components/layout'
 import {
@@ -391,8 +391,8 @@ export default function ResourcesPage(): React.JSX.Element {
         </div>
 
         {/* 资源卡片网格 */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {filteredResources.map((item) => {
+        <div key={category} className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {filteredResources.map((item, idx) => {
             const isCopied = copiedId === item.id
             const PlatformIcon = PLATFORM_ICON[item.platform]
             return (
@@ -401,8 +401,9 @@ export default function ResourcesPage(): React.JSX.Element {
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                style={{ '--stagger-i': idx } as CSSProperties}
                 className={cn(
-                  'group flex h-full flex-col justify-between rounded-card border border-line bg-surface p-5 text-left shadow-card transition-colors duration-150',
+                  'rise-stagger group flex h-full flex-col justify-between rounded-card border border-line bg-surface p-5 text-left shadow-card transition-colors duration-150',
                   'motion-safe:transition-[transform,border-color,box-shadow] motion-safe:hover:-translate-y-0.5 hover:border-accent hover:shadow-md'
                 )}
               >

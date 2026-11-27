@@ -1,9 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
-import { flushSync } from 'react-dom'
 import type { AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { hasOpenModal, hasOtherOpenModal, isImeComposing, isTextInputTarget } from './lib/shortcuts'
 import { applyThemeToDocument, resolveTheme } from './lib/theme'
+import {
+  bindVtNode,
+  releaseVtNodes,
+  resolveTabDirection,
+  runCircularThemeTransition,
+  runViewTransition
+} from './lib/view-transition'
 import { useSettingsStore, type ThemePreference } from './stores/settings.store'
 import {
   AppShell,
@@ -130,27 +136,11 @@ function isTabId(value: string): value is Tab {
   return TABS.some((t) => t.id === value)
 }
 
-const vtNodeTokens = new WeakMap<HTMLElement, string>()
-
-function nextVtSeq(): string {
-  const next = Number(document.documentElement.dataset.vtSeq || '0') + 1
-  const token = String(next)
-  document.documentElement.dataset.vtSeq = token
-  return token
-}
-
-function bindVtNode(el: HTMLElement, vtName: string, token: string, list: HTMLElement[]): void {
-  el.style.viewTransitionName = vtName
-  vtNodeTokens.set(el, token)
-  list.push(el)
-}
-
-function releaseVtNodes(list: HTMLElement[], token: string): void {
-  for (const el of list) {
-    if (vtNodeTokens.get(el) === token) {
-      el.style.viewTransitionName = ''
-      vtNodeTokens.delete(el)
-    }
+function focusMainHeading(): void {
+  if (document.activeElement === document.body) {
+    document
+      .querySelector<HTMLElement>('h1[tabindex="-1"], main h1')
+      ?.focus({ preventScroll: true })
   }
 }
 
@@ -228,139 +218,47 @@ export default function App(): React.JSX.Element {
       const resolvedCurrent = resolveTheme(current)
       const resolvedNext = resolveTheme(next)
 
-      const reduceMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-
-      if (
-        resolvedCurrent === resolvedNext ||
-        reduceMotion ||
-        hasOpenModal() ||
-        typeof document.startViewTransition !== 'function'
-      ) {
+      if (resolvedCurrent === resolvedNext) {
         setTheme(next)
         return
       }
 
-      let x = window.innerWidth - 160
-      let y = 24
-      if (event) {
-        if (event.clientX > 0 || event.clientY > 0) {
-          x = event.clientX
-          y = event.clientY
-        } else if (event.currentTarget) {
-          const rect = event.currentTarget.getBoundingClientRect()
-          x = rect.left + rect.width / 2
-          y = rect.top + rect.height / 2
+      runCircularThemeTransition({
+        event,
+        update: () => {
+          setTheme(next)
+          applyThemeToDocument(next)
         }
-      }
-
-      const maxRadius = Math.hypot(
-        Math.max(x, window.innerWidth - x),
-        Math.max(y, window.innerHeight - y)
-      )
-
-      const token = nextVtSeq()
-      document.documentElement.dataset.vtKind = 'theme'
-
-      const clearKind = (): void => {
-        if (
-          document.documentElement.dataset.vtSeq === token &&
-          document.documentElement.dataset.vtKind === 'theme'
-        ) {
-          delete document.documentElement.dataset.vtKind
-        }
-      }
-
-      try {
-        const transition = document.startViewTransition(() => {
-          flushSync(() => {
-            setTheme(next)
-            applyThemeToDocument(next)
-          })
-        })
-        transition.ready
-          .then(() => {
-            if (document.documentElement.dataset.vtSeq !== token) return
-            document.documentElement.animate(
-              {
-                clipPath: [
-                  `circle(0px at ${x}px ${y}px)`,
-                  `circle(${maxRadius}px at ${x}px ${y}px)`
-                ]
-              },
-              {
-                duration: 380,
-                easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-                pseudoElement: '::view-transition-new(root)'
-              }
-            )
-          })
-          .catch(() => {})
-        void transition.finished.then(clearKind, clearKind)
-      } catch {
-        clearKind()
-        setTheme(next)
-      }
+      })
     },
     [setTheme]
   )
 
-  /** 基于 View Transitions API 的平滑页签切换（自动处理 reduced-motion 降级与 wtWorkspaceActive 复位） */
+  /** 基于 View Transitions API 的方向性平滑页签切换（自动处理 reduced-motion 降级与 wtWorkspaceActive 复位） */
   const navigateTab = useCallback(
     (next: Tab) => {
       const leavingPlayer = activeSession !== null
       if (!leavingPlayer && next === tab) return
 
-      const apply = (): void => {
-        if (leavingPlayer) {
-          setActiveSession(null)
-          setSessionSubmitted(false)
-        }
-        setTab(next)
-        if (next !== 'writing-translation') {
-          setWtWorkspaceActive(false)
-        }
-      }
+      const fromIdx = TABS.findIndex((t) => t.id === tab)
+      const toIdx = TABS.findIndex((t) => t.id === next)
+      const direction = leavingPlayer ? undefined : resolveTabDirection(fromIdx, toIdx)
 
-      const reduceMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-
-      const focusHeading = (): void => {
-        if (document.activeElement === document.body) {
-          document.querySelector<HTMLElement>('main h1, h1[tabindex="-1"]')?.focus({ preventScroll: true })
-        }
-      }
-
-      const token = nextVtSeq()
-      delete document.documentElement.dataset.vtKind
-
-      if (!reduceMotion && typeof document.startViewTransition === 'function') {
-        const cleanup = (): void => {
-          if (document.documentElement.dataset.vtSeq === token) {
-            focusHeading()
+      runViewTransition({
+        kind: leavingPlayer ? 'leave-paper' : 'tab',
+        direction,
+        update: () => {
+          if (leavingPlayer) {
+            setActiveSession(null)
+            setSessionSubmitted(false)
           }
-        }
-        try {
-          const transition = document.startViewTransition(() => {
-            flushSync(apply)
-          })
-          void transition.ready.catch(() => {})
-          void transition.updateCallbackDone.catch(() => {})
-          void transition.finished.then(cleanup, cleanup)
-        } catch {
-          apply()
-          queueMicrotask(cleanup)
-        }
-      } else {
-        apply()
-        queueMicrotask(() => {
-          if (document.documentElement.dataset.vtSeq === token) {
-            focusHeading()
+          setTab(next)
+          if (next !== 'writing-translation') {
+            setWtWorkspaceActive(false)
           }
-        })
-      }
+        },
+        onFinish: focusMainHeading
+      })
 
       if (leavingPlayer) {
         loadPapers()
@@ -379,89 +277,41 @@ export default function App(): React.JSX.Element {
         practicedAt: new Date().toISOString()
       })
 
-      const reduceMotion =
-        typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-
       const modalBlockingVt =
         hasOpenModal() ||
         Boolean(commandDialogRef.current?.getAnimations({ subtree: true }).length)
 
-      const focusHeading = (): void => {
-        if (document.activeElement === document.body) {
-          document
-            .querySelector<HTMLElement>('h1[tabindex="-1"], main h1')
-            ?.focus({ preventScroll: true })
-        }
-      }
-
-      const token = nextVtSeq()
-
-      if (
-        reduceMotion ||
-        modalBlockingVt ||
-        typeof document.startViewTransition !== 'function'
-      ) {
-        delete document.documentElement.dataset.vtKind
+      if (modalBlockingVt) {
         setSessionSubmitted(false)
         setActiveSession({ paperId, mode })
-        queueMicrotask(() => {
-          if (document.documentElement.dataset.vtSeq === token) {
-            focusHeading()
-          }
-        })
+        queueMicrotask(focusMainHeading)
         return
       }
 
       const vtNodes: HTMLElement[] = []
+      const preToken = String(Number(document.documentElement.dataset.vtSeq || '0') + 1)
       if (options?.vtTitleEl && options.vtTitleEl.isConnected) {
-        bindVtNode(options.vtTitleEl, 'vt-paper-title', token, vtNodes)
+        bindVtNode(options.vtTitleEl, 'vt-paper-title', preToken, vtNodes)
       }
       if (
         options?.vtCardEl &&
         options.vtCardEl.isConnected &&
         options.vtCardEl !== options?.vtTitleEl
       ) {
-        bindVtNode(options.vtCardEl, 'vt-paper-card', token, vtNodes)
-      }
-      document.documentElement.dataset.vtKind = 'enter-paper'
-
-      const cleanup = (): void => {
-        releaseVtNodes(vtNodes, token)
-        if (document.documentElement.dataset.vtSeq === token) {
-          if (document.documentElement.dataset.vtKind === 'enter-paper') {
-            delete document.documentElement.dataset.vtKind
-          }
-          focusHeading()
-        }
+        bindVtNode(options.vtCardEl, 'vt-paper-card', preToken, vtNodes)
       }
 
-      try {
-        const transition = document.startViewTransition(() => {
-          flushSync(() => {
-            setSessionSubmitted(false)
-            setActiveSession({ paperId, mode })
-          })
-        })
-        void transition.ready.catch(() => {})
-        void transition.updateCallbackDone.catch(() => {})
-        void transition.finished.then(cleanup, cleanup)
-      } catch {
-        releaseVtNodes(vtNodes, token)
-        if (
-          document.documentElement.dataset.vtSeq === token &&
-          document.documentElement.dataset.vtKind === 'enter-paper'
-        ) {
-          delete document.documentElement.dataset.vtKind
+      runViewTransition({
+        kind: 'enter-paper',
+        update: () => {
+          setSessionSubmitted(false)
+          setActiveSession({ paperId, mode })
+        },
+        onFinish: () => {
+          releaseVtNodes(vtNodes, preToken)
+          focusMainHeading()
         }
-        setSessionSubmitted(false)
-        setActiveSession({ paperId, mode })
-        queueMicrotask(() => {
-          if (document.documentElement.dataset.vtSeq === token) {
-            focusHeading()
-          }
-        })
-      }
+      })
     },
     [setLastPractice]
   )
@@ -469,86 +319,33 @@ export default function App(): React.JSX.Element {
   // 交卷或退出播放器会改变最近得分与 7 日统计，平滑开灯返回列表并刷新
   const backToList = useCallback(() => {
     const leavingPaperId = activeSession?.paperId ?? null
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const vtNodes: HTMLElement[] = []
+    let boundToken = ''
 
-    const focusHeading = (): void => {
-      if (document.activeElement === document.body) {
-        document
-          .querySelector<HTMLElement>('h1[tabindex="-1"], main h1')
-          ?.focus({ preventScroll: true })
-      }
-    }
-
-    const token = nextVtSeq()
-
-    if (
-      !reduceMotion &&
-      !hasOpenModal() &&
-      typeof document.startViewTransition === 'function'
-    ) {
-      document.documentElement.dataset.vtKind = 'leave-paper'
-      const vtNodes: HTMLElement[] = []
-      const cleanup = (): void => {
-        releaseVtNodes(vtNodes, token)
-        if (document.documentElement.dataset.vtSeq === token) {
-          if (document.documentElement.dataset.vtKind === 'leave-paper') {
-            delete document.documentElement.dataset.vtKind
-          }
-          focusHeading()
-        }
-      }
-      try {
-        const transition = document.startViewTransition(() => {
-          flushSync(() => {
-            setSessionSubmitted(false)
-            setActiveSession(null)
-          })
-          if (
-            leavingPaperId !== null &&
-            document.documentElement.dataset.vtSeq === token
-          ) {
-            const targetTitle = document.querySelector<HTMLElement>(
-              `[data-paper-vt-title="${leavingPaperId}"]`
-            )
-            if (targetTitle && targetTitle.isConnected) {
-              const rect = targetTitle.getBoundingClientRect()
-              if (rect.height > 0 && rect.top >= 48 && rect.bottom <= window.innerHeight) {
-                bindVtNode(targetTitle, 'vt-paper-title', token, vtNodes)
-              }
-            }
-          }
-        })
-        void transition.ready.catch(() => {})
-        void transition.updateCallbackDone.catch(() => {})
-        void transition.finished.then(cleanup, cleanup)
-      } catch {
-        releaseVtNodes(vtNodes, token)
-        if (
-          document.documentElement.dataset.vtSeq === token &&
-          document.documentElement.dataset.vtKind === 'leave-paper'
-        ) {
-          delete document.documentElement.dataset.vtKind
-        }
+    runViewTransition({
+      kind: 'leave-paper',
+      update: () => {
         setSessionSubmitted(false)
         setActiveSession(null)
-        queueMicrotask(() => {
-          if (document.documentElement.dataset.vtSeq === token) {
-            focusHeading()
+      },
+      afterUpdate: (token) => {
+        boundToken = token
+        if (leavingPaperId === null) return
+        const targetTitle = document.querySelector<HTMLElement>(
+          `[data-paper-vt-title="${leavingPaperId}"]`
+        )
+        if (targetTitle && targetTitle.isConnected) {
+          const rect = targetTitle.getBoundingClientRect()
+          if (rect.height > 0 && rect.top >= 48 && rect.bottom <= window.innerHeight) {
+            bindVtNode(targetTitle, 'vt-paper-title', token, vtNodes)
           }
-        })
-      }
-    } else {
-      delete document.documentElement.dataset.vtKind
-      setSessionSubmitted(false)
-      setActiveSession(null)
-      queueMicrotask(() => {
-        if (document.documentElement.dataset.vtSeq === token) {
-          focusHeading()
         }
-      })
-    }
+      },
+      onFinish: () => {
+        if (boundToken) releaseVtNodes(vtNodes, boundToken)
+        focusMainHeading()
+      }
+    })
 
     loadPapers()
     loadStatsOverview()

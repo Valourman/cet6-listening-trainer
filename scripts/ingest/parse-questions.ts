@@ -63,6 +63,11 @@ const STEM_OR_DIRECTION_TAIL = new RegExp(
  */
 export function cleanOptionContent(content: string): string {
   let cleaned = content.replace(STEM_OR_DIRECTION_TAIL, '').trimEnd()
+  // 截断误粘连的听力原文/题序正文（如 `...charity. 1 In less than a month...`）
+  const tailLeak = /^(.{2,160}?[.?!])\s+1\s+[A-Z]/.exec(cleaned)
+  if (tailLeak) {
+    cleaned = tailLeak[1].trim()
+  }
   return cleaned
 }
 

@@ -1,5 +1,16 @@
-import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+  type Ref,
+  type TransitionEvent
+} from 'react'
 import { cn } from '../../lib/cn'
+import { prefersReducedMotion } from '../../lib/view-transition'
 import {
   AlertCircleIcon,
   AlertTriangleIcon,
@@ -439,7 +450,7 @@ export function Kbd({
 }
 
 /* ============================================================================
- * Segmented
+ * Segmented（带滑动选中底托，首帧静默定位、后续平滑跟随）
  * ============================================================================ */
 
 /** 通用分段控件：浅凹容器 + 按钮，选中态用表面底色 + 强调色 */
@@ -467,38 +478,196 @@ export function Segmented<T extends string | number>({
   'aria-label'?: string
   className?: string
 }): React.JSX.Element {
+  const innerRef = useRef<HTMLDivElement | null>(null)
+  const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const [indicator, setIndicator] = useState<{
+    left: number
+    top: number
+    width: number
+    height: number
+  } | null>(null)
+  const [ready, setReady] = useState(false)
+
+  const activeKey = String(value)
+
+  const syncIndicator = useCallback(() => {
+    const activeEl = itemRefs.current.get(activeKey)
+    if (!activeEl || activeEl.offsetWidth === 0 || activeEl.offsetHeight === 0) {
+      setIndicator(null)
+      return
+    }
+    const next = {
+      left: activeEl.offsetLeft,
+      top: activeEl.offsetTop,
+      width: activeEl.offsetWidth,
+      height: activeEl.offsetHeight
+    }
+    setIndicator((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.width === next.width &&
+      prev.height === next.height
+        ? prev
+        : next
+    )
+  }, [activeKey])
+
+  useLayoutEffect(() => {
+    syncIndicator()
+  }, [syncIndicator, options, size, fullWidth])
+
+  useEffect(() => {
+    if (!indicator || ready) return
+    const raf = requestAnimationFrame(() => setReady(true))
+    return () => cancelAnimationFrame(raf)
+  }, [indicator, ready])
+
+  useEffect(() => {
+    const inner = innerRef.current
+    if (!inner || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      syncIndicator()
+    })
+    ro.observe(inner)
+    const activeEl = itemRefs.current.get(activeKey)
+    if (activeEl) ro.observe(activeEl)
+    return () => ro.disconnect()
+  }, [activeKey, syncIndicator])
+
   return (
     <div
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex flex-wrap items-center gap-0.5 rounded-ctl border border-line bg-surface-sunken p-0.5',
+        'inline-flex rounded-ctl border border-line bg-surface-sunken p-0.5',
         fullWidth && 'flex w-full',
         className
       )}
     >
-      {options.map((option) => {
-        const active = option.value === value
-        return (
-          <button
-            key={String(option.value)}
-            type="button"
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
-            aria-pressed={active}
-            className={cn(
-              'min-h-6 select-none rounded-sm transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
-              size === 'sm' ? 'px-2 py-0.5 text-caption leading-5' : 'px-2.5 py-1 text-fine leading-5',
-              fullWidth && 'flex-1 text-center',
-              active
-                ? 'border border-line bg-surface font-medium text-accent shadow-sm'
-                : 'border border-transparent text-ink-3 hover:text-ink'
-            )}
-          >
-            {option.label}
-          </button>
-        )
-      })}
+      <div
+        ref={innerRef}
+        className={cn('relative flex flex-wrap items-center gap-0.5', fullWidth && 'w-full')}
+      >
+        {indicator && (
+          <span
+            aria-hidden="true"
+            data-ready={ready ? 'true' : undefined}
+            className="ui-segmented-indicator"
+            style={{
+              width: indicator.width,
+              height: indicator.height,
+              transform: `translate3d(${indicator.left}px, ${indicator.top}px, 0)`
+            }}
+          />
+        )}
+        {options.map((option) => {
+          const key = String(option.value)
+          const active = option.value === value
+          return (
+            <button
+              key={key}
+              ref={(el) => {
+                if (el) itemRefs.current.set(key, el)
+                else itemRefs.current.delete(key)
+              }}
+              type="button"
+              disabled={disabled}
+              onClick={() => onChange(option.value)}
+              aria-pressed={active}
+              className={cn(
+                'relative z-10 min-h-6 select-none rounded-sm border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50',
+                size === 'sm'
+                  ? 'px-2 py-0.5 text-caption leading-5'
+                  : 'px-2.5 py-1 text-fine leading-5',
+                fullWidth && 'flex-1 text-center',
+                active
+                  ? indicator
+                    ? 'border-transparent font-medium text-accent'
+                    : 'border-line bg-surface font-medium text-accent shadow-sm'
+                  : 'border-transparent text-ink-3 hover:text-ink'
+              )}
+            >
+              {option.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/* ============================================================================
+ * Collapsible（基于 CSS Grid 0fr -> 1fr 的丝滑展开收起原语）
+ * ============================================================================ */
+
+export function Collapsible({
+  open,
+  unmountOnClose = false,
+  className,
+  innerClassName,
+  children
+}: {
+  open: boolean
+  unmountOnClose?: boolean
+  className?: string
+  innerClassName?: string
+  children: ReactNode
+}): React.JSX.Element | null {
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const [mounted, setMounted] = useState(open)
+  const [visualOpen, setVisualOpen] = useState(open)
+
+  useEffect(() => {
+    if (!unmountOnClose) {
+      setMounted(true)
+      setVisualOpen(open)
+      return
+    }
+
+    if (prefersReducedMotion()) {
+      setMounted(open)
+      setVisualOpen(open)
+      return
+    }
+
+    if (open) {
+      setMounted(true)
+      const raf = requestAnimationFrame(() => {
+        setVisualOpen(true)
+      })
+      return () => cancelAnimationFrame(raf)
+    }
+
+    setVisualOpen(false)
+    const fallbackTimer = window.setTimeout(() => {
+      setMounted(false)
+    }, 260)
+    return () => window.clearTimeout(fallbackTimer)
+  }, [open, unmountOnClose])
+
+  if (unmountOnClose && !mounted) return null
+
+  const handleTransitionEnd = (e: TransitionEvent<HTMLDivElement>): void => {
+    if (
+      unmountOnClose &&
+      !open &&
+      e.target === rootRef.current &&
+      e.propertyName === 'grid-template-rows'
+    ) {
+      setMounted(false)
+    }
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      data-open={visualOpen ? 'true' : 'false'}
+      aria-hidden={!visualOpen || undefined}
+      onTransitionEnd={handleTransitionEnd}
+      className={cn('ui-collapsible', className)}
+    >
+      <div className={cn('ui-collapsible-inner', innerClassName)}>{children}</div>
     </div>
   )
 }
@@ -738,9 +907,16 @@ export function ProgressRing({
   const pct = Math.round(ratio * 100)
   const displayValue = valueText ?? `${pct}%`
 
+  const [painted, setPainted] = useState(() => prefersReducedMotion())
+  useEffect(() => {
+    if (painted) return
+    const raf = requestAnimationFrame(() => setPainted(true))
+    return () => cancelAnimationFrame(raf)
+  }, [painted])
+
   const radius = (px - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
-  const dashOffset = circumference * (1 - ratio)
+  const dashOffset = circumference * (1 - (painted ? ratio : 0))
 
   return (
     <div

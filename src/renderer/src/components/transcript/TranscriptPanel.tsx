@@ -112,6 +112,7 @@ export default function TranscriptPanel({
 
   const [lookupTarget, setLookupTarget] = useState<{
     word: string
+    sourceContext?: string
     anchorRect: AnchorRect
   } | null>(null)
 
@@ -349,15 +350,22 @@ export default function TranscriptPanel({
     if (isHidden) return
     const sel = window.getSelection()
     if (!sel || sel.isCollapsed) return
-    const text = sel.toString().trim()
-    if (/^[a-zA-Z'-]{2,35}$/.test(text)) {
+    const text = sel.toString().trim().replace(/\s+/g, ' ')
+    const wordCount = text.split(' ').length
+    if (wordCount <= 4 && /^[a-zA-Z][a-zA-Z'’\- ]{0,48}[a-zA-Z]$/.test(text)) {
       try {
         const range = sel.getRangeAt(0)
         const rect = range.getBoundingClientRect()
         if (rect.width === 0 && rect.height === 0) return
+        const rowEl =
+          sel.anchorNode instanceof Element
+            ? sel.anchorNode.closest('[data-transcript-text]')
+            : sel.anchorNode?.parentElement?.closest('[data-transcript-text]')
+        const sourceContext = rowEl?.getAttribute('data-transcript-text') || undefined
         suppressClickSeekUntilRef.current = performance.now() + 100
         setLookupTarget({
           word: text,
+          sourceContext,
           anchorRect: {
             left: rect.left,
             top: rect.top,
@@ -634,6 +642,7 @@ export default function TranscriptPanel({
                           >
                             <p
                               lang="en"
+                              data-transcript-text={cleanText}
                               className={cn(
                                 'selectable text-reading leading-[1.68] tracking-[0.005em]',
                                 active
@@ -677,6 +686,7 @@ export default function TranscriptPanel({
           key={`${lookupTarget.word}-${Math.round(lookupTarget.anchorRect.left)}-${Math.round(lookupTarget.anchorRect.top)}`}
           word={lookupTarget.word}
           anchorRect={lookupTarget.anchorRect}
+          sourceContext={lookupTarget.sourceContext}
           onClose={() =>
             setLookupTarget((curr) => (curr === lookupTarget ? null : curr))
           }

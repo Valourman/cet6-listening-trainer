@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { EChartsOption } from 'echarts'
 import type { StatsOverview, StatsRange } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
@@ -70,25 +70,29 @@ function StatCard({
   index,
   label,
   value,
-  suffix
+  suffix,
+  staggerIndex = 0
 }: {
   index: string
   label: string
   value: string | number
   suffix?: string
+  staggerIndex?: number
 }): React.JSX.Element {
   return (
-    <Surface elevation="raised" padding="md">
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-micro tracking-wider text-ink-3 uppercase">
-          {index} · {label}
-        </span>
-      </div>
-      <div className="tnum mt-2 font-display text-display leading-none text-ink">
-        {value}
-        {suffix && <span className="ml-1.5 font-sans text-title font-normal text-ink-3">{suffix}</span>}
-      </div>
-    </Surface>
+    <div className="rise-stagger" style={{ '--stagger-i': staggerIndex } as CSSProperties}>
+      <Surface elevation="raised" padding="md">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-micro tracking-wider text-ink-3 uppercase">
+            {index} · {label}
+          </span>
+        </div>
+        <div className="tnum mt-2 font-display text-display leading-none text-ink">
+          {value}
+          {suffix && <span className="ml-1.5 font-sans text-title font-normal text-ink-3">{suffix}</span>}
+        </div>
+      </Surface>
+    </div>
   )
 }
 
@@ -97,30 +101,34 @@ function ChartCard({
   title,
   insight,
   empty,
-  option
+  option,
+  staggerIndex = 0
 }: {
   index: string
   title: string
   insight: string
   empty: boolean
   option: EChartsOption | null
+  staggerIndex?: number
 }): React.JSX.Element {
   return (
-    <Surface elevation="raised" padding="md" className="flex flex-col">
-      <SectionLabel index={index} ruled className="mb-2">
-        {title}
-      </SectionLabel>
-      {empty || !option ? (
-        <div className="flex h-72 min-h-72 items-center justify-center text-fine text-ink-3">
-          暂无足够数据
-        </div>
-      ) : (
-        <Chart option={option} className="h-72 min-h-72" />
-      )}
-      <p className="mt-3 border-t border-line pt-2.5 text-fine leading-relaxed text-ink-2">
-        {insight}
-      </p>
-    </Surface>
+    <div className="rise-stagger flex" style={{ '--stagger-i': staggerIndex } as CSSProperties}>
+      <Surface elevation="raised" padding="md" className="flex w-full flex-col">
+        <SectionLabel index={index} ruled className="mb-2">
+          {title}
+        </SectionLabel>
+        {empty || !option ? (
+          <div className="flex h-72 min-h-72 items-center justify-center text-fine text-ink-3">
+            暂无足够数据
+          </div>
+        ) : (
+          <Chart option={option} className="h-72 min-h-72" />
+        )}
+        <p className="mt-3 border-t border-line pt-2.5 text-fine leading-relaxed text-ink-2">
+          {insight}
+        </p>
+      </Surface>
+    </div>
   )
 }
 
@@ -240,9 +248,9 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
         {data && insights && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <StatCard index="01" label="总作答次数" value={data.totalAttempts} suffix="次" />
-              <StatCard index="02" label="总学习时长" value={studyTime(data.totalStudyMs)} />
-              <StatCard index="03" label="连续学习天数" value={data.streakDays} suffix="天" />
+              <StatCard index="01" label="总作答次数" value={data.totalAttempts} suffix="次" staggerIndex={0} />
+              <StatCard index="02" label="总学习时长" value={studyTime(data.totalStudyMs)} staggerIndex={1} />
+              <StatCard index="03" label="连续学习天数" value={data.streakDays} suffix="天" staggerIndex={2} />
             </div>
 
             <div className="flex items-start gap-2.5 rounded-ctl border border-line bg-surface px-4 py-3 text-fine leading-relaxed text-ink-2">
@@ -273,6 +281,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
                 insight={insights.trend}
                 empty={trendEmpty}
                 option={options.trend}
+                staggerIndex={2}
               />
               <ChartCard
                 index="02"
@@ -280,6 +289,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
                 insight={insights.section}
                 empty={sectionEmpty}
                 option={options.section}
+                staggerIndex={3}
               />
               <ChartCard
                 index="03"
@@ -287,6 +297,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
                 insight={insights.type}
                 empty={typeEmpty}
                 option={options.type}
+                staggerIndex={4}
               />
               <ChartCard
                 index="04"
@@ -294,6 +305,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
                 insight={insights.activity}
                 empty={trendEmpty}
                 option={options.activity}
+                staggerIndex={5}
               />
             </div>
 
@@ -306,7 +318,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
               ) : (
                 <>
                   <div className="space-y-2.5">
-                    {data!.wrongByTag.map((t) => {
+                    {data!.wrongByTag.map((t, idx) => {
                       const sharePct =
                         totalTagFreq > 0 ? Math.round((t.count / totalTagFreq) * 100) : 0
                       return (
@@ -316,8 +328,11 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
                           </span>
                           <div className="h-2 flex-1 overflow-hidden rounded-pill bg-surface-sunken">
                             <div
-                              className="h-full rounded-pill bg-accent"
-                              style={{ width: `${(t.count / maxTag) * 100}%` }}
+                              className="ui-progress-fill h-full rounded-pill bg-accent"
+                              style={{
+                                width: `${(t.count / maxTag) * 100}%`,
+                                animationDelay: reduceMotion ? undefined : `${idx * 55}ms`
+                              }}
                             />
                           </div>
                           <span className="tnum w-20 shrink-0 text-right font-mono text-caption text-ink-3">

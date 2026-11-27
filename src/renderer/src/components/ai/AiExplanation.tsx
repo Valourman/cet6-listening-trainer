@@ -70,7 +70,7 @@ export default function AiExplanation({
     }
   }, [questionId, cleanupStream])
 
-  const startAnalysis = async (): Promise<void> => {
+  const startAnalysis = async (forceRefresh = false): Promise<void> => {
     cleanupStream()
     if (activeReqIdRef.current) {
       const prevId = activeReqIdRef.current
@@ -106,7 +106,7 @@ export default function AiExplanation({
     })
 
     try {
-      const res = await call(() => window.api.ai.explainQuestion(questionId, reqId))
+      const res = await call(() => window.api.ai.explainQuestion(questionId, reqId, forceRefresh))
       if (!mountedRef.current || activeReqIdRef.current !== reqId) return
       if (res.cached && res.cachedContent) {
         activeReqIdRef.current = null
@@ -203,7 +203,7 @@ export default function AiExplanation({
                 variant="ghost"
                 size="sm"
                 leftIcon={<RefreshIcon size="xs" />}
-                onClick={() => void startAnalysis()}
+                onClick={() => void startAnalysis(true)}
               >
                 重新解析
               </Button>

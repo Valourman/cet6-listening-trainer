@@ -14,6 +14,7 @@ import {
   Surface
 } from '../ui'
 import AiExplanation from '../ai/AiExplanation'
+import LookupableText from '../vocab/LookupableText'
 import { Segmented, type SegmentedOption } from './Segmented'
 import { deriveWrongItemMeta } from './derive'
 import type { WrongBookPatchInput } from './m4-api'
@@ -193,15 +194,12 @@ export function WrongItemCard({
       {/* 第 2 层：主阅读区（出版物级英文排版：题干 > 选项） */}
       <div className="border-b border-line px-4 py-4">
         {item.stem ? (
-          <p
-            lang="en"
-            className="selectable max-w-[68ch] text-reading leading-[1.68] text-ink"
-          >
-            {item.stem}
+          <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
+            <LookupableText text={item.stem} questionId={item.questionId} clickLookup />
           </p>
         ) : (
           <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
-            本题题干在音频中朗读，试卷仅展示选项
+            本题题干在音频中朗读，试卷仅展示选项（点击或划选英文即可查词）
           </p>
         )}
 
@@ -228,15 +226,15 @@ export function WrongItemCard({
                 >
                   {isAnswer ? <CheckIcon size="xs" /> : o.label}
                 </span>
-                <span
-                  lang="en"
+                <LookupableText
+                  text={o.content}
+                  questionId={item.questionId}
+                  clickLookup
                   className={cn(
-                    'selectable min-w-0 flex-1 text-reading leading-[1.68]',
+                    'min-w-0 flex-1 text-reading leading-[1.68]',
                     isAnswer ? 'font-medium text-ok' : 'text-ink-2'
                   )}
-                >
-                  {o.content}
-                </span>
+                />
               </li>
             )
           })}
@@ -246,7 +244,7 @@ export function WrongItemCard({
       {/* 第 3 层：答案对比与出处定位条 */}
       <div className="border-b border-line bg-surface-sunken/40 px-4 py-3">
         {showAnswer ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="rise-subtle flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               <div className="flex items-center gap-2">
                 <span className="text-caption text-ink-3">正确答案</span>

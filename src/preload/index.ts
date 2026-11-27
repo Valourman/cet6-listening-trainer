@@ -4,6 +4,7 @@ import type {
   AiAnalyzeTranscriptInput,
   AiConfigInput,
   AiExplainResult,
+  AiPreviewOptionsInput,
   AiPublicConfig,
   AiStreamChunk,
   AiStreamDone,
@@ -12,11 +13,13 @@ import type {
   AttemptResult,
   MasteredLevel,
   PaperDetail,
+  PaperOptionScanResult,
   PaperSummary,
   StatsOverview,
   StatsRange,
   SubmitAnswer,
   VocabAddInput,
+  VocabBatchAddResult,
   VocabItem,
   VocabLookupResult,
   VocabQuery,
@@ -81,14 +84,23 @@ const api = {
     update: (
       questionId: number,
       patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
-    ): Promise<void> => ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE, { questionId, patch })
+    ): Promise<void> => ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE, { questionId, patch }),
+    addBatch: (
+      questionIds: number[],
+      defaultTag?: string
+    ): Promise<{ added: number; total: number }> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_ADD_BATCH, { questionIds, defaultTag })
   },
 
   vocab: {
     add: (input: VocabAddInput): Promise<number> => ipcRenderer.invoke(IPC.VOCAB_ADD, input),
+    addBatch: (items: VocabAddInput[]): Promise<VocabBatchAddResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_ADD_BATCH, { items }),
     list: (q?: VocabQuery): Promise<VocabItem[]> => ipcRenderer.invoke(IPC.VOCAB_LIST, q ?? {}),
     lookup: (word: string): Promise<VocabLookupResult> =>
       ipcRenderer.invoke(IPC.VOCAB_LOOKUP, { word }),
+    scanOptions: (paperId: number): Promise<PaperOptionScanResult> =>
+      ipcRenderer.invoke(IPC.VOCAB_SCAN_OPTIONS, { paperId }),
     review: (input: VocabReviewInput): Promise<VocabItem> =>
       ipcRenderer.invoke(IPC.VOCAB_REVIEW, input),
     delete: (id: number): Promise<void> => ipcRenderer.invoke(IPC.VOCAB_DELETE, { id })
@@ -133,13 +145,25 @@ const api = {
   },
 
   ai: {
-    explainQuestion: (questionId: number, requestId?: string): Promise<AiExplainResult> => {
+    explainQuestion: (
+      questionId: number,
+      requestId?: string,
+      forceRefresh?: boolean
+    ): Promise<AiExplainResult> => {
       const reqId = requestId || `q_${questionId}_${Date.now()}`
-      return ipcRenderer.invoke(IPC.AI_EXPLAIN_QUESTION, { questionId, requestId: reqId })
+      return ipcRenderer.invoke(IPC.AI_EXPLAIN_QUESTION, {
+        questionId,
+        requestId: reqId,
+        forceRefresh
+      })
     },
     analyzeTranscript: (input: AiAnalyzeTranscriptInput): Promise<AiExplainResult> => {
       const reqId = input.requestId || `t_${input.paperId}_${input.section}_${Date.now()}`
       return ipcRenderer.invoke(IPC.AI_ANALYZE_TRANSCRIPT, { ...input, requestId: reqId })
+    },
+    previewOptions: (input: AiPreviewOptionsInput): Promise<AiExplainResult> => {
+      const reqId = input.requestId || `opt_${input.paperId}_${input.section}_${Date.now()}`
+      return ipcRenderer.invoke(IPC.AI_PREVIEW_OPTIONS, { ...input, requestId: reqId })
     },
     abort: (requestId: string): Promise<void> => ipcRenderer.invoke(IPC.AI_ABORT, { requestId }),
     onChunk: (callback: (payload: AiStreamChunk) => void): (() => void) => {

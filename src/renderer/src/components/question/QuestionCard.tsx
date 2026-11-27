@@ -1,10 +1,11 @@
 import { useEffect } from 'react'
-import type { OptionLabel, QuestionDetail } from '@shared/types/domain'
+import type { OptionLabel, QuestionDetail, QuestionOptionFocus } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
 import { useSettingsStore } from '../../stores/settings.store'
-import { Badge, Button, FlagIcon, IconButton, Kbd, Surface } from '../ui'
+import { Badge, BookOpenIcon, Button, FlagIcon, IconButton, Kbd, SparklesIcon, Surface } from '../ui'
 import { cn } from '../../lib/cn'
 import { hasOpenModal, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 
 interface QuestionCardProps {
   question: QuestionDetail
@@ -17,6 +18,11 @@ interface QuestionCardProps {
   onNext: () => void
   /** 是否强制隐藏题干（模考模式） */
   forceHideStem?: boolean
+  /** 是否允许选项辅助（非模考模式） */
+  allowOptionAid?: boolean
+  questionFocus?: QuestionOptionFocus
+  onOpenVocabScan?: () => void
+  onOpenAiPreview?: () => void
 }
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
@@ -47,12 +53,20 @@ export default function QuestionCard({
   onToggleFlag,
   onPrev,
   onNext,
-  forceHideStem = false
+  forceHideStem = false,
+  allowOptionAid = false,
+  questionFocus,
+  onOpenVocabScan,
+  onOpenAiPreview
 }: QuestionCardProps): React.JSX.Element {
   const selected = record?.selectedLabel ?? null
   const flagged = record?.flagged ?? false
 
   const hideStemSetting = useSettingsStore((state) => state.hideStem)
+  const highlightOptionFocus = useSettingsStore((state) => state.highlightOptionFocus)
+  const setHighlightOptionFocus = useSettingsStore((state) => state.setHighlightOptionFocus)
+  const clickWordLookup = useSettingsStore((state) => state.clickWordLookup)
+  const setClickWordLookup = useSettingsStore((state) => state.setClickWordLookup)
   const isStemHidden = forceHideStem || hideStemSetting
 
   useEffect(() => {
@@ -88,7 +102,7 @@ export default function QuestionCard({
 
   return (
     <Surface elevation="raised" padding="none">
-      <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line px-5 py-3.5">
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">
             <span className="font-display text-display leading-none text-ink tnum">
@@ -98,21 +112,66 @@ export default function QuestionCard({
               / {total} · {typeInfo.code}
             </span>
           </div>
-          <div className="mt-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Badge tone={typeInfo.tone}>{typeInfo.label}</Badge>
           </div>
         </div>
 
-        <IconButton
-          label={flagged ? '取消标记本题' : '标记本题，稍后回看'}
-          active={flagged}
-          variant="outline"
-          size="sm"
-          onClick={onToggleFlag}
-          className={cn('shrink-0', flagged && 'border-warn/40 bg-warn-soft text-warn')}
-        >
-          <FlagIcon filled={flagged} size="sm" />
-        </IconButton>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {allowOptionAid && (
+            <>
+              <Button
+                size="xs"
+                variant={highlightOptionFocus ? 'primary' : 'subtle'}
+                aria-pressed={highlightOptionFocus}
+                onClick={() => setHighlightOptionFocus(!highlightOptionFocus)}
+                title="淡化同题共有骨架，突出差异焦点词"
+              >
+                差异词
+              </Button>
+              <Button
+                size="xs"
+                variant={clickWordLookup ? 'primary' : 'subtle'}
+                aria-pressed={clickWordLookup}
+                onClick={() => setClickWordLookup(!clickWordLookup)}
+                title="点击或划选选项单词即可查词"
+              >
+                点词查
+              </Button>
+              {onOpenVocabScan && (
+                <IconButton
+                  label="听前生词扫盲卡"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenVocabScan}
+                >
+                  <BookOpenIcon size="sm" />
+                </IconButton>
+              )}
+              {onOpenAiPreview && (
+                <IconButton
+                  label="本节 AI 选项速通"
+                  variant="outline"
+                  size="sm"
+                  onClick={onOpenAiPreview}
+                >
+                  <SparklesIcon size="sm" />
+                </IconButton>
+              )}
+            </>
+          )}
+
+          <IconButton
+            label={flagged ? '取消标记本题' : '标记本题，稍后回看'}
+            active={flagged}
+            variant="outline"
+            size="sm"
+            onClick={onToggleFlag}
+            className={cn('shrink-0', flagged && 'border-warn/40 bg-warn-soft text-warn')}
+          >
+            <FlagIcon filled={flagged} size="sm" />
+          </IconButton>
+        </div>
       </div>
 
       <div className="px-5 py-4">
@@ -123,11 +182,13 @@ export default function QuestionCard({
               : '考场真题模拟：题干在音频中朗读（已开启隐藏）'}
           </p>
         ) : question.stem ? (
-          <p
-            lang="en"
-            className="selectable max-w-[68ch] text-reading leading-[1.68] text-ink"
-          >
-            {question.stem}
+          <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
+            <LookupableText
+              text={question.stem}
+              questionId={question.id}
+              disabled={!allowOptionAid}
+              clickLookup={clickWordLookup}
+            />
           </p>
         ) : (
           <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
@@ -135,20 +196,33 @@ export default function QuestionCard({
           </p>
         )}
 
-        <ul className="mt-3.5 space-y-2">
+        <ul role="radiogroup" aria-label={`第 ${question.qNo} 题选项`} className="mt-3.5 space-y-2">
           {question.options.map((option) => {
             const isSelected = selected === option.label
             const label = OPTION_LABELS.find((item) => item === option.label)
+            const handleChoose = (): void => {
+              const selText = window.getSelection()?.toString().trim()
+              if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
+                return
+              }
+              if (label) onSelect(label)
+            }
+
             return (
               <li key={option.label}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (label) onSelect(label)
+                <div
+                  role="radio"
+                  tabIndex={0}
+                  aria-checked={isSelected}
+                  onClick={handleChoose}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      if (label) onSelect(label)
+                    }
                   }}
-                  aria-pressed={isSelected}
                   className={cn(
-                    'flex min-h-11 w-full items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
+                    'flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
                     isSelected
                       ? 'border-accent bg-accent-soft text-ink'
                       : 'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink'
@@ -164,16 +238,20 @@ export default function QuestionCard({
                   >
                     {option.label}
                   </span>
-                  <span
-                    lang="en"
+                  <LookupableText
+                    text={option.content}
+                    questionId={question.id}
+                    disabled={!allowOptionAid}
+                    clickLookup={clickWordLookup}
+                    highlightFocus={highlightOptionFocus}
+                    focusWords={questionFocus?.focusByLabel[option.label]}
+                    sharedWords={questionFocus?.sharedTokens}
                     className={cn(
-                      'selectable max-w-[68ch] text-reading leading-[1.68]',
+                      'max-w-[68ch] flex-1 text-reading leading-[1.68]',
                       isSelected ? 'font-medium text-ink' : 'text-ink-2'
                     )}
-                  >
-                    {option.content}
-                  </span>
-                </button>
+                  />
+                </div>
               </li>
             )
           })}

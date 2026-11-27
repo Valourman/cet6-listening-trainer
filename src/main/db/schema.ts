@@ -197,6 +197,7 @@ export const vocab = sqliteTable(
     sourceQuestionId: integer('source_question_id').references(() => questions.id, {
       onDelete: 'set null'
     }),
+    sourceContext: text('source_context'),
     srsEase: real('srs_ease').notNull().default(2.5),
     srsIntervalDays: integer('srs_interval_days').notNull().default(0),
     srsReps: integer('srs_reps').notNull().default(0),

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { VocabItem, VocabQuery } from '@shared/types/domain'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import type { VocabItem, VocabLookupResult, VocabQuery } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import { runViewTransition } from '../lib/view-transition'
 import { ContentContainer, PageHeader, PageLoadingState } from '../components/layout'
 import {
   ArrowLeftIcon,
@@ -10,6 +11,7 @@ import {
   BookOpenIcon,
   Button,
   CheckCircleIcon,
+  Collapsible,
   Dialog,
   EmptyState,
   IconButton,
@@ -150,6 +152,13 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [pendingDeleteItem, setPendingDeleteItem] = useState<VocabItem | null>(null)
   const [deleting, setDeleting] = useState(false)
 
+  /** 顶部快捷查词与手动加词 */
+  const [quickQuery, setQuickQuery] = useState('')
+  const [quickLoading, setQuickLoading] = useState(false)
+  const [quickResult, setQuickResult] = useState<VocabLookupResult | null>(null)
+  const [quickCustomDef, setQuickCustomDef] = useState('')
+  const [quickAdding, setQuickAdding] = useState(false)
+
   const loadSeqRef = useRef(0)
 
   useEffect(() => {
@@ -212,13 +221,72 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     }
   }
 
+  const handleQuickLookup = async (): Promise<void> => {
+    const q = quickQuery.trim()
+    if (!q || quickLoading) return
+    setQuickLoading(true)
+    try {
+      const res = await call(() => window.api.vocab.lookup(q))
+      setQuickResult(res)
+      setQuickCustomDef(res.definition || '')
+    } catch (e) {
+      toast.error(`查词失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setQuickLoading(false)
+    }
+  }
+
+  const handleQuickAdd = async (): Promise<void> => {
+    if (!quickResult || quickAdding) return
+    const targetWord = quickResult.found ? quickResult.word : quickResult.word || quickQuery.trim()
+    const def = (quickCustomDef || quickResult.definition || '').trim()
+    if (!targetWord || !def) {
+      toast.error('请先填写中文释义再加入生词本')
+      return
+    }
+    setQuickAdding(true)
+    try {
+      await call(() =>
+        window.api.vocab.add({
+          word: targetWord,
+          phonetic: quickResult.phonetic,
+          definition: def
+        })
+      )
+      toast.success(`已将 "${targetWord}" 加入生词本`)
+      setQuickQuery('')
+      setQuickResult(null)
+      setQuickCustomDef('')
+      loadWords()
+    } catch (e) {
+      toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setQuickAdding(false)
+    }
+  }
+
   const startReview = (queue: VocabItem[]): void => {
     if (queue.length === 0) return
-    setReviewQueue(queue)
-    setReviewIndex(0)
-    setIsFlipped(false)
-    setRatingSubmitting(false)
-    setReviewing(true)
+    runViewTransition({
+      kind: 'push',
+      update: () => {
+        setReviewQueue(queue)
+        setReviewIndex(0)
+        setIsFlipped(false)
+        setRatingSubmitting(false)
+        setReviewing(true)
+      }
+    })
+  }
+
+  const exitReview = (): void => {
+    runViewTransition({
+      kind: 'pop',
+      update: () => {
+        setReviewing(false)
+      }
+    })
+    loadWords()
   }
 
   const handleReviewRating = useCallback(
@@ -291,10 +359,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
               variant="subtle"
               size="sm"
               leftIcon={<ArrowLeftIcon size="sm" />}
-              onClick={() => {
-                setReviewing(false)
-                loadWords()
-              }}
+              onClick={exitReview}
             >
               退出复习
             </Button>
@@ -305,9 +370,9 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           <Surface
             elevation="raised"
             padding="lg"
-            className="flex min-h-96 flex-col items-center justify-center py-12 text-center"
+            className="rise-subtle flex min-h-96 flex-col items-center justify-center py-12 text-center"
           >
-            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-pill border border-ok/30 bg-ok-soft text-ok">
+            <div className="pop-in mb-4 flex h-14 w-14 items-center justify-center rounded-pill border border-ok/30 bg-ok-soft text-ok">
               <CheckCircleIcon size="lg" />
             </div>
             <h2 className="text-heading font-semibold text-ink">本轮复习已圆满完成</h2>
@@ -315,13 +380,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
               SM-2 算法已为您重新计算并更新了每个单词的复习周期，下次到期时将自动提醒。
             </p>
             <div className="mt-6 flex gap-3">
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setReviewing(false)
-                  loadWords()
-                }}
-              >
+              <Button variant="primary" onClick={exitReview}>
                 返回生词列表
               </Button>
             </div>
@@ -330,11 +389,11 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           currentCard &&
           mastery && (
             <Surface
-              key={currentCard.id}
               elevation="raised"
               padding="lg"
               className="flex min-h-96 flex-col justify-between text-center"
             >
+              <div key={currentCard.id} className="card-slide-in flex flex-1 flex-col justify-between">
               {/* 卡片正面：词头、音标、熟练度可视化 */}
               <div className="w-full space-y-3">
                 <div className="flex items-center justify-between gap-2 text-caption text-ink-3">
@@ -393,6 +452,14 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                   <p className="selectable whitespace-pre-wrap text-title leading-relaxed font-medium text-ink">
                     {currentCard.definition}
                   </p>
+                  {currentCard.sourceContext && (
+                    <p
+                      lang="en"
+                      className="selectable mt-3 rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3"
+                    >
+                      来源语境：{currentCard.sourceContext}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div className="my-10 flex flex-col items-center gap-2.5">
@@ -411,7 +478,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
               {/* SM-2 评分操作栏 */}
               {isFlipped && (
-                <div className="mt-auto w-full border-t border-line pt-5">
+                <div className="rise-subtle mt-auto w-full border-t border-line pt-5">
                   <p className="mb-3 text-fine text-ink-3">
                     请根据回忆难度评分（支持键盘 <Kbd>0</Kbd>–<Kbd>5</Kbd>）：
                   </p>
@@ -423,7 +490,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                         disabled={ratingSubmitting}
                         onClick={() => void handleReviewRating(r.rating)}
                         className={cn(
-                          'flex min-h-14 flex-col items-center justify-center rounded-ctl border px-1.5 py-2 transition-colors disabled:opacity-50',
+                          'flex min-h-14 flex-col items-center justify-center rounded-ctl border px-1.5 py-2 transition-[transform,color,background-color,border-color] duration-150 motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.97] disabled:opacity-50',
                           r.cls
                         )}
                       >
@@ -434,6 +501,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                   </div>
                 </div>
               )}
+              </div>
             </Surface>
           )
         )}
@@ -449,7 +517,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       <PageHeader
         eyebrow="05 · VOCABULARY"
         title="我的生词本"
-        description="在真题听力原文中选中任意单词即可快速查词与加词，系统采用 SM-2 算法科学安排复习。"
+        description="在真题选项、听力原文或听前扫盲卡中选中单词即可快速查词与批量收录，系统采用 SM-2 算法科学安排复习。"
         aside={items ? `${items.length} 词` : undefined}
         actions={
           items && items.length > 0 ? (
@@ -466,6 +534,91 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       />
 
       <div className="space-y-6">
+        {/* 快捷查词 / 手动收录栏 */}
+        <Surface elevation="flat" padding="sm" className="space-y-3 border-line bg-surface-sunken/50">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              size="sm"
+              aria-label="快捷查词并加入生词本"
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleQuickLookup()
+              }}
+              placeholder="输入英文单词或短语（如 cut down on），回车查词并加入生词本…"
+              leftIcon={<SearchIcon size="sm" />}
+              containerClassName="min-w-64 flex-1"
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              loading={quickLoading}
+              disabled={!quickQuery.trim() || quickLoading}
+              onClick={() => void handleQuickLookup()}
+            >
+              查词
+            </Button>
+          </div>
+
+          <Collapsible open={quickResult !== null} unmountOnClose>
+            {quickResult && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong lang="en" className="selectable font-serif text-body font-semibold text-ink">
+                    {quickResult.word}
+                  </strong>
+                  {quickResult.phonetic && (
+                    <span className="selectable font-mono text-caption text-ink-3">
+                      {quickResult.phonetic}
+                    </span>
+                  )}
+                  <IconButton
+                    label={`朗读 ${quickResult.word}`}
+                    size="sm"
+                    onClick={() => handlePronounce(quickResult.word)}
+                  >
+                    <VolumeIcon size="xs" />
+                  </IconButton>
+                  {quickResult.matchedFrom && (
+                    <span className="text-micro text-ink-3">
+                      原形：{quickResult.matchedFrom} → {quickResult.word}
+                    </span>
+                  )}
+                </div>
+
+                {quickResult.found ? (
+                  <p className="selectable text-fine text-ink-2">{quickResult.definition}</p>
+                ) : (
+                  <Input
+                    size="sm"
+                    value={quickCustomDef}
+                    onChange={(e) => setQuickCustomDef(e.target.value)}
+                    placeholder="词典未收录，请输入中文释义（如 n. 概念）"
+                    aria-label="自定义中文释义"
+                  />
+                )}
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={quickAdding}
+                  disabled={quickAdding}
+                  onClick={() => void handleQuickAdd()}
+                >
+                  + 加入生词本
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setQuickResult(null)}>
+                  收起
+                </Button>
+              </div>
+            </div>
+            )}
+          </Collapsible>
+        </Surface>
+
         {/* 筛选与搜索栏 */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="生词状态筛选">
@@ -545,15 +698,19 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
         {!loading && items !== null && items.length > 0 && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {items.map((item) => {
+            {items.map((item, idx) => {
               const isDue = item.srsDueAt && new Date(item.srsDueAt).getTime() <= Date.now()
               const mastery = getMasteryInfo(item)
               return (
-                <Surface
+                <div
                   key={item.id}
+                  className="rise-stagger flex"
+                  style={{ '--stagger-i': idx } as CSSProperties}
+                >
+                <Surface
                   elevation="raised"
                   padding="md"
-                  className="flex min-h-32 flex-col justify-between"
+                  className="flex min-h-32 w-full flex-col justify-between transition-[border-color,box-shadow] duration-150 hover:border-line-strong"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
@@ -590,6 +747,15 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     <p className="selectable mt-2 whitespace-pre-wrap text-body leading-relaxed text-ink-2">
                       {item.definition}
                     </p>
+                    {item.sourceContext && (
+                      <p
+                        lang="en"
+                        title={item.sourceContext}
+                        className="selectable mt-2 line-clamp-2 rounded-xs bg-surface-sunken px-2 py-1 text-caption text-ink-3"
+                      >
+                        {item.sourceContext}
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-4 space-y-2 border-t border-line pt-2.5">
@@ -612,6 +778,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     </div>
                   </div>
                 </Surface>
+                </div>
               )
             })}
           </div>

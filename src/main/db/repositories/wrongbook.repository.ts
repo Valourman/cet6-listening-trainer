@@ -17,6 +17,7 @@ import type {
  */
 export interface WrongBookRepository {
   upsert(questionId: number, at: string): void
+  addBatch(questionIds: number[], defaultTag?: string): { added: number; total: number }
   list(q: WrongBookQuery): WrongBookItem[]
   update(
     questionId: number,
@@ -108,6 +109,33 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
   return {
     upsert(questionId: number, at: string): void {
       upsertStmt.run(questionId, at, at)
+    },
+
+    addBatch(questionIds: number[], defaultTag?: string): { added: number; total: number } {
+      const uniqueIds = Array.from(new Set(questionIds.filter((id) => Number.isInteger(id) && id > 0)))
+      if (uniqueIds.length === 0) return { added: 0, total: 0 }
+
+      const now = new Date().toISOString()
+      const cleanTag = defaultTag?.trim().slice(0, 20)
+      const tagsJson = cleanTag ? JSON.stringify([cleanTag]) : null
+      const qExistsStmt = db.prepare(`SELECT 1 AS ok FROM questions WHERE id = ?`)
+      const insertStmt = db.prepare(
+        `INSERT INTO wrong_book (question_id, wrong_count, last_wrong_at, mastered, note, tags, updated_at)
+         VALUES (?, 1, ?, 0, NULL, ?, ?)`
+      )
+
+      let added = 0
+      const tx = db.transaction(() => {
+        for (const qId of uniqueIds) {
+          if (!qExistsStmt.get(qId)) continue
+          if (existsStmt.get(qId)) continue
+          insertStmt.run(qId, now, tagsJson, now)
+          added += 1
+        }
+      })
+      tx()
+
+      return { added, total: uniqueIds.length }
     },
 
     list(q: WrongBookQuery): WrongBookItem[] {
@@ -224,6 +252,7 @@ function repo(): WrongBookRepository {
 
 export const wrongBookRepo: WrongBookRepository = {
   upsert: (questionId, at) => repo().upsert(questionId, at),
+  addBatch: (questionIds, defaultTag) => repo().addBatch(questionIds, defaultTag),
   list: (q) => repo().list(q),
   update: (questionId, patch) => repo().update(questionId, patch)
 }

@@ -47,7 +47,7 @@ function BrandMark(): React.JSX.Element {
   return (
     <span
       aria-hidden="true"
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-surface-sunken text-accent"
+      className="brand-mark flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-surface-sunken text-accent transition-colors duration-150 hover:border-accent/50"
     >
       <svg
         width="16"
@@ -59,10 +59,10 @@ function BrandMark(): React.JSX.Element {
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        <line x1="5" y1="9" x2="5" y2="15" />
-        <line x1="9.5" y1="5" x2="9.5" y2="19" />
-        <line x1="14" y1="8" x2="14" y2="16" />
-        <line x1="18.5" y1="3" x2="18.5" y2="21" />
+        <line className="brand-wave-line" x1="5" y1="9" x2="5" y2="15" />
+        <line className="brand-wave-line" x1="9.5" y1="5" x2="9.5" y2="19" />
+        <line className="brand-wave-line" x1="14" y1="8" x2="14" y2="16" />
+        <line className="brand-wave-line" x1="18.5" y1="3" x2="18.5" y2="21" />
       </svg>
     </span>
   )
@@ -253,7 +253,7 @@ export function AppShell<T extends string = string>({
                   aria-current={isSelected ? 'page' : undefined}
                   aria-label={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'group relative flex min-h-9 w-full items-center rounded-ctl text-fine transition-colors',
+                    'group relative flex min-h-9 w-full items-center rounded-ctl text-fine transition-[transform,color,background-color] duration-150 motion-safe:active:scale-[0.985]',
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-2.5 px-3',
                     isSelected
                       ? 'bg-accent-soft font-medium text-accent'

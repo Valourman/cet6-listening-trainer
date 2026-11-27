@@ -37,6 +37,13 @@ const updateInput = z
   })
   .strict()
 
+const addBatchInput = z
+  .object({
+    questionIds: z.array(z.number().int().positive()).min(1).max(25),
+    defaultTag: z.string().trim().min(1).max(20).optional()
+  })
+  .strict()
+
 function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
   const parsed = schema.safeParse(raw)
   if (!parsed.success) {
@@ -60,6 +67,17 @@ export function registerWrongBookIpc(): void {
     guard(() => {
       const { questionId, patch } = parseOrFail(updateInput, raw, 'questionId 与 patch 不合法')
       wrongBookRepo.update(questionId, patch)
+    })
+  )
+
+  ipcMain.handle(IPC.WRONGBOOK_ADD_BATCH, (_event, raw: unknown) =>
+    guard(() => {
+      const { questionIds, defaultTag } = parseOrFail(
+        addBatchInput,
+        raw,
+        'questionIds 与 defaultTag 不合法'
+      )
+      return wrongBookRepo.addBatch(questionIds, defaultTag)
     })
   )
 }

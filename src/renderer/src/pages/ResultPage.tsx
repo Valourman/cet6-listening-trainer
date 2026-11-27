@@ -1,32 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AttemptResult, SectionCode } from '@shared/types/domain'
+import type { AttemptResult, QuestionDetail, SectionCode } from '@shared/types/domain'
 import { SECTION_TITLES } from '@shared/types/domain'
+import { call } from '../lib/ipc'
 import { formatClock } from '../lib/format'
 import { cn } from '../lib/cn'
+import { prefersReducedMotion } from '../lib/view-transition'
 import {
   AlertCircleIcon,
   ArrowRightIcon,
   Badge,
   Button,
   CheckCircleIcon,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  Collapsible,
   Divider,
   EmptyState,
+  HeadphonesIcon,
   MinusIcon,
   SectionLabel,
   Segmented,
   Surface,
+  toast,
   type SegmentedOption
 } from '../components/ui'
 import { ContentContainer } from '../components/layout'
 import AiExplanation from '../components/ai/AiExplanation'
+import LookupableText from '../components/vocab/LookupableText'
 
 interface ResultPageProps {
   result: AttemptResult
+  questions?: QuestionDetail[]
   /** 试卷标题，如「2023年6月 第1套」 */
   paperLabel: string
   onBack: () => void
+  onReviewInPlayer?: () => void
   onGoWrongBook?: () => void
   onOpenSettings?: () => void
 }
@@ -51,13 +60,6 @@ function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-  )
-}
-
 /**
  * 成绩单页（招牌时刻 #3「成绩单」）。
  *
@@ -66,19 +68,58 @@ function prefersReducedMotion(): boolean {
  */
 export default function ResultPage({
   result,
+  questions,
   paperLabel,
   onBack,
+  onReviewInPlayer,
   onGoWrongBook,
   onOpenSettings
 }: ResultPageProps): React.JSX.Element {
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [detailFilter, setDetailFilter] = useState<DetailFilter>('all')
+  const [addingUnanswered, setAddingUnanswered] = useState(false)
+  const [unansweredAdded, setUnansweredAdded] = useState(false)
   const scoreRef = useRef<HTMLSpanElement | null>(null)
   const reduceMotion = prefersReducedMotion()
 
-  const unanswered = result.items.filter((item) => item.selectedLabel === null).length
+  const questionMap = useMemo(() => {
+    const map = new Map<number, QuestionDetail>()
+    if (questions) {
+      for (const q of questions) map.set(q.id, q)
+    }
+    return map
+  }, [questions])
+
+  const unansweredItems = useMemo(
+    () => result.items.filter((item) => item.selectedLabel === null),
+    [result.items]
+  )
+  const unanswered = unansweredItems.length
   const wrong = result.totalCount - result.correctCount - unanswered
   const issueCount = wrong + unanswered
+
+  const handleAddUnansweredToWrongBook = async (): Promise<void> => {
+    if (unansweredItems.length === 0 || addingUnanswered || unansweredAdded) return
+    setAddingUnanswered(true)
+    try {
+      const res = await call(() =>
+        window.api.wrongbook.addBatch(
+          unansweredItems.map((i) => i.questionId),
+          '词汇'
+        )
+      )
+      setUnansweredAdded(true)
+      toast.success(
+        res.added > 0
+          ? `已将 ${res.added} 道未作答题加入错题本（标为「词汇」）`
+          : '这些未作答题已在错题本中'
+      )
+    } catch (err) {
+      toast.error(`加入错题本失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setAddingUnanswered(false)
+    }
+  }
   const accuracyPct =
     result.totalCount === 0 ? 0 : Math.round((result.correctCount / result.totalCount) * 100)
 
@@ -160,17 +201,30 @@ export default function ResultPage({
             {result.mode === 'mock' ? '全真模考' : '自主练习'}
           </Badge>
 
-          {onGoWrongBook && (
+          {(onReviewInPlayer || onGoWrongBook) && (
             <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                rightIcon={<ArrowRightIcon size="xs" />}
-                onClick={onGoWrongBook}
-                title="前往错题本集中攻克错题"
-              >
-                前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
-              </Button>
+              {onReviewInPlayer && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<HeadphonesIcon size="xs" />}
+                  onClick={onReviewInPlayer}
+                  title="回到原卷对照选项与原文重听精听"
+                >
+                  回原卷精听复盘
+                </Button>
+              )}
+              {onGoWrongBook && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  rightIcon={<ArrowRightIcon size="xs" />}
+                  onClick={onGoWrongBook}
+                  title="前往错题本集中攻克错题"
+                >
+                  前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -299,8 +353,11 @@ export default function ResultPage({
 
                         <div className="h-1.5 overflow-hidden rounded-pill bg-surface-sunken">
                           <div
-                            className="h-full rounded-pill bg-accent transition-[width] duration-300"
-                            style={{ width: `${rate}%` }}
+                            className="ui-progress-fill h-full rounded-pill bg-accent"
+                            style={{
+                              width: `${rate}%`,
+                              animationDelay: reduceMotion ? undefined : `${300 + idx * 70}ms`
+                            }}
                           />
                         </div>
                       </div>
@@ -314,11 +371,24 @@ export default function ResultPage({
           {/* 逐题详情区 */}
           <Surface elevation="raised" padding="none" className="mt-5 overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-              <div className="flex items-baseline gap-2.5">
+              <div className="flex flex-wrap items-baseline gap-2.5">
                 <h2 className="text-title font-semibold text-ink">逐题详情</h2>
                 <span className="tnum font-mono text-caption text-ink-3">
                   答错 {wrong} 题 · 未作答 {unanswered} 题
                 </span>
+                {unanswered > 0 && (
+                  <Button
+                    size="xs"
+                    variant={unansweredAdded ? 'ghost' : 'outline'}
+                    disabled={addingUnanswered || unansweredAdded}
+                    loading={addingUnanswered}
+                    onClick={() => void handleAddUnansweredToWrongBook()}
+                  >
+                    {unansweredAdded
+                      ? '未作答题已入错题本'
+                      : `将 ${unanswered} 道未作答题加入错题本`}
+                  </Button>
+                )}
               </div>
 
               <Segmented
@@ -419,10 +489,57 @@ export default function ResultPage({
                         </span>
                       </button>
 
-                      {expanded && (
-                        <div className="border-t border-line bg-surface-sunken px-5 py-4">
+                      <Collapsible open={expanded} unmountOnClose>
+                        <div className="space-y-3.5 border-t border-line bg-surface-sunken px-5 py-4">
+                          {(() => {
+                            const detail = questionMap.get(item.questionId)
+                            if (!detail) return null
+                            return (
+                              <div className="space-y-2.5">
+                                {detail.stem && (
+                                  <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
+                                    <LookupableText
+                                      text={detail.stem}
+                                      questionId={item.questionId}
+                                      clickLookup
+                                    />
+                                  </p>
+                                )}
+                                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  {detail.options.map((opt) => {
+                                    const isRightOpt = opt.label === item.answerLabel
+                                    const isWrongPicked =
+                                      opt.label === item.selectedLabel && !item.isCorrect
+                                    return (
+                                      <li
+                                        key={opt.label}
+                                        className={cn(
+                                          'flex items-start gap-2 rounded-ctl border px-3 py-2 text-fine',
+                                          isRightOpt
+                                            ? 'border-ok/40 bg-ok-soft text-ok'
+                                            : isWrongPicked
+                                              ? 'border-bad/40 bg-bad-soft text-bad'
+                                              : 'border-line bg-surface text-ink-2'
+                                        )}
+                                      >
+                                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border border-current/25 font-mono text-micro font-semibold">
+                                          {isRightOpt ? <CheckIcon size="xs" /> : opt.label}
+                                        </span>
+                                        <LookupableText
+                                          text={opt.content}
+                                          questionId={item.questionId}
+                                          clickLookup
+                                          className="min-w-0 flex-1 text-reading leading-[1.68]"
+                                        />
+                                      </li>
+                                    )
+                                  })}
+                                </ul>
+                              </div>
+                            )
+                          })()}
                           {item.explanation && (
-                            <p className="selectable mb-3 max-w-[68ch] whitespace-pre-wrap text-body leading-[1.68] text-ink-2">
+                            <p className="selectable max-w-[68ch] whitespace-pre-wrap text-body leading-[1.68] text-ink-2">
                               {item.explanation}
                             </p>
                           )}
@@ -431,7 +548,7 @@ export default function ResultPage({
                             onOpenSettings={onOpenSettings}
                           />
                         </div>
-                      )}
+                      </Collapsible>
                     </li>
                   )
                 })}
@@ -444,6 +561,15 @@ export default function ResultPage({
             <Button variant="subtle" onClick={onBack}>
               返回真题库
             </Button>
+            {onReviewInPlayer && (
+              <Button
+                variant="outline"
+                leftIcon={<HeadphonesIcon size="xs" />}
+                onClick={onReviewInPlayer}
+              >
+                回原卷精听复盘
+              </Button>
+            )}
             {onGoWrongBook && (
               <Button
                 variant="outline"
