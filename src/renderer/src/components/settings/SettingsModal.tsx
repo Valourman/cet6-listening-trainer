@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AiPublicConfig } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { resolveActiveTheme } from '../../lib/theme'
 import { useSettingsStore } from '../../stores/settings.store'
 import {
   Badge,
@@ -20,14 +21,17 @@ import {
   Switch
 } from '../ui'
 import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
+import { ThemeSettingsSection } from './ThemeSettingsSection'
 
-type SettingsGroup = 'preferences' | 'ai'
+export type SettingsGroup = 'preferences' | 'appearance' | 'ai'
 
-interface SettingsModalProps {
+export interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
   /** 是否锁定训练偏好（如在全真模考进行期间，强制开启且不可修改） */
   lockPreferences?: boolean
+  /** 打开弹窗时默认定位的分组 */
+  initialGroup?: SettingsGroup
 }
 
 const PRESET_MODELS = [
@@ -69,10 +73,38 @@ const PRESET_MODELS = [
   }
 ] as const
 
+const VISION_PRESET_MODELS = [
+  {
+    label: '硅基流动 Qwen2.5-VL-72B',
+    model: 'Qwen/Qwen2.5-VL-72B-Instruct',
+    url: 'https://api.siliconflow.cn/v1',
+    hint: '支持高精度英文手写识图（硅基流动免费/低价）'
+  },
+  {
+    label: '智谱 GLM-4V-Flash (免费)',
+    model: 'glm-4v-flash',
+    url: 'https://open.bigmodel.cn/api/paas/v4',
+    hint: '智谱开放平台免费多模态视觉模型'
+  },
+  {
+    label: '通义 Qwen-VL-Plus',
+    model: 'qwen-vl-plus',
+    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    hint: '阿里云百炼视觉模型'
+  },
+  {
+    label: 'OpenAI GPT-4o-mini',
+    model: 'gpt-4o-mini',
+    url: 'https://api.openai.com/v1',
+    hint: '原生支持文本与图像输入'
+  }
+] as const
+
 export default function SettingsModal({
   isOpen,
   onClose,
-  lockPreferences = false
+  lockPreferences = false,
+  initialGroup = 'preferences'
 }: SettingsModalProps): React.JSX.Element {
   const [config, setConfig] = useState<AiPublicConfig | null>(null)
   const {
@@ -83,8 +115,23 @@ export default function SettingsModal({
     highlightOptionFocus,
     setHighlightOptionFocus,
     clickWordLookup,
-    setClickWordLookup
+    setClickWordLookup,
+    themeMode,
+    preferredLightThemeId,
+    preferredDarkThemeId,
+    customThemes
   } = useSettingsStore()
+
+  const activeTheme = useMemo(
+    () =>
+      resolveActiveTheme({
+        themeMode,
+        preferredLightThemeId,
+        preferredDarkThemeId,
+        customThemes
+      }),
+    [themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes]
+  )
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -92,6 +139,11 @@ export default function SettingsModal({
   const [model, setModel] = useState('')
   const [temperature, setTemperature] = useState(0.3)
   const [isChangingKey, setIsChangingKey] = useState(false)
+  const [visionModel, setVisionModel] = useState('')
+  const [visionBaseUrl, setVisionBaseUrl] = useState('')
+  const [visionApiKey, setVisionApiKey] = useState('')
+  const [isChangingVisionKey, setIsChangingVisionKey] = useState(false)
+  const [showVisionAdvanced, setShowVisionAdvanced] = useState(false)
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{
@@ -101,16 +153,23 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const [activeGroup, setActiveGroup] = useState<SettingsGroup>('preferences')
+  const [activeGroup, setActiveGroup] = useState<SettingsGroup>(initialGroup)
 
   const cleanTipTimerRef = useRef<number | null>(null)
   const saveSuccessTimerRef = useRef<number | null>(null)
   const prefsSectionRef = useRef<HTMLElement | null>(null)
+  const appearanceSectionRef = useRef<HTMLElement | null>(null)
   const aiSectionRef = useRef<HTMLElement | null>(null)
+
+  const getSectionRef = (group: SettingsGroup): HTMLElement | null => {
+    if (group === 'preferences') return prefsSectionRef.current
+    if (group === 'appearance') return appearanceSectionRef.current
+    return aiSectionRef.current
+  }
 
   const jumpToGroup = (group: SettingsGroup): void => {
     setActiveGroup(group)
-    const target = group === 'preferences' ? prefsSectionRef.current : aiSectionRef.current
+    const target = getSectionRef(group)
     if (!target) return
     const reduceMotion =
       typeof window !== 'undefined' &&
@@ -120,6 +179,19 @@ export default function SettingsModal({
       block: 'start'
     })
   }
+
+  useEffect(() => {
+    if (!isOpen) return
+    const targetGroup = initialGroup ?? 'preferences'
+    setActiveGroup(targetGroup)
+    const raf = requestAnimationFrame(() => {
+      getSectionRef(targetGroup)?.scrollIntoView({
+        behavior: 'auto',
+        block: 'start'
+      })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [isOpen, initialGroup])
 
   useEffect(() => {
     return () => {
@@ -145,6 +217,11 @@ export default function SettingsModal({
         setModel(cfg.model)
         setTemperature(cfg.temperature)
         setIsChangingKey(!cfg.hasKey)
+        setVisionModel(cfg.visionModel ?? '')
+        setVisionBaseUrl(cfg.visionBaseUrl ?? '')
+        setVisionApiKey('')
+        setIsChangingVisionKey(!cfg.hasVisionKey)
+        setShowVisionAdvanced(Boolean(cfg.visionBaseUrl || cfg.hasVisionKey))
       })
       .catch((err) => {
         if (!cancelled) {
@@ -209,17 +286,23 @@ export default function SettingsModal({
     setSaveError(null)
     try {
       const cleanedKey = isChangingKey ? cleanApiKey(apiKey) : undefined
+      const cleanedVisionKey = isChangingVisionKey ? cleanApiKey(visionApiKey) : undefined
       const next = await call(() =>
         window.api.settings.setAiConfig({
           baseUrl: baseUrl.trim(),
           apiKey: cleanedKey,
           model: model.trim(),
-          temperature
+          temperature,
+          visionModel: visionModel.trim(),
+          visionBaseUrl: visionBaseUrl.trim(),
+          visionApiKey: cleanedVisionKey
         })
       )
       setConfig(next)
       setApiKey('')
+      setVisionApiKey('')
       setIsChangingKey(!next.hasKey)
+      setIsChangingVisionKey(!next.hasVisionKey)
       setSaveSuccess(true)
       if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
       saveSuccessTimerRef.current = window.setTimeout(() => {
@@ -238,7 +321,7 @@ export default function SettingsModal({
       open={isOpen}
       onClose={onClose}
       title="模型与设置"
-      description="配置训练偏好与 OpenAI 兼容协议大模型（支持 DeepSeek / 硅基流动 / 阿里通义 / 智谱等）"
+      description="配置训练偏好、外观主题与 OpenAI 兼容协议大模型（支持 DeepSeek / 硅基流动 / 阿里通义 / 智谱等）"
       size="lg"
       bodyClassName="max-h-128 py-0"
       footer={
@@ -276,8 +359,17 @@ export default function SettingsModal({
                     : '标准显示'
               },
               {
-                id: 'ai' as const,
+                id: 'appearance' as const,
                 index: '02',
+                label: '外观与主题',
+                meta:
+                  themeMode === 'system'
+                    ? `跟随系统 · ${activeTheme.shortName}`
+                    : activeTheme.shortName
+              },
+              {
+                id: 'ai' as const,
+                index: '03',
                 label: 'AI 模型与密钥',
                 meta: config?.hasKey && !isChangingKey ? 'safeStorage 加密' : '待填密钥'
               }
@@ -317,7 +409,7 @@ export default function SettingsModal({
 
         {/* 窄屏顶部快速分组跳转 */}
         <div
-          className="flex items-center gap-1.5 border-b border-line py-3 sm:hidden"
+          className="flex flex-wrap items-center gap-1.5 border-b border-line py-3 sm:hidden"
           role="navigation"
           aria-label="设置分组快速跳转"
         >
@@ -335,6 +427,18 @@ export default function SettingsModal({
           </button>
           <button
             type="button"
+            onClick={() => jumpToGroup('appearance')}
+            className={cn(
+              'min-h-7 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
+              activeGroup === 'appearance'
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-line bg-surface-sunken text-ink-2'
+            )}
+          >
+            02 外观与主题
+          </button>
+          <button
+            type="button"
             onClick={() => jumpToGroup('ai')}
             className={cn(
               'min-h-7 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
@@ -343,7 +447,7 @@ export default function SettingsModal({
                 : 'border-line bg-surface-sunken text-ink-2'
             )}
           >
-            02 AI 模型与密钥
+            03 AI 模型与密钥
           </button>
         </div>
 
@@ -407,9 +511,20 @@ export default function SettingsModal({
 
         <Divider />
 
-        {/* 02 · 大模型与密钥配置 */}
+        {/* 02 · 外观与主题（不受模考锁控制） */}
+        <section
+          ref={appearanceSectionRef}
+          id="settings-group-appearance"
+          className="scroll-mt-4 space-y-4"
+        >
+          <ThemeSettingsSection isModalOpen={isOpen} />
+        </section>
+
+        <Divider />
+
+        {/* 03 · 大模型与密钥配置 */}
         <section ref={aiSectionRef} id="settings-group-ai" className="scroll-mt-4 space-y-4">
-          <SectionLabel index="02" ruled>
+          <SectionLabel index="03" ruled>
             AI 模型与安全密钥
           </SectionLabel>
 
@@ -547,6 +662,112 @@ export default function SettingsModal({
               <span>0.0 (严谨专注)</span>
               <span>1.0 (多样发散)</span>
             </div>
+          </div>
+
+          <Divider />
+
+          {/* 手写识图视觉模型（可选） */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-fine font-semibold text-ink">手写识图视觉模型（可选）</p>
+                <p className="text-caption text-ink-3">
+                  如 <code className="font-mono">deepseek-chat</code> 不支持识图，可在此单独指定免费/低价多模态模型；留空默认复用主模型。
+                </p>
+              </div>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setShowVisionAdvanced((v) => !v)}
+              >
+                {showVisionAdvanced ? '收起独立接口/密钥' : '配置独立视觉接口/密钥'}
+              </Button>
+            </div>
+
+            <Input
+              label="视觉模型名称 (Vision Model)"
+              type="text"
+              value={visionModel}
+              onChange={(e) => setVisionModel(e.target.value)}
+              placeholder="留空复用主模型（如 Qwen/Qwen2.5-VL-72B-Instruct 或 glm-4v-flash）"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+
+            <div>
+              <span className="mb-1.5 block text-caption text-ink-3">常用免费/高性价比识图模型：</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {VISION_PRESET_MODELS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    title={p.hint}
+                    onClick={() => {
+                      setVisionModel(p.model)
+                      if (p.url !== baseUrl.trim()) {
+                        setVisionBaseUrl(p.url)
+                        setShowVisionAdvanced(true)
+                      }
+                    }}
+                    className="min-h-7 rounded-pill border border-line bg-surface-sunken px-2.5 py-1 text-caption text-ink-2 transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {showVisionAdvanced && (
+              <div className="space-y-3 rounded-ctl border border-line bg-surface-sunken/50 p-3">
+                <Input
+                  label="视觉模型接口地址（可选，留空复用主 Base URL）"
+                  type="url"
+                  value={visionBaseUrl}
+                  onChange={(e) => setVisionBaseUrl(e.target.value)}
+                  placeholder="https://api.siliconflow.cn/v1"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-fine font-medium text-ink">
+                      视觉模型 API 密钥（可选，留空复用主密钥）
+                    </span>
+                    {config?.hasVisionKey && !isChangingVisionKey && (
+                      <Button size="xs" variant="ghost" onClick={() => setIsChangingVisionKey(true)}>
+                        更换视觉密钥
+                      </Button>
+                    )}
+                  </div>
+                  {config?.hasVisionKey && !isChangingVisionKey ? (
+                    <div className="flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface px-3 py-2">
+                      <span className="selectable font-mono text-fine text-ink-2">
+                        {config.maskedVisionKey}
+                      </span>
+                      <Badge tone="ok" className="gap-1">
+                        <LockIcon size="xs" />
+                        独立密钥已加密
+                      </Badge>
+                    </div>
+                  ) : (
+                    <Input
+                      aria-label="视觉模型 API 密钥"
+                      type="password"
+                      value={visionApiKey}
+                      onChange={(e) => setVisionApiKey(cleanApiKey(e.target.value))}
+                      placeholder="留空则复用主 API Key"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      className="font-mono text-fine"
+                    />
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
