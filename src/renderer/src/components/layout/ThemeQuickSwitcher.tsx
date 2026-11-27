@@ -7,12 +7,20 @@ import {
   type CustomThemeItem,
   type ResolvedThemeEntry
 } from '../../lib/theme-presets'
-import { Button, Divider, Popover, Segmented, type SegmentedOption } from '../ui'
+import {
+  DEFAULT_READING_FONT_SCALE,
+  FONT_SCALE_STEP,
+  MAX_READING_FONT_SCALE,
+  MIN_READING_FONT_SCALE
+} from '../../stores/settings.store'
+import { Button, Divider, IconButton, Popover, Segmented, type SegmentedOption } from '../ui'
 import {
   CheckIcon,
   ChevronRightIcon,
+  MinusIcon,
   MonitorIcon,
   MoonIcon,
+  PlusIcon,
   SlidersIcon,
   SunIcon
 } from '../ui/icons'
@@ -23,6 +31,8 @@ export interface ThemeQuickSwitcherProps {
   preferredLightThemeId: string
   preferredDarkThemeId: string
   customThemes: readonly CustomThemeItem[]
+  readingFontScale: number
+  onChangeReadingFontScale: (scale: number) => void
   onSelectMode: (mode: ThemeMode, event?: MouseEvent<HTMLElement>) => void
   onSelectTheme: (themeId: string, event?: MouseEvent<HTMLElement>) => void
   onOpenAppearanceSettings: () => void
@@ -60,6 +70,8 @@ export function ThemeQuickSwitcher({
   preferredLightThemeId,
   preferredDarkThemeId,
   customThemes,
+  readingFontScale,
+  onChangeReadingFontScale,
   onSelectMode,
   onSelectTheme,
   onOpenAppearanceSettings
@@ -231,6 +243,38 @@ export function ThemeQuickSwitcher({
 
           <Divider className="my-2.5" />
 
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface-sunken/65 px-2.5 py-1.5">
+            <span className="text-caption font-medium text-ink-2">阅读字号</span>
+            <div className="flex items-center gap-1">
+              <IconButton
+                label="减小阅读字号"
+                size="sm"
+                disabled={readingFontScale <= MIN_READING_FONT_SCALE}
+                onClick={() => onChangeReadingFontScale(readingFontScale - FONT_SCALE_STEP)}
+                className="h-6 w-6"
+              >
+                <MinusIcon size="xs" />
+              </IconButton>
+              <button
+                type="button"
+                title="点击重置阅读字号为 100%"
+                onClick={() => onChangeReadingFontScale(DEFAULT_READING_FONT_SCALE)}
+                className="tnum min-w-11 rounded-xs px-1 py-0.5 text-center font-mono text-caption font-medium text-ink transition-colors hover:bg-surface"
+              >
+                {readingFontScale}%
+              </button>
+              <IconButton
+                label="增大阅读字号"
+                size="sm"
+                disabled={readingFontScale >= MAX_READING_FONT_SCALE}
+                onClick={() => onChangeReadingFontScale(readingFontScale + FONT_SCALE_STEP)}
+                className="h-6 w-6"
+              >
+                <PlusIcon size="xs" />
+              </IconButton>
+            </div>
+          </div>
+
           <Button
             variant="ghost"
             size="sm"
@@ -242,7 +286,7 @@ export function ThemeQuickSwitcher({
             }}
             className="w-full justify-between px-2 text-fine font-normal text-ink-2 hover:text-ink"
           >
-            <span className="flex-1 text-left">自定义与管理主题…</span>
+            <span className="flex-1 text-left">外观主题与字体设置…</span>
           </Button>
         </div>
       )}

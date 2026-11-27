@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import type { VocabItem, VocabLookupResult, VocabQuery } from '@shared/types/domain'
+import type {
+  VocabItem,
+  VocabLookupResult,
+  VocabQuery,
+  WordbookId,
+  WordbookSessionResult,
+  WordbookStudyMode,
+  WordbookSummary
+} from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
@@ -18,17 +26,27 @@ import {
   Input,
   Kbd,
   SearchIcon,
+  Segmented,
   Surface,
   TrashIcon,
   VolumeIcon,
-  toast
+  toast,
+  type SegmentedOption
 } from '../components/ui'
+import WordbookDashboard from '../components/vocab/WordbookDashboard'
+import VocabSessionPlayer from '../components/vocab/VocabSessionPlayer'
 
 interface VocabPageProps {
   onGoLibrary?: () => void
 }
 
+type VocabTabView = 'wordbooks' | 'personal'
 type FilterType = 'all' | 'due' | 'learning' | 'mastered'
+
+const VIEW_TABS: SegmentedOption<VocabTabView>[] = [
+  { label: '词书背诵', value: 'wordbooks' },
+  { label: '我的生词本', value: 'personal' }
+]
 
 const FILTER_TABS: { id: FilterType; label: string }[] = [
   { id: 'all', label: '全部生词' },
@@ -134,6 +152,12 @@ function getMasteryInfo(item: VocabItem): MasteryInfo {
 }
 
 export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.Element {
+  const [viewTab, setViewTab] = useState<VocabTabView>('wordbooks')
+  const [books, setBooks] = useState<WordbookSummary[] | null>(null)
+  const [booksLoading, setBooksLoading] = useState(true)
+  const [activeBookId, setActiveBookId] = useState<WordbookId>('cet6_core')
+  const [bookSession, setBookSession] = useState<WordbookSessionResult | null>(null)
+
   const [items, setItems] = useState<VocabItem[] | null>(null)
   const [dueItems, setDueItems] = useState<VocabItem[]>([])
   const [filter, setFilter] = useState<FilterType>('all')
@@ -192,9 +216,65 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       })
   }, [filter, debouncedSearch])
 
+  const loadBooks = useCallback(() => {
+    setBooksLoading(true)
+    Promise.all([
+      call(() => window.api.vocab.listBooks()),
+      call(() => window.api.settings.get('vocab.activeBook')).catch(() => null)
+    ])
+      .then(([bookList, savedBook]) => {
+        setBooks(bookList)
+        if (savedBook === 'cet4_core' || savedBook === 'cet6_core' || savedBook === 'cet_phrases') {
+          setActiveBookId(savedBook)
+        }
+      })
+      .catch((e) => {
+        toast.error(`加载词书失败：${e instanceof Error ? e.message : String(e)}`)
+      })
+      .finally(() => setBooksLoading(false))
+  }, [])
+
   useEffect(() => {
     loadWords()
   }, [loadWords])
+
+  useEffect(() => {
+    loadBooks()
+  }, [loadBooks])
+
+  const handleSelectBook = (id: WordbookId): void => {
+    setActiveBookId(id)
+    void window.api.settings.set('vocab.activeBook', id).catch(() => {})
+  }
+
+  const handleChangeDailyLimit = async (limit: number): Promise<void> => {
+    await call(() => window.api.settings.set('vocab.dailyNewLimit', String(limit)))
+    toast.success(`已设置每日新词目标为 ${limit} 词`)
+    loadBooks()
+  }
+
+  const handleStartBookSession = async (
+    bookId: WordbookId,
+    mode: WordbookStudyMode,
+    extraNew = false
+  ): Promise<void> => {
+    try {
+      handleSelectBook(bookId)
+      const session = await call(() =>
+        window.api.vocab.startSession({
+          bookId,
+          mode,
+          extraNew
+        })
+      )
+      runViewTransition({
+        kind: 'push',
+        update: () => setBookSession(session)
+      })
+    } catch (e) {
+      toast.error(`开启背词失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
 
   const confirmDelete = async (): Promise<void> => {
     if (!pendingDeleteItem || deleting) return
@@ -341,6 +421,26 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [reviewing, reviewIndex, reviewQueue.length, isFlipped, handleReviewRating])
+
+  // --- 词书背诵播放界面 ---
+  if (bookSession) {
+    return (
+      <VocabSessionPlayer
+        initialSession={bookSession}
+        onExit={() => {
+          runViewTransition({
+            kind: 'pop',
+            update: () => setBookSession(null)
+          })
+          loadBooks()
+          loadWords()
+        }}
+        onSwitchMode={(bookId, mode) => {
+          void handleStartBookSession(bookId, mode, true)
+        }}
+      />
+    )
+  }
 
   // --- 卡片复习模式界面 ---
   if (reviewing) {
@@ -516,23 +616,52 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     <div>
       <PageHeader
         eyebrow="05 · VOCABULARY"
-        title="我的生词本"
-        description="在真题选项、听力原文或听前扫盲卡中选中单词即可快速查词与批量收录，系统采用 SM-2 算法科学安排复习。"
-        aside={items ? `${items.length} 词` : undefined}
+        title="词汇与背诵中心"
+        description={
+          viewTab === 'wordbooks'
+            ? '内置四六级考纲词书与高频短语，按近 10 年真题考频排序，每词绑定真实真题原句，支持翻卡、四选一与听音拼写。'
+            : '在真题选项、听力原文或阅读正文中选中单词即可快速查词与批量收录，系统采用 SM-2 算法科学安排复习。'
+        }
+        aside={viewTab === 'personal' && items ? `${items.length} 词` : undefined}
         actions={
-          items && items.length > 0 ? (
-            <Button
-              variant="primary"
-              size="md"
-              leftIcon={<BookOpenIcon size="sm" />}
-              onClick={() => startReview(dueItems.length > 0 ? dueItems : items)}
-            >
-              {dueItems.length > 0 ? `复习今日到期单词 (${dueItems.length})` : '开始全量单词复习'}
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented
+              aria-label="词汇模块视图切换"
+              options={VIEW_TABS}
+              value={viewTab}
+              onChange={setViewTab}
+            />
+            {viewTab === 'personal' && items && items.length > 0 && (
+              <Button
+                variant="primary"
+                size="md"
+                leftIcon={<BookOpenIcon size="sm" />}
+                onClick={() => startReview(dueItems.length > 0 ? dueItems : items)}
+              >
+                {dueItems.length > 0 ? `复习今日到期单词 (${dueItems.length})` : '开始全量单词复习'}
+              </Button>
+            )}
+          </div>
         }
       />
 
+      {viewTab === 'wordbooks' ? (
+        booksLoading && !books ? (
+          <PageLoadingState title="正在加载四六级考纲词书…" />
+        ) : books ? (
+          <WordbookDashboard
+            books={books}
+            activeBookId={activeBookId}
+            onSelectBook={handleSelectBook}
+            onChangeDailyLimit={handleChangeDailyLimit}
+            onStartSession={(bookId, mode, extraNew) =>
+              void handleStartBookSession(bookId, mode, extraNew)
+            }
+          />
+        ) : (
+          <EmptyState title="词书资源加载失败" hint="请重启应用或检查 resources/wordbooks.json。" />
+        )
+      ) : (
       <div className="space-y-6">
         {/* 快捷查词 / 手动收录栏 */}
         <Surface elevation="flat" padding="sm" className="space-y-3 border-line bg-surface-sunken/50">
@@ -784,6 +913,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           </div>
         )}
       </div>
+      )}
 
       {/* 原生 <dialog> 移出确认弹窗 */}
       <Dialog

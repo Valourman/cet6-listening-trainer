@@ -59,7 +59,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '全局导航',
     items: [
       { keys: ['Ctrl', 'K'], label: '打开 / 关闭全局命令面板' },
-      { keys: ['Ctrl', '1–7'], label: '切换 7 个主导航页面', note: '模考进行中屏蔽' },
+      { keys: ['Ctrl', '1–9'], label: '切换主导航页面', note: '模考进行中屏蔽' },
       { keys: ['?'], label: '打开 / 关闭快捷键帮助' },
       { keys: ['Esc'], label: '关闭当前弹窗或面板' }
     ]

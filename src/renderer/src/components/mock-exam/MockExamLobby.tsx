@@ -1,0 +1,320 @@
+import { useState } from 'react'
+import type {
+  MockExamMode,
+  MockLobbyOverview,
+  MockOfficialPaperCard
+} from '@shared/types/domain'
+import { PageHeader } from '../layout'
+import {
+  AlertTriangleIcon,
+  Badge,
+  Button,
+  EmptyState,
+  Input,
+  SearchIcon,
+  Segmented,
+  SparklesIcon,
+  Surface,
+  type SegmentedOption
+} from '../ui'
+
+interface MockExamLobbyProps {
+  overview: MockLobbyOverview
+  onStartOfficial: (paper: MockOfficialPaperCard, mode: MockExamMode) => void
+  onStartComposed: (level: 'CET4' | 'CET6', mode: MockExamMode) => void
+  onResumeSession: (sessionId: string) => void
+  onAbandonSession: (sessionId: string) => void
+  onViewReport: (sessionId: string) => void
+}
+
+const LEVEL_OPTIONS: SegmentedOption<'CET4' | 'CET6'>[] = [
+  { label: 'CET-4 四级全卷 (125m)', value: 'CET4' },
+  { label: 'CET-6 六级全卷 (130m)', value: 'CET6' }
+]
+
+const MODE_OPTIONS: SegmentedOption<MockExamMode>[] = [
+  { label: '严格考场模式（推荐）', value: 'strict' },
+  { label: '自由计时模式', value: 'free' }
+]
+
+const STAGE_LABEL: Record<string, string> = {
+  writing: 'Part I 写作中',
+  listening: 'Part II 听力中',
+  reading_translation: '答题卡 2（阅读 + 翻译）'
+}
+
+export default function MockExamLobby({
+  overview,
+  onStartOfficial,
+  onStartComposed,
+  onResumeSession,
+  onAbandonSession,
+  onViewReport
+}: MockExamLobbyProps): React.JSX.Element {
+  const [level, setLevel] = useState<'CET4' | 'CET6'>('CET6')
+  const [mode, setMode] = useState<MockExamMode>('strict')
+  const [query, setQuery] = useState('')
+
+  const filteredPapers = overview.papers.filter((p) => {
+    if (p.level !== level) return false
+    const q = query.trim().toLowerCase()
+    if (q && !p.title.toLowerCase().includes(q)) return false
+    return true
+  })
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="00 · FULL-PAPER MOCK EXAM"
+        title="710 分全真整卷模考中心"
+        description="严格还原四六级「两张答题卡分段硬限时 + 收缴答题卡 1」真实考场流程，交卷自动归集听力错题、同步阅读与写译记录并产出四维 710 分诊断报告。"
+        aside={
+          overview.bestTotalScore !== null
+            ? `历史最高 ${overview.bestTotalScore.toFixed(1)} / 710`
+            : undefined
+        }
+      />
+
+      <div className="space-y-6">
+        {/* 未完成断点续考横幅 */}
+        {overview.incompleteSession && (
+          <Surface
+            elevation="raised"
+            padding="md"
+            className="border-warn/50 bg-warn-soft/25"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangleIcon size="md" className="mt-0.5 shrink-0 text-warn" />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-body font-semibold text-ink">
+                      检测到未完成的全真模考：{overview.incompleteSession.title}
+                    </span>
+                    <Badge tone="warn">
+                      {STAGE_LABEL[overview.incompleteSession.currentStage] ?? '进行中'}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-fine text-ink-3">
+                    考场已自动保存断点草稿与答案，点击「继续考场」可从当前阶段无缝恢复。
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onAbandonSession(overview.incompleteSession!.sessionId)}
+                >
+                  放弃本次
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => onResumeSession(overview.incompleteSession!.sessionId)}
+                >
+                  继续考场
+                </Button>
+              </div>
+            </div>
+          </Surface>
+        )}
+
+        {/* 开考参数与流程说明 */}
+        <Surface elevation="raised" padding="md" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Segmented
+              aria-label="选择模考级别"
+              options={LEVEL_OPTIONS}
+              value={level}
+              onChange={setLevel}
+            />
+            <Segmented
+              aria-label="选择考场模式"
+              options={MODE_OPTIONS}
+              value={mode}
+              onChange={setMode}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 border-t border-line pt-3 text-caption md:grid-cols-3">
+            <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3 py-2.5">
+              <span className="font-mono font-semibold text-accent">Stage 1 · 答题卡 1 正面</span>
+              <p className="mt-1 text-fine font-medium text-ink">Part I 写作（30 分钟）</p>
+              <p className="mt-0.5 text-ink-3">
+                {mode === 'strict'
+                  ? '禁用查词与 AI 提纲，不可提前偷看听力；归零自动切入听力'
+                  : '支持自由切换与暂停，可按个人节奏控制写作用时'}
+              </p>
+            </div>
+            <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3 py-2.5">
+              <span className="font-mono font-semibold text-accent">Stage 2 · 答题卡 1 背面</span>
+              <p className="mt-1 text-fine font-medium text-ink">
+                Part II 听力（{level === 'CET4' ? '~25m' : '~30m'} + 2m 涂卡）
+              </p>
+              <p className="mt-0.5 text-ink-3">
+                {mode === 'strict'
+                  ? '1.0x 自动播放且禁暂停拖拽；2 分钟涂卡结束强制收缴答题卡 1'
+                  : '音频正常播放结束后进入涂卡缓冲，可手动确认进入答题卡 2'}
+              </p>
+            </div>
+            <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3 py-2.5">
+              <span className="font-mono font-semibold text-accent">Stage 3 · 答题卡 2</span>
+              <p className="mt-1 text-fine font-medium text-ink">
+                Part III 阅读 + Part IV 翻译（70 分钟）
+              </p>
+              <p className="mt-0.5 text-ink-3">
+                70 分钟内可在选词/匹配/精读/翻译间自由切换与打标，归零整卷自动收卷
+              </p>
+            </div>
+          </div>
+        </Surface>
+
+        {/* 智能拼卷兜底卡 */}
+        <Surface
+          elevation="raised"
+          padding="md"
+          className="border-accent/35 bg-accent-soft/25"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <SparklesIcon size="sm" className="text-accent" />
+                <h2 className="text-body font-semibold text-ink">
+                  抽取未做真题智能组整卷（防刷熟模式）
+                </h2>
+                <Badge tone="brand">{level === 'CET4' ? 'CET-4' : 'CET-6'}</Badge>
+              </div>
+              <p className="text-fine text-ink-3">
+                优先从未练习过的听力、阅读与写译真题中各抽取 1 套，实时合成为全新 710 分全真整卷。
+              </p>
+            </div>
+
+            <Button
+              size="md"
+              variant="primary"
+              onClick={() => onStartComposed(level, mode)}
+            >
+              立即智能组卷开考
+            </Button>
+          </div>
+        </Surface>
+
+        {/* 官方配齐整卷列表 */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-title font-semibold text-ink">
+              官方同考期原卷全科模考（{filteredPapers.length} 套）
+            </h2>
+            <Input
+              type="search"
+              size="sm"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索年份或卷号…"
+              leftIcon={<SearchIcon size="sm" />}
+              containerClassName="w-56"
+            />
+          </div>
+
+          {filteredPapers.length === 0 ? (
+            <EmptyState title="未找到匹配的整卷模考" hint="尝试切换级别或清空搜索关键词。" />
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {filteredPapers.map((card) => (
+                <Surface
+                  key={`${card.level}-${card.year}-${card.month}-${card.setNo}`}
+                  elevation="raised"
+                  padding="md"
+                  className="flex flex-col justify-between gap-3 transition-colors hover:border-accent/60"
+                >
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="tnum font-display text-heading leading-none text-ink">
+                          {card.year}.{String(card.month).padStart(2, '0')}
+                        </span>
+                        <Badge tone={card.level === 'CET4' ? 'sectionA' : 'sectionB'}>
+                          {card.level === 'CET4' ? 'CET-4' : 'CET-6'}
+                        </Badge>
+                        <Badge tone="brand">第 {card.setNo} 套</Badge>
+                        {card.sharedListeningAudio && (
+                          <Badge tone="warn">听力同考期共用卷</Badge>
+                        )}
+                      </div>
+                      {card.bestTotalScore !== null && (
+                        <Badge tone="ok" className="tnum">
+                          最高 {card.bestTotalScore.toFixed(1)} / 710
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-fine text-ink-3">
+                      已配齐：Part I 写作 + Part II 听力 (25题) + Part III 阅读 (30题) + Part IV 翻译
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-line pt-3">
+                    <span className="text-caption text-ink-3">
+                      {card.completedCount > 0 ? `已完赛 ${card.completedCount} 次` : '尚未模考'}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onStartOfficial(card, mode)}
+                    >
+                      开始全真模考
+                    </Button>
+                  </div>
+                </Surface>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* 历史模考成绩列表 */}
+        {overview.recentSessions.length > 0 && (
+          <Surface elevation="raised" padding="md" className="space-y-3">
+            <h2 className="text-title font-semibold text-ink">近期 710 分模考记录</h2>
+            <div className="divide-y divide-line">
+              {overview.recentSessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-1"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-fine font-semibold text-ink">{s.title}</span>
+                      <Badge tone={s.mode === 'strict' ? 'brand' : 'neutral'}>
+                        {s.mode === 'strict' ? '严格模式' : '自由模式'}
+                      </Badge>
+                      {s.totalScore !== null ? (
+                        <Badge tone={s.totalScore >= 425 ? 'ok' : 'warn'} className="tnum">
+                          估算总分 {s.totalScore.toFixed(1)} / 710
+                        </Badge>
+                      ) : (
+                        <Badge tone="neutral">客观分已出 · 待评写译</Badge>
+                      )}
+                    </div>
+                    <p className="tnum font-mono text-caption text-ink-3">
+                      听 {s.listeningScore?.toFixed(1) ?? '—'} · 读 {s.readingScore?.toFixed(1) ?? '—'} · 写{' '}
+                      {s.writingScore?.toFixed(1) ?? '待评'} · 译 {s.translationScore?.toFixed(1) ?? '待评'}
+                    </p>
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => onViewReport(s.id)}
+                  >
+                    查看成绩单与复盘
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </Surface>
+        )}
+      </div>
+    </div>
+  )
+}

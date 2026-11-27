@@ -35,7 +35,7 @@ const SECTION_INDEX: Record<SectionCode, string> = {
 }
 
 const INSTRUCTION_RE =
-  /^(College English Test|Part\s+(?:\d|I{1,3})\b|Section\s+[A-C]\b|Directions\b|In this section|At the end of each|Both the conversation|After you hear|Then mark|The recordings will be played|You will hear)/i
+  /^(College English Test|Part\s+(?:\d|I{1,3})\b|Listening Comprehension|Section\s+[A-C]\b|Directions\b|In this section|At the end of each|Both the (?:conversation|news|passage|recording)|After you hear|Then mark|The recordings? will be played|You will hear)/i
 
 function isInstruction(text: string): boolean {
   return INSTRUCTION_RE.test(text.trim())

@@ -17,6 +17,13 @@ export const DEFAULT_LIGHT_THEME_ID = 'editorial-paper'
 export const DEFAULT_DARK_THEME_ID = 'editorial-ink'
 export const MAX_CUSTOM_THEMES = 12
 export const MAX_THEME_NAME_LENGTH = 24
+export const DEFAULT_UI_FONT_SCALE = 100
+export const MIN_UI_FONT_SCALE = 85
+export const MAX_UI_FONT_SCALE = 125
+export const DEFAULT_READING_FONT_SCALE = 100
+export const MIN_READING_FONT_SCALE = 85
+export const MAX_READING_FONT_SCALE = 140
+export const FONT_SCALE_STEP = 5
 
 export interface LastPracticeRecord {
   paperId: number
@@ -43,6 +50,10 @@ export interface SettingsState {
   customThemes: CustomThemeItem[]
   /** 侧边导航是否折叠为图标栏（与模考偏好锁定相互独立） */
   sidebarCollapsed: boolean
+  /** 全局界面字体缩放百分比（85 ~ 125，默认 100） */
+  uiFontScale: number
+  /** 阅读/做题正文区域字体缩放百分比（85 ~ 140，默认 100） */
+  readingFontScale: number
   /** 最近一次进卷练习记录（渲染端本地持久化，与模考偏好锁定相互独立） */
   lastPractice: LastPracticeRecord | null
   setHideTranscript: (hide: boolean) => void
@@ -63,6 +74,9 @@ export interface SettingsState {
   deleteCustomTheme: (id: string) => void
   setSidebarCollapsed: (collapsed: boolean) => void
   toggleSidebar: () => void
+  setUiFontScale: (scale: number) => void
+  setReadingFontScale: (scale: number) => void
+  resetFontScales: () => void
   setLastPractice: (record: LastPracticeRecord | null) => void
 }
 
@@ -174,6 +188,14 @@ function parseLastPractice(raw: unknown): LastPracticeRecord | null {
   return { paperId, mode, practicedAt }
 }
 
+export function clampFontScale(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback
+  const rounded = Math.round(raw)
+  if (rounded < min) return min
+  if (rounded > max) return max
+  return rounded
+}
+
 export function mergeSettingsState(
   persistedState: unknown,
   currentState: SettingsState
@@ -213,6 +235,19 @@ export function mergeSettingsState(
         ? currentState.lastPractice
         : parseLastPractice(raw.lastPractice) ?? currentState.lastPractice
 
+  const uiFontScale = clampFontScale(
+    raw.uiFontScale,
+    MIN_UI_FONT_SCALE,
+    MAX_UI_FONT_SCALE,
+    currentState.uiFontScale
+  )
+  const readingFontScale = clampFontScale(
+    raw.readingFontScale,
+    MIN_READING_FONT_SCALE,
+    MAX_READING_FONT_SCALE,
+    currentState.readingFontScale
+  )
+
   return {
     ...currentState,
     hideTranscript:
@@ -232,6 +267,8 @@ export function mergeSettingsState(
       typeof raw.sidebarCollapsed === 'boolean'
         ? raw.sidebarCollapsed
         : currentState.sidebarCollapsed,
+    uiFontScale,
+    readingFontScale,
     lastPractice
   }
 }
@@ -248,6 +285,8 @@ export const useSettingsStore = create<SettingsState>()(
       preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
       customThemes: [],
       sidebarCollapsed: false,
+      uiFontScale: DEFAULT_UI_FONT_SCALE,
+      readingFontScale: DEFAULT_READING_FONT_SCALE,
       lastPractice: null,
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
@@ -356,6 +395,29 @@ export const useSettingsStore = create<SettingsState>()(
       },
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+      setUiFontScale: (scale) =>
+        set({
+          uiFontScale: clampFontScale(
+            scale,
+            MIN_UI_FONT_SCALE,
+            MAX_UI_FONT_SCALE,
+            DEFAULT_UI_FONT_SCALE
+          )
+        }),
+      setReadingFontScale: (scale) =>
+        set({
+          readingFontScale: clampFontScale(
+            scale,
+            MIN_READING_FONT_SCALE,
+            MAX_READING_FONT_SCALE,
+            DEFAULT_READING_FONT_SCALE
+          )
+        }),
+      resetFontScales: () =>
+        set({
+          uiFontScale: DEFAULT_UI_FONT_SCALE,
+          readingFontScale: DEFAULT_READING_FONT_SCALE
+        }),
       setLastPractice: (lastPractice) => set({ lastPractice })
     }),
     {

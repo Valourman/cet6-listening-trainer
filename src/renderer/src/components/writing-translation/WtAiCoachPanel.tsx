@@ -20,8 +20,9 @@ import {
 
 export interface WtExternalAiTrigger {
   seq: number
-  mode: Exclude<WtAiCoachMode, 'chat'>
+  mode: WtAiCoachMode
   submissionId?: number
+  question?: string
 }
 
 interface WtAiCoachPanelProps {
@@ -248,6 +249,12 @@ export default function WtAiCoachPanel({
   useEffect(() => {
     if (!externalTrigger || externalTrigger.seq === lastTriggerSeqRef.current) return
     lastTriggerSeqRef.current = externalTrigger.seq
+    if (externalTrigger.mode === 'chat') {
+      if (externalTrigger.question?.trim()) {
+        void sendChatQuestion(externalTrigger.question.trim())
+      }
+      return
+    }
     void runCoachMode(externalTrigger.mode, {
       overrideSubmissionId: externalTrigger.submissionId
     })

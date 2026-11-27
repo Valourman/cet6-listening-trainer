@@ -21,6 +21,7 @@ import {
   Switch
 } from '../ui'
 import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
+import { FontSettingsSection } from './FontSettingsSection'
 import { ThemeSettingsSection } from './ThemeSettingsSection'
 
 export type SettingsGroup = 'preferences' | 'appearance' | 'ai'
@@ -511,13 +512,14 @@ export default function SettingsModal({
 
         <Divider />
 
-        {/* 02 · 外观与主题（不受模考锁控制） */}
+        {/* 02 · 外观、主题与字体（不受模考锁控制） */}
         <section
           ref={appearanceSectionRef}
           id="settings-group-appearance"
           className="scroll-mt-4 space-y-4"
         >
           <ThemeSettingsSection isModalOpen={isOpen} />
+          <FontSettingsSection />
         </section>
 
         <Divider />

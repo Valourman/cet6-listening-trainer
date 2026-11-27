@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { WtSetDetail, WtTaskType } from '@shared/types/domain'
+import { useSettingsStore } from '../../stores/settings.store'
+import LookupableText from '../vocab/LookupableText'
 import { Badge, Button, CheckIcon, CopyIcon, EyeIcon, Surface, toast } from '../ui'
 
 interface WtReferencePanelProps {
@@ -14,6 +16,8 @@ export default function WtReferencePanel({
   const [revealed, setRevealed] = useState(false)
   const [showCn, setShowCn] = useState(true)
   const [copied, setCopied] = useState(false)
+  const clickWordLookup = useSettingsStore((s) => s.clickWordLookup)
+  const setClickWordLookup = useSettingsStore((s) => s.setClickWordLookup)
 
   const handleCopyRef = (text: string): void => {
     void navigator.clipboard
@@ -57,13 +61,23 @@ export default function WtReferencePanel({
 
   if (taskType === 'writing') {
     const { writing } = setDetail
+    const essayParagraphs = writing.essay.split(/\n+/).filter((p) => p.trim().length > 0)
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone="brand">高分范文</Badge>
             <Button size="xs" variant="ghost" onClick={() => setShowCn((v) => !v)}>
               {showCn ? '隐藏中文译文' : '显示中文译文'}
+            </Button>
+            <Button
+              size="xs"
+              variant={clickWordLookup ? 'primary' : 'subtle'}
+              aria-pressed={clickWordLookup}
+              onClick={() => setClickWordLookup(!clickWordLookup)}
+              title="点击或划选范文英文单词即可查词并加入生词本"
+            >
+              点词查词
             </Button>
           </div>
           <div className="flex items-center gap-1.5">
@@ -82,9 +96,16 @@ export default function WtReferencePanel({
         </div>
 
         <Surface elevation="raised" padding="sm" className="space-y-3 p-4">
-          <div className="selectable whitespace-pre-line font-serif text-reading leading-relaxed text-ink">
-            {writing.essay}
+          <div className="space-y-2.5 font-serif text-reading leading-relaxed text-ink">
+            {essayParagraphs.map((para, idx) => (
+              <p key={idx}>
+                <LookupableText text={para} clickLookup={clickWordLookup} />
+              </p>
+            ))}
           </div>
+          {clickWordLookup && (
+            <p className="text-caption text-ink-3">提示：点击任意英文单词或划选 2–4 词短语即可查词与收藏。</p>
+          )}
           {showCn && writing.essayCn && (
             <div className="border-t border-line pt-3">
               <p className="mb-1.5 text-caption font-medium text-ink-3">参考中文译文</p>
@@ -131,12 +152,22 @@ export default function WtReferencePanel({
   }
 
   const { translation } = setDetail
+  const transParagraphs = translation.transEn.split(/\n+/).filter((p) => p.trim().length > 0)
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge tone="brand">权威参考译文</Badge>
           <span className="text-fine text-ink-3">{translation.category}</span>
+          <Button
+            size="xs"
+            variant={clickWordLookup ? 'primary' : 'subtle'}
+            aria-pressed={clickWordLookup}
+            onClick={() => setClickWordLookup(!clickWordLookup)}
+            title="点击或划选参考译文中的英文单词即可查词并加入生词本"
+          >
+            点词查词
+          </Button>
         </div>
         <div className="flex items-center gap-1.5">
           <Button
@@ -153,10 +184,17 @@ export default function WtReferencePanel({
         </div>
       </div>
 
-      <Surface elevation="raised" padding="sm" className="p-4">
-        <div className="selectable whitespace-pre-line font-serif text-reading leading-relaxed text-ink">
-          {translation.transEn}
+      <Surface elevation="raised" padding="sm" className="space-y-2 p-4">
+        <div className="space-y-2 font-serif text-reading leading-relaxed text-ink">
+          {transParagraphs.map((para, idx) => (
+            <p key={idx}>
+              <LookupableText text={para} clickLookup={clickWordLookup} />
+            </p>
+          ))}
         </div>
+        {clickWordLookup && (
+          <p className="text-caption text-ink-3">提示：点击任意英文单词或划选 2–4 词短语即可查词与收藏。</p>
+        )}
       </Surface>
 
       {(translation.overview.mainIdea ||
@@ -235,8 +273,8 @@ export default function WtReferencePanel({
                     </p>
                   )}
                   {unit.translationEn && (
-                    <div className="selectable mt-1 rounded-ctl border border-accent/25 bg-accent-soft/50 px-3 py-2 font-mono text-fine text-accent">
-                      {unit.translationEn}
+                    <div className="mt-1 rounded-ctl border border-accent/25 bg-accent-soft/50 px-3 py-2 font-mono text-fine text-accent">
+                      <LookupableText text={unit.translationEn} clickLookup={clickWordLookup} />
                     </div>
                   )}
                 </div>

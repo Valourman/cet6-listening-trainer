@@ -1,0 +1,526 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type {
+  WordbookId,
+  WordbookSessionResult,
+  WordbookStudyMode,
+  WordbookWordCard
+} from '@shared/types/domain'
+import { call } from '../../lib/ipc'
+import { cn } from '../../lib/cn'
+import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import { ContentContainer, PageHeader } from '../layout'
+import {
+  ArrowLeftIcon,
+  Badge,
+  Button,
+  CheckCircleIcon,
+  IconButton,
+  Kbd,
+  Segmented,
+  Surface,
+  VolumeIcon,
+  toast,
+  type SegmentedOption
+} from '../ui'
+import SpellingTrainer from './SpellingTrainer'
+import { speakEnglishWord } from './speech'
+
+interface VocabSessionPlayerProps {
+  initialSession: WordbookSessionResult
+  onExit: () => void
+  onSwitchMode: (bookId: WordbookId, mode: WordbookStudyMode) => void
+}
+
+const MODE_OPTIONS: SegmentedOption<WordbookStudyMode>[] = [
+  { label: '极速翻卡', value: 'flashcard' },
+  { label: '四选一快刷', value: 'choice' },
+  { label: '听音拼写', value: 'spelling' }
+]
+
+const FLASHCARD_RATINGS = [
+  {
+    key: '1',
+    rating: 0,
+    label: '忘光',
+    sub: '重新安排',
+    cls: 'border-bad/30 bg-bad-soft text-bad hover:bg-bad hover:text-bad-ink'
+  },
+  {
+    key: '2',
+    rating: 2,
+    label: '模糊',
+    sub: '1 天后再测',
+    cls: 'border-warn/30 bg-warn-soft text-warn hover:bg-warn hover:text-warn-ink'
+  },
+  {
+    key: '3',
+    rating: 4,
+    label: '认识',
+    sub: '按曲线推进',
+    cls: 'border-accent/30 bg-accent-soft text-accent hover:bg-accent hover:text-accent-ink'
+  },
+  {
+    key: '4',
+    rating: 5,
+    label: '秒答',
+    sub: '拉长间隔',
+    cls: 'border-ok/30 bg-ok-soft text-ok hover:bg-ok hover:text-ok-ink'
+  }
+] as const
+
+export default function VocabSessionPlayer({
+  initialSession,
+  onExit,
+  onSwitchMode
+}: VocabSessionPlayerProps): React.JSX.Element {
+  const [queue, setQueue] = useState<WordbookWordCard[]>(initialSession.queue)
+  const [index, setIndex] = useState(0)
+  const [isFlipped, setIsFlipped] = useState(false)
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [addedToPersonal, setAddedToPersonal] = useState<Record<string, boolean>>({})
+  const [stats, setStats] = useState({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
+
+  const cardStartedAtRef = useRef<number>(Date.now())
+
+  useEffect(() => {
+    setQueue(initialSession.queue)
+    setIndex(0)
+    setIsFlipped(false)
+    setSelectedChoice(null)
+    setSubmitting(false)
+    setStats({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
+    cardStartedAtRef.current = Date.now()
+  }, [initialSession])
+
+  const currentCard = queue[index]
+  const isCompleted = index >= queue.length
+
+  useEffect(() => {
+    if (!currentCard || initialSession.mode === 'spelling') return
+    cardStartedAtRef.current = Date.now()
+    setIsFlipped(false)
+    setSelectedChoice(null)
+  }, [index, currentCard?.word, initialSession.mode])
+
+  const advance = useCallback(() => {
+    setIndex((i) => i + 1)
+    setIsFlipped(false)
+    setSelectedChoice(null)
+    cardStartedAtRef.current = Date.now()
+  }, [])
+
+  const submitReview = useCallback(
+    async (rating: number, requeueOnFail = false) => {
+      if (!currentCard || submitting) return
+      setSubmitting(true)
+      const elapsed = Math.max(1000, Date.now() - cardStartedAtRef.current)
+      try {
+        await call(() =>
+          window.api.vocab.submitBookReview({
+            bookId: currentCard.bookId,
+            word: currentCard.word,
+            rating,
+            durationMs: elapsed
+          })
+        )
+        if (requeueOnFail) {
+          setQueue((prev) => [...prev, currentCard])
+          setStats((s) => ({ ...s, reviewed: s.reviewed + 1, requeued: s.requeued + 1 }))
+        } else {
+          setStats((s) => ({
+            ...s,
+            reviewed: s.reviewed + 1,
+            masteredOrCorrect: s.masteredOrCorrect + (rating >= 3 ? 1 : 0)
+          }))
+        }
+        advance()
+      } catch (e) {
+        toast.error(`提交学习进度失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setSubmitting(false)
+      }
+    },
+    [currentCard, submitting, advance]
+  )
+
+  const handleMarkFamiliar = useCallback(async () => {
+    if (!currentCard || submitting) return
+    setSubmitting(true)
+    try {
+      await call(() => window.api.vocab.markFamiliar(currentCard.bookId, currentCard.word))
+      toast.success(`已将 "${currentCard.word}" 标熟跳过`)
+      setStats((s) => ({
+        ...s,
+        reviewed: s.reviewed + 1,
+        masteredOrCorrect: s.masteredOrCorrect + 1
+      }))
+      advance()
+    } catch (e) {
+      toast.error(`标熟失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSubmitting(false)
+    }
+  }, [currentCard, submitting, advance])
+
+  const handleAddToPersonal = async (): Promise<void> => {
+    if (!currentCard || addedToPersonal[currentCard.word]) return
+    try {
+      await call(() =>
+        window.api.vocab.add({
+          word: currentCard.word,
+          phonetic: currentCard.phonetic || null,
+          definition: currentCard.definition,
+          sourceContext: currentCard.exampleEn || null
+        })
+      )
+      setAddedToPersonal((prev) => ({ ...prev, [currentCard.word]: true }))
+      toast.success(`已加入「我的生词本」`)
+    } catch (e) {
+      toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  const handlePickChoice = useCallback(
+    (chosenWord: string) => {
+      if (!currentCard || selectedChoice !== null || submitting) return
+      setSelectedChoice(chosenWord)
+      const isRight = chosenWord === currentCard.word
+      window.setTimeout(() => {
+        void submitReview(isRight ? 4 : 1, !isRight)
+      }, isRight ? 420 : 950)
+    },
+    [currentCard, selectedChoice, submitting, submitReview]
+  )
+
+  // 键盘快捷键支持
+  useEffect(() => {
+    if (isCompleted || !currentCard) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (isImeComposing(e) || hasOpenModal() || hasOpenPopover()) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      if (initialSession.mode === 'spelling') return
+      if (isTextInputTarget(e.target)) return
+
+      if (e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        void handleMarkFamiliar()
+        return
+      }
+
+      if (initialSession.mode === 'flashcard') {
+        if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault()
+          setIsFlipped(true)
+          speakEnglishWord(currentCard.word)
+          return
+        }
+        if (isFlipped) {
+          const hit = FLASHCARD_RATINGS.find((r) => r.key === e.key)
+          if (hit) {
+            e.preventDefault()
+            void submitReview(hit.rating, hit.rating === 0)
+          }
+        }
+      } else if (initialSession.mode === 'choice' && currentCard.choices) {
+        const idx = ['1', '2', '3', '4'].indexOf(e.key)
+        if (idx >= 0 && currentCard.choices[idx]) {
+          e.preventDefault()
+          handlePickChoice(currentCard.choices[idx]!.word)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    isCompleted,
+    currentCard,
+    initialSession.mode,
+    isFlipped,
+    handleMarkFamiliar,
+    submitReview,
+    handlePickChoice
+  ])
+
+  return (
+    <ContentContainer width="read" className="rise space-y-4">
+      <PageHeader
+        eyebrow="05 · WORDBOOK TRAINER"
+        title={initialSession.book.title}
+        aside={!isCompleted ? `${index + 1} / ${queue.length}` : '已完成'}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented
+              aria-label="切换背词模式"
+              options={MODE_OPTIONS}
+              value={initialSession.mode}
+              onChange={(m) => onSwitchMode(initialSession.book.id, m)}
+            />
+            <Button
+              variant="subtle"
+              size="sm"
+              leftIcon={<ArrowLeftIcon size="sm" />}
+              onClick={onExit}
+            >
+              返回词书
+            </Button>
+          </div>
+        }
+      />
+
+      {queue.length === 0 || isCompleted ? (
+        <Surface
+          elevation="raised"
+          padding="lg"
+          className="rise-subtle flex min-h-96 flex-col items-center justify-center py-12 text-center"
+        >
+          <div className="pop-in mb-4 flex h-14 w-14 items-center justify-center rounded-pill border border-ok/30 bg-ok-soft text-ok">
+            <CheckCircleIcon size="lg" />
+          </div>
+          <h2 className="text-heading font-semibold text-ink">
+            {queue.length === 0 ? '今日学习任务已清零' : '本轮词书训练已完成'}
+          </h2>
+          <p className="mt-2 max-w-md text-body text-ink-3">
+            {queue.length === 0
+              ? '今日到期复习与新词额度均已完成。你可以返回选择加练新词或切换其他词书。'
+              : `本轮共巩固 ${stats.reviewed} 词次（通过 ${stats.masteredOrCorrect} 词，错词重刷 ${stats.requeued} 次），SM-2 已自动刷新下次复习间隔。`}
+          </p>
+          <div className="mt-6 flex gap-3">
+            <Button variant="primary" onClick={onExit}>
+              返回词汇中心
+            </Button>
+          </div>
+        </Surface>
+      ) : (
+        currentCard && (
+          <Surface
+            elevation="raised"
+            padding="lg"
+            className="flex min-h-96 flex-col justify-between"
+          >
+            {/* 顶部进度与词头标签 */}
+            <div className="mb-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-ink-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={currentCard.isNew ? 'brand' : 'warn'}>
+                    {currentCard.isNew ? '今日新词' : `复习 · 第 ${currentCard.srsReps} 轮`}
+                  </Badge>
+                  {currentCard.examFreq > 0 && (
+                    <Badge tone="neutral" className="tnum">
+                      真题出现 {currentCard.examFreq} 次
+                    </Badge>
+                  )}
+                  {currentCard.pos && currentCard.pos !== 'other' && (
+                    <Badge tone="neutral">{currentCard.pos}</Badge>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={!!addedToPersonal[currentCard.word]}
+                    onClick={() => void handleAddToPersonal()}
+                  >
+                    {addedToPersonal[currentCard.word] ? '已入生词本' : '+ 生词本'}
+                  </Button>
+                  {initialSession.mode !== 'spelling' && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={submitting}
+                      onClick={() => void handleMarkFamiliar()}
+                      title="太简单直接跳过 (F)"
+                    >
+                      标熟 (F)
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="h-1.5 w-full overflow-hidden rounded-pill bg-surface-sunken">
+                <div
+                  className="h-full rounded-pill bg-accent transition-[width] duration-200"
+                  style={{ width: `${Math.round(((index + 1) / queue.length) * 100)}%` }}
+                />
+              </div>
+            </div>
+
+            {/* 模式 1：极速翻卡 */}
+            {initialSession.mode === 'flashcard' && (
+              <div className="flex flex-1 flex-col justify-between text-center">
+                <div className="pt-4">
+                  <div className="flex items-center justify-center gap-2">
+                    <span
+                      lang="en"
+                      className="selectable font-serif text-display font-semibold tracking-tight text-ink"
+                    >
+                      {currentCard.word}
+                    </span>
+                    <IconButton
+                      label="朗读发音"
+                      size="sm"
+                      onClick={() => speakEnglishWord(currentCard.word)}
+                    >
+                      <VolumeIcon size="sm" />
+                    </IconButton>
+                  </div>
+                  {currentCard.phonetic && (
+                    <p className="selectable mt-1 font-mono text-body text-ink-3">
+                      {currentCard.phonetic}
+                    </p>
+                  )}
+                </div>
+
+                {isFlipped ? (
+                  <div className="rise my-6 space-y-4 border-t border-line pt-5 text-left">
+                    <div>
+                      <p className="font-mono text-caption uppercase tracking-wider text-ink-3">
+                        释义
+                      </p>
+                      <p className="selectable mt-1 text-title font-medium leading-relaxed text-ink">
+                        {currentCard.definition}
+                      </p>
+                    </div>
+
+                    {currentCard.exampleEn && (
+                      <div className="rounded-ctl border border-line bg-surface-sunken/70 p-3.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-micro uppercase tracking-wider text-accent">
+                            真题原句语境
+                          </span>
+                          {currentCard.sourcePaper && (
+                            <span className="text-micro text-ink-3">{currentCard.sourcePaper}</span>
+                          )}
+                        </div>
+                        <p lang="en" className="selectable font-serif text-body leading-relaxed text-ink">
+                          {currentCard.exampleEn}
+                        </p>
+                        {currentCard.exampleZh && (
+                          <p className="selectable text-fine text-ink-3">{currentCard.exampleZh}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="my-10 flex flex-col items-center gap-2.5">
+                    <Button
+                      variant="outline"
+                      size="lg"
+                      onClick={() => {
+                        setIsFlipped(true)
+                        speakEnglishWord(currentCard.word)
+                      }}
+                    >
+                      显示释义与真题例句
+                    </Button>
+                    <span className="flex items-center gap-1.5 text-caption text-ink-3">
+                      按 <Kbd>Space</Kbd> 翻面 · <Kbd>F</Kbd> 标熟跳过
+                    </span>
+                  </div>
+                )}
+
+                {isFlipped && (
+                  <div className="rise-subtle mt-auto border-t border-line pt-4">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {FLASHCARD_RATINGS.map((r) => (
+                        <button
+                          key={r.key}
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void submitReview(r.rating, r.rating === 0)}
+                          className={cn(
+                            'flex min-h-14 flex-col items-center justify-center rounded-ctl border px-2 py-2 transition-[transform,color,background-color] duration-150 motion-safe:hover:-translate-y-0.5 disabled:opacity-50',
+                            r.cls
+                          )}
+                        >
+                          <span className="text-body font-semibold">
+                            <Kbd className="mr-1 text-micro">{r.key}</Kbd>
+                            {r.label}
+                          </span>
+                          <span className="mt-0.5 text-micro opacity-80">{r.sub}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 模式 2：四选一快刷 */}
+            {initialSession.mode === 'choice' && (
+              <div className="flex flex-1 flex-col justify-between space-y-6">
+                <div className="pt-4 text-center">
+                  <div className="flex items-center justify-center gap-2">
+                    <span
+                      lang="en"
+                      className="selectable font-serif text-display font-semibold tracking-tight text-ink"
+                    >
+                      {currentCard.word}
+                    </span>
+                    <IconButton
+                      label="朗读发音"
+                      size="sm"
+                      onClick={() => speakEnglishWord(currentCard.word)}
+                    >
+                      <VolumeIcon size="sm" />
+                    </IconButton>
+                  </div>
+                  {currentCard.phonetic && (
+                    <p className="mt-1 font-mono text-body text-ink-3">{currentCard.phonetic}</p>
+                  )}
+                  {currentCard.exampleEn && selectedChoice !== null && (
+                    <p lang="en" className="mx-auto mt-3 max-w-lg text-fine text-ink-3">
+                      {currentCard.exampleEn}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  {(currentCard.choices ?? []).map((opt, idx) => {
+                    const isPicked = selectedChoice === opt.word
+                    const isAnswer = opt.word === currentCard.word
+                    const showResult = selectedChoice !== null
+
+                    return (
+                      <button
+                        key={opt.word}
+                        type="button"
+                        disabled={showResult || submitting}
+                        onClick={() => handlePickChoice(opt.word)}
+                        className={cn(
+                          'flex w-full items-center gap-3 rounded-ctl border px-4 py-3 text-left transition-colors',
+                          !showResult &&
+                            'border-line bg-surface-sunken/50 hover:border-accent hover:bg-accent-soft/40',
+                          showResult && isAnswer && 'border-ok bg-ok-soft text-ok',
+                          showResult && isPicked && !isAnswer && 'border-bad bg-bad-soft text-bad',
+                          showResult && !isPicked && !isAnswer && 'border-line opacity-55'
+                        )}
+                      >
+                        <Kbd className="shrink-0 font-mono">{idx + 1}</Kbd>
+                        <span className="flex-1 text-body leading-snug text-ink">
+                          {opt.definition}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* 模式 3：听音拼写 */}
+            {initialSession.mode === 'spelling' && (
+              <SpellingTrainer
+                card={currentCard}
+                submitting={submitting}
+                onComplete={(rating) => void submitReview(rating, rating < 3)}
+                onMarkFamiliar={() => void handleMarkFamiliar()}
+              />
+            )}
+          </Surface>
+        )
+      )}
+    </ContentContainer>
+  )
+}

@@ -22,12 +22,25 @@ interface WtVocabGuidePanelProps {
 }
 
 type GuideSection = 'replacements' | 'connectors' | 'themes'
+type GuideLevelFilter = 'all' | 'CET4' | 'CET6'
 
 const SECTION_OPTIONS: SegmentedOption<GuideSection>[] = [
   { label: '高分替换词', value: 'replacements' },
-  { label: '逻辑句架', value: 'connectors' },
+  { label: '逻辑句架与模板', value: 'connectors' },
   { label: '翻译热词', value: 'themes' }
 ]
+
+const LEVEL_OPTIONS: SegmentedOption<GuideLevelFilter>[] = [
+  { label: '全部级别', value: 'all' },
+  { label: 'CET-4', value: 'CET4' },
+  { label: 'CET-6', value: 'CET6' }
+]
+
+function matchesLevel(itemLevel: 'CET4' | 'CET6' | 'all' | undefined, filter: GuideLevelFilter): boolean {
+  if (filter === 'all') return true
+  if (!itemLevel || itemLevel === 'all') return true
+  return itemLevel === filter
+}
 
 export default function WtVocabGuidePanel({
   vocabGuide,
@@ -35,6 +48,7 @@ export default function WtVocabGuidePanel({
   onInsertText
 }: WtVocabGuidePanelProps): React.JSX.Element {
   const [section, setSection] = useState<GuideSection>('replacements')
+  const [levelFilter, setLevelFilter] = useState<GuideLevelFilter>('all')
   const [query, setQuery] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [addedWords, setAddedWords] = useState<Record<string, boolean>>({})
@@ -72,7 +86,14 @@ export default function WtVocabGuidePanel({
   }
 
   const filteredReplacements = useMemo(() => {
-    const match = (item: { basic: string; advanced: string; collocation: string; meaning: string }) => {
+    const match = (item: {
+      basic: string
+      advanced: string
+      collocation: string
+      meaning: string
+      level?: 'CET4' | 'CET6' | 'all'
+    }) => {
+      if (!matchesLevel(item.level, levelFilter)) return false
       if (!normalizedQuery) return true
       return (
         item.basic.toLowerCase().includes(normalizedQuery) ||
@@ -86,14 +107,16 @@ export default function WtVocabGuidePanel({
       adjectives: vocabGuide.writingReplacements.adjectives.filter(match),
       nouns: vocabGuide.writingReplacements.nouns.filter(match)
     }
-  }, [vocabGuide, normalizedQuery])
+  }, [vocabGuide, normalizedQuery, levelFilter])
 
   const filteredConnectors = useMemo(() => {
+    const levelConnectors = vocabGuide.connectors.filter((g) => matchesLevel(g.level, levelFilter))
+    const levelTemplates = vocabGuide.templates.filter((t) => matchesLevel(t.level, levelFilter))
     if (!normalizedQuery) {
-      return { connectors: vocabGuide.connectors, templates: vocabGuide.templates }
+      return { connectors: levelConnectors, templates: levelTemplates }
     }
     return {
-      connectors: vocabGuide.connectors
+      connectors: levelConnectors
         .map((g) => ({
           ...g,
           items: g.items.filter(
@@ -103,18 +126,20 @@ export default function WtVocabGuidePanel({
           )
         }))
         .filter((g) => g.items.length > 0),
-      templates: vocabGuide.templates.filter(
+      templates: levelTemplates.filter(
         (t) =>
           t.title.toLowerCase().includes(normalizedQuery) ||
           t.en.toLowerCase().includes(normalizedQuery) ||
-          t.zh.toLowerCase().includes(normalizedQuery)
+          t.zh.toLowerCase().includes(normalizedQuery) ||
+          (t.genre && t.genre.toLowerCase().includes(normalizedQuery))
       )
     }
-  }, [vocabGuide, normalizedQuery])
+  }, [vocabGuide, normalizedQuery, levelFilter])
 
   const filteredThemes = useMemo(() => {
-    if (!normalizedQuery) return vocabGuide.translationThemes
-    return vocabGuide.translationThemes
+    const levelThemes = vocabGuide.translationThemes.filter((g) => matchesLevel(g.level, levelFilter))
+    if (!normalizedQuery) return levelThemes
+    return levelThemes
       .map((g) => ({
         ...g,
         items: g.items.filter(
@@ -125,7 +150,7 @@ export default function WtVocabGuidePanel({
         )
       }))
       .filter((g) => g.items.length > 0)
-  }, [vocabGuide, normalizedQuery])
+  }, [vocabGuide, normalizedQuery, levelFilter])
 
   const replacementSections = [
     { label: '动词高分替换', items: filteredReplacements.verbs, keyPrefix: 'v' },
@@ -136,12 +161,20 @@ export default function WtVocabGuidePanel({
   return (
     <div className="space-y-4">
       <div className={cn('flex flex-wrap items-center justify-between gap-2', compact && 'gap-2')}>
-        <Segmented
-          aria-label="提分词库分类"
-          options={SECTION_OPTIONS}
-          value={section}
-          onChange={setSection}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            aria-label="提分词库分类"
+            options={SECTION_OPTIONS}
+            value={section}
+            onChange={setSection}
+          />
+          <Segmented
+            aria-label="提分词库级别筛选"
+            options={LEVEL_OPTIONS}
+            value={levelFilter}
+            onChange={setLevelFilter}
+          />
+        </div>
 
         <Input
           type="search"
@@ -308,17 +341,36 @@ export default function WtVocabGuidePanel({
                           key={key}
                           className="space-y-1.5 rounded-ctl border border-accent/25 bg-accent-soft/45 p-3"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <Badge tone="brand">{tpl.title}</Badge>
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() => handleCopy(key, tpl.en)}
-                            >
-                              {copiedKey === key ? '已复制' : '复制句架'}
-                            </Button>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone="brand">{tpl.title}</Badge>
+                              {tpl.level && tpl.level !== 'all' && (
+                                <Badge tone={tpl.level === 'CET4' ? 'sectionA' : 'sectionB'}>
+                                  {tpl.level === 'CET4' ? 'CET-4' : 'CET-6'}
+                                </Badge>
+                              )}
+                              {tpl.genre && <Badge tone="neutral">{tpl.genre}</Badge>}
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {onInsertText && (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() => onInsertText(tpl.en)}
+                                >
+                                  插入
+                                </Button>
+                              )}
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => handleCopy(key, tpl.en)}
+                              >
+                                {copiedKey === key ? '已复制' : '复制句架'}
+                              </Button>
+                            </div>
                           </div>
-                          <p className="selectable font-mono text-fine leading-relaxed text-ink">
+                          <p className="selectable whitespace-pre-line font-mono text-fine leading-relaxed text-ink">
                             {tpl.en}
                           </p>
                           <p className="text-fine text-ink-3">{tpl.zh}</p>

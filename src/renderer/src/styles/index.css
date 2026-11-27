@@ -151,7 +151,7 @@
   --text-caption: 0.75rem;
   --text-fine: 0.8125rem;
   --text-body: 0.875rem;
-  --text-reading: clamp(1rem, 0.95rem + 0.22vw, 1.0625rem);
+  --text-reading: calc(clamp(1rem, 0.95rem + 0.22vw, 1.0625rem) * var(--reading-font-scale, 1));
   --text-title: 1rem;
   --text-heading: 1.25rem;
   --text-display: 1.75rem;
@@ -187,6 +187,10 @@
 :root,
 [data-theme='light'] {
   color-scheme: light;
+
+  /* 排版缩放默认因子（由 typography.ts 实时更新） */
+  --ui-font-scale: 1;
+  --reading-font-scale: 1;
 
   /* 4pt 间距阶梯参考变量 */
   --space-1: 4px;
@@ -376,6 +380,10 @@
 /* ============================================================================
  * 6. 文档基础排版、选区、焦点与滚动条
  * ============================================================================ */
+
+html {
+  font-size: calc(100% * var(--ui-font-scale, 1));
+}
 
 html,
 body,

@@ -36,6 +36,7 @@ import {
   BarChartIcon,
   BookOpenIcon,
   Button,
+  ClockIcon,
   CompassIcon,
   FileTextIcon,
   LibraryIcon,
@@ -55,6 +56,8 @@ import VocabPage from './pages/VocabPage'
 import StatsPage from './pages/StatsPage'
 import ResourcesPage from './pages/ResourcesPage'
 import WritingTranslationPage from './pages/WritingTranslationPage'
+import ReadingLibraryPage from './pages/ReadingLibraryPage'
+import MockExamPage from './pages/MockExamPage'
 import SettingsModal, { type SettingsGroup } from './components/settings/SettingsModal'
 
 const DesignGalleryPage = import.meta.env.DEV
@@ -63,6 +66,8 @@ const DesignGalleryPage = import.meta.env.DEV
 
 type Tab =
   | 'library'
+  | 'mock-exam'
+  | 'reading'
   | 'topic'
   | 'writing-translation'
   | 'wrongbook'
@@ -80,48 +85,62 @@ const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
     id: 'library',
     label: '真题库',
     shortcut: '1',
-    keywords: 'library papers zhentiku 真题 试卷',
+    keywords: 'library papers zhentiku 真题 试卷 听力',
     icon: <LibraryIcon size="sm" />
+  },
+  {
+    id: 'mock-exam',
+    label: '全真模考',
+    shortcut: '2',
+    keywords: 'mock exam mokao 全真 模考 710 整卷',
+    icon: <ClockIcon size="sm" />
+  },
+  {
+    id: 'reading',
+    label: '阅读理解',
+    shortcut: '3',
+    keywords: 'reading yuedu 阅读 选词 长篇匹配 仔细阅读',
+    icon: <FileTextIcon size="sm" />
   },
   {
     id: 'topic',
     label: '专项训练',
-    shortcut: '2',
+    shortcut: '4',
     keywords: 'topic drill zhuanxiang 主题 专项',
     icon: <TargetIcon size="sm" />
   },
   {
     id: 'writing-translation',
     label: '写作与翻译',
-    shortcut: '3',
+    shortcut: '5',
     keywords: 'writing translation xiezuo fanyi 写作 翻译',
     icon: <PenLineIcon size="sm" />
   },
   {
     id: 'wrongbook',
     label: '错题本',
-    shortcut: '4',
+    shortcut: '6',
     keywords: 'wrongbook cuotiben 错题 复习',
     icon: <FileTextIcon size="sm" />
   },
   {
     id: 'vocab',
     label: '词汇中心',
-    shortcut: '5',
+    shortcut: '7',
     keywords: 'vocab vocabulary shengciben 生词 单词 词书 背诵',
     icon: <BookOpenIcon size="sm" />
   },
   {
     id: 'stats',
     label: '统计',
-    shortcut: '6',
+    shortcut: '8',
     keywords: 'stats statistics tongji 统计 图表 数据',
     icon: <BarChartIcon size="sm" />
   },
   {
     id: 'resources',
     label: '学习资源',
-    shortcut: '7',
+    shortcut: '9',
     keywords: 'resources ziyuan 资源 学习',
     icon: <CompassIcon size="sm" />
   }
@@ -129,10 +148,12 @@ const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
 
 const TAB_WIDTH: Record<Tab, ContentWidth> = {
   library: 'default',
+  'mock-exam': 'default',
+  reading: 'default',
   topic: 'default',
   'writing-translation': 'narrow',
   wrongbook: 'default',
-  vocab: 'narrow',
+  vocab: 'default',
   stats: 'default',
   resources: 'default'
 }
@@ -167,6 +188,10 @@ export default function App(): React.JSX.Element {
   const [yearFilter, setYearFilter] = useState<'all' | number>('all')
   const [statsOverview, setStatsOverview] = useState<StatsOverview | null>(null)
   const [wtWorkspaceActive, setWtWorkspaceActive] = useState(false)
+  const [readingWorkspaceActive, setReadingWorkspaceActive] = useState(false)
+  const [mockArenaActive, setMockArenaActive] = useState(false)
+  const [mockReviewWide, setMockReviewWide] = useState(false)
+  const [incompleteMockTitle, setIncompleteMockTitle] = useState<string | null>(null)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup>('preferences')
   const [isCommandOpen, setIsCommandOpen] = useState(false)
@@ -186,6 +211,8 @@ export default function App(): React.JSX.Element {
   const selectTheme = useSettingsStore((s) => s.selectTheme)
   const sidebarCollapsed = useSettingsStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useSettingsStore((s) => s.toggleSidebar)
+  const readingFontScale = useSettingsStore((s) => s.readingFontScale)
+  const setReadingFontScale = useSettingsStore((s) => s.setReadingFontScale)
   const lastPractice = useSettingsStore((s) => s.lastPractice)
   const setLastPractice = useSettingsStore((s) => s.setLastPractice)
 
@@ -226,6 +253,13 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     loadPapers()
     loadStatsOverview()
+    call(() => window.api.mock.listPapers())
+      .then((res) => {
+        if (res.incompleteSession) {
+          setIncompleteMockTitle(res.incompleteSession.title)
+        }
+      })
+      .catch(() => {})
   }, [loadPapers, loadStatsOverview])
 
   useEffect(() => {
@@ -328,6 +362,13 @@ export default function App(): React.JSX.Element {
           setTab(next)
           if (next !== 'writing-translation') {
             setWtWorkspaceActive(false)
+          }
+          if (next !== 'reading') {
+            setReadingWorkspaceActive(false)
+          }
+          if (next !== 'mock-exam') {
+            setMockArenaActive(false)
+            setMockReviewWide(false)
           }
         },
         onFinish: focusMainHeading
@@ -455,9 +496,15 @@ export default function App(): React.JSX.Element {
         return
       }
 
-      // Ctrl/Cmd + 1..7：切换 7 个主导航（模考答题中禁用、输入态/弹窗打开时禁用；交卷停留 ResultPage 时放行）
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '7') {
-        if (activeSession?.mode === 'mock' && !sessionSubmitted) return
+      // Ctrl/Cmd + 1..8：切换主导航（模考答题中禁用、输入态/弹窗打开时禁用；交卷停留 ResultPage 时放行）
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key >= '1' &&
+        e.key <= String(TABS.length)
+      ) {
+        if ((activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive) return
         if (isTextInputTarget(e.target) || hasOpenModal()) return
         const targetTab = TABS[Number(e.key) - 1]
         if (!targetTab) return
@@ -515,6 +562,32 @@ export default function App(): React.JSX.Element {
       )
     }
 
+    if (tab === 'mock-exam' && mockArenaActive) {
+      return (
+        <>
+          <ErrorBoundary
+            onGoHome={() => {
+              setMockArenaActive(false)
+              navigateTab('library')
+            }}
+            homeLabel="返回真题库"
+          >
+            <MockExamPage
+              onOpenSettings={() => openSettings('ai')}
+              onArenaActiveChange={setMockArenaActive}
+              onWorkspaceActiveChange={setMockReviewWide}
+            />
+          </ErrorBoundary>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            lockPreferences={true}
+            initialGroup={settingsInitialGroup}
+          />
+        </>
+      )
+    }
+
     return (
       <>
         <AppShell
@@ -533,13 +606,22 @@ export default function App(): React.JSX.Element {
               preferredLightThemeId={preferredLightThemeId}
               preferredDarkThemeId={preferredDarkThemeId}
               customThemes={customThemes}
+              readingFontScale={readingFontScale}
+              onChangeReadingFontScale={setReadingFontScale}
               onSelectMode={handleSelectThemeMode}
               onSelectTheme={handleSelectTheme}
               onOpenAppearanceSettings={() => openSettings('appearance')}
             />
           }
           onGoHome={() => navigateTab('library')}
-          width={tab === 'writing-translation' && wtWorkspaceActive ? 'default' : TAB_WIDTH[tab]}
+          width={
+            (tab === 'reading' && readingWorkspaceActive) ||
+            (tab === 'mock-exam' && mockReviewWide)
+              ? 'wide'
+              : tab === 'writing-translation' && wtWorkspaceActive
+                ? 'default'
+                : TAB_WIDTH[tab]
+          }
           devActions={
             import.meta.env.DEV ? (
               <Button
@@ -555,19 +637,60 @@ export default function App(): React.JSX.Element {
           }
         >
           {tab === 'library' && (
-            <PaperLibraryPage
-              papers={papers}
-              error={error}
-              levelFilter={levelFilter}
-              onLevelFilterChange={setLevelFilter}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
-              yearFilter={yearFilter}
-              onYearFilterChange={setYearFilter}
-              statsOverview={statsOverview}
-              lastPractice={lastPractice}
-              onReload={reloadLibrary}
-              onStartSession={startPaperSession}
+            <div className="space-y-4">
+              {incompleteMockTitle && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warn/45 bg-warn-soft/25 px-4 py-3">
+                  <span className="text-fine text-ink">
+                    检测到未完成的全真整卷模考：<strong>{incompleteMockTitle}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setIncompleteMockTitle(null)}
+                    >
+                      稍后
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      onClick={() => {
+                        setIncompleteMockTitle(null)
+                        navigateTab('mock-exam')
+                      }}
+                    >
+                      继续考场
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <PaperLibraryPage
+                papers={papers}
+                error={error}
+                levelFilter={levelFilter}
+                onLevelFilterChange={setLevelFilter}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                yearFilter={yearFilter}
+                onYearFilterChange={setYearFilter}
+                statsOverview={statsOverview}
+                lastPractice={lastPractice}
+                onReload={reloadLibrary}
+                onStartSession={startPaperSession}
+              />
+            </div>
+          )}
+          {tab === 'mock-exam' && (
+            <MockExamPage
+              onOpenSettings={() => openSettings('ai')}
+              onArenaActiveChange={setMockArenaActive}
+              onWorkspaceActiveChange={setMockReviewWide}
+            />
+          )}
+          {tab === 'reading' && (
+            <ReadingLibraryPage
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onWorkspaceActiveChange={setReadingWorkspaceActive}
             />
           )}
           {tab === 'topic' && (

@@ -37,11 +37,23 @@ interface WritingTranslationPageProps {
 
 type SubView = 'sets' | 'vocab'
 type LevelFilter = 'all' | 'CET6' | 'CET4'
+type PracticeStatusFilter = 'all' | 'practiced' | 'unpracticed'
 
 const LEVEL_FILTERS: readonly SegmentedOption<LevelFilter>[] = [
   { value: 'all', label: '全部级别' },
   { value: 'CET6', label: 'CET-6' },
   { value: 'CET4', label: 'CET-4' }
+]
+
+const STATUS_FILTERS: readonly SegmentedOption<PracticeStatusFilter>[] = [
+  { value: 'all', label: '全部状态' },
+  { value: 'practiced', label: '已练习' },
+  { value: 'unpracticed', label: '未练习' }
+]
+
+const STRATEGY_LEVEL_OPTIONS: readonly SegmentedOption<'CET6' | 'CET4'>[] = [
+  { value: 'CET6', label: 'CET-6 六级总纲' },
+  { value: 'CET4', label: 'CET-4 四级总纲' }
 ]
 
 function normalizeWtLevel(item: Pick<WtSetSummary, 'id' | 'level'>): 'CET4' | 'CET6' {
@@ -59,10 +71,12 @@ export default function WritingTranslationPage({
 
   const [subView, setSubView] = useState<SubView>('sets')
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all')
+  const [statusFilter, setStatusFilter] = useState<PracticeStatusFilter>('all')
   const [yearFilter, setYearFilter] = useState<number | 'all'>('all')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [showStrategy, setShowStrategy] = useState(false)
+  const [strategyLevel, setStrategyLevel] = useState<'CET6' | 'CET4'>('CET6')
 
   const [activePractice, setActivePractice] = useState<{
     setKey: string
@@ -105,11 +119,39 @@ export default function WritingTranslationPage({
     [categories]
   )
 
+  const practiceStats = useMemo(() => {
+    if (!sets) return null
+    const scopeSets =
+      levelFilter === 'all' ? sets : sets.filter((s) => normalizeWtLevel(s) === levelFilter)
+    const wPracticed = scopeSets.filter((s) => s.writingCount > 0)
+    const tPracticed = scopeSets.filter((s) => s.translationCount > 0)
+    const bothOrEither = scopeSets.filter((s) => s.writingCount > 0 || s.translationCount > 0)
+    const wScores = wPracticed
+      .map((s) => s.writingLastScore)
+      .filter((x): x is number => x !== null)
+    const tScores = tPracticed
+      .map((s) => s.translationLastScore)
+      .filter((x): x is number => x !== null)
+    const avg = (arr: number[]): string =>
+      arr.length === 0 ? '—' : (arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)
+    return {
+      total: scopeSets.length,
+      practicedSets: bothOrEither.length,
+      writingSets: wPracticed.length,
+      writingAvg: avg(wScores),
+      translationSets: tPracticed.length,
+      translationAvg: avg(tScores)
+    }
+  }, [sets, levelFilter])
+
   const filteredSets = useMemo(() => {
     if (!sets) return null
     const q = searchQuery.trim().toLowerCase()
     return sets.filter((s) => {
       if (levelFilter !== 'all' && normalizeWtLevel(s) !== levelFilter) return false
+      const hasPracticed = s.writingCount > 0 || s.translationCount > 0
+      if (statusFilter === 'practiced' && !hasPracticed) return false
+      if (statusFilter === 'unpracticed' && hasPracticed) return false
       if (yearFilter !== 'all' && s.year !== yearFilter) return false
       if (categoryFilter !== 'all' && s.translationCategory !== categoryFilter) return false
       if (q) {
@@ -119,7 +161,7 @@ export default function WritingTranslationPage({
       }
       return true
     })
-  }, [sets, levelFilter, yearFilter, categoryFilter, searchQuery])
+  }, [sets, levelFilter, statusFilter, yearFilter, categoryFilter, searchQuery])
 
   const yearOptions = useMemo<SelectOption[]>(
     () => [
@@ -218,46 +260,74 @@ export default function WritingTranslationPage({
       />
 
       <div className="space-y-6">
-        {/* 可折叠的写作守则与翻译破题三步法 */}
+        {/* 可折叠的写作守则与翻译破题三步法（支持 CET-6 / CET-4 切换） */}
         <Collapsible open={showStrategy}>
-          <div className="grid grid-cols-1 gap-4 pb-1 md:grid-cols-2">
-            <Surface elevation="raised" padding="md" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
-                <h2 className="text-title font-semibold text-ink">CET-6 给定首句写作核心守则</h2>
-                <Badge tone="sectionB">Part I 写作</Badge>
-              </div>
-              <ContentContainer width="read" className="mx-0">
-                <ul className="space-y-1.5 text-fine leading-relaxed text-ink-2">
-                  {meta.strategyGuide.writingRules.map((rule, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span aria-hidden="true" className="font-bold text-accent">
-                        •
-                      </span>
-                      <span>{rule}</span>
-                    </li>
-                  ))}
-                </ul>
-              </ContentContainer>
-            </Surface>
+          <div className="space-y-3 pb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Segmented
+                aria-label="总纲级别切换"
+                options={STRATEGY_LEVEL_OPTIONS}
+                value={strategyLevel}
+                onChange={setStrategyLevel}
+              />
+              <span className="text-caption text-ink-3">
+                {strategyLevel === 'CET4'
+                  ? '四级建议篇幅 120–180 词，覆盖议论/书信/图画全题型'
+                  : '六级建议篇幅 150–200 词，强调形合降级与逻辑论证'}
+              </span>
+            </div>
 
-            <Surface elevation="raised" padding="md" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
-                <h2 className="text-title font-semibold text-ink">CET-6 段落汉译英破题三步法</h2>
-                <Badge tone="sectionA">Part IV 翻译</Badge>
-              </div>
-              <ContentContainer width="read" className="mx-0">
-                <ul className="space-y-1.5 text-fine leading-relaxed text-ink-2">
-                  {meta.strategyGuide.translationSteps.map((step, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <span aria-hidden="true" className="font-bold text-accent">
-                        •
-                      </span>
-                      <span>{step}</span>
-                    </li>
-                  ))}
-                </ul>
-              </ContentContainer>
-            </Surface>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Surface elevation="raised" padding="md" className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
+                  <h2 className="text-title font-semibold text-ink">
+                    {strategyLevel === 'CET4' ? 'CET-4 四级写作核心守则' : 'CET-6 六级写作核心守则'}
+                  </h2>
+                  <Badge tone="sectionB">Part I 写作</Badge>
+                </div>
+                <ContentContainer width="read" className="mx-0">
+                  <ul className="space-y-1.5 text-fine leading-relaxed text-ink-2">
+                    {(strategyLevel === 'CET4' && meta.strategyGuide.cet4WritingRules?.length
+                      ? meta.strategyGuide.cet4WritingRules
+                      : meta.strategyGuide.writingRules
+                    ).map((rule, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span aria-hidden="true" className="font-bold text-accent">
+                          •
+                        </span>
+                        <span>{rule}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </ContentContainer>
+              </Surface>
+
+              <Surface elevation="raised" padding="md" className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 border-b border-line pb-2.5">
+                  <h2 className="text-title font-semibold text-ink">
+                    {strategyLevel === 'CET4'
+                      ? 'CET-4 四级段落汉译英指南'
+                      : 'CET-6 六级段落汉译英破题指南'}
+                  </h2>
+                  <Badge tone="sectionA">Part IV 翻译</Badge>
+                </div>
+                <ContentContainer width="read" className="mx-0">
+                  <ul className="space-y-1.5 text-fine leading-relaxed text-ink-2">
+                    {(strategyLevel === 'CET4' && meta.strategyGuide.cet4TranslationSteps?.length
+                      ? meta.strategyGuide.cet4TranslationSteps
+                      : meta.strategyGuide.translationSteps
+                    ).map((step, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span aria-hidden="true" className="font-bold text-accent">
+                          •
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </ContentContainer>
+              </Surface>
+            </div>
           </div>
         </Collapsible>
 
@@ -266,7 +336,47 @@ export default function WritingTranslationPage({
             <WtVocabGuidePanel vocabGuide={meta.vocabGuide} />
           </div>
         ) : (
-          <div className="rise-subtle space-y-6">
+          <div className="rise-subtle space-y-5">
+            {/* 练习进度与均分概览条 */}
+            {practiceStats && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Surface elevation="raised" padding="sm" className="px-4 py-3">
+                  <div className="text-caption text-ink-3">当前范围套卷</div>
+                  <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                    {practiceStats.total}
+                    <span className="ml-1 font-sans text-fine font-normal text-ink-3">套</span>
+                  </div>
+                </Surface>
+                <Surface elevation="raised" padding="sm" className="px-4 py-3">
+                  <div className="text-caption text-ink-3">写作已练 / 均分</div>
+                  <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                    {practiceStats.writingSets}
+                    <span className="ml-1.5 font-mono text-fine font-normal text-accent">
+                      均分 {practiceStats.writingAvg}
+                    </span>
+                  </div>
+                </Surface>
+                <Surface elevation="raised" padding="sm" className="px-4 py-3">
+                  <div className="text-caption text-ink-3">翻译已练 / 均分</div>
+                  <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                    {practiceStats.translationSets}
+                    <span className="ml-1.5 font-mono text-fine font-normal text-accent">
+                      均分 {practiceStats.translationAvg}
+                    </span>
+                  </div>
+                </Surface>
+                <Surface elevation="raised" padding="sm" className="px-4 py-3">
+                  <div className="text-caption text-ink-3">已覆盖练习套数</div>
+                  <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                    {practiceStats.practicedSets}
+                    <span className="ml-1 font-sans text-fine font-normal text-ink-3">
+                      / {practiceStats.total}
+                    </span>
+                  </div>
+                </Surface>
+              </div>
+            )}
+
             {/* 筛选条 */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
@@ -277,6 +387,13 @@ export default function WritingTranslationPage({
                   onChange={setLevelFilter}
                 />
 
+                <Segmented
+                  aria-label="按练习状态筛选"
+                  options={STATUS_FILTERS}
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                />
+
                 <Select
                   aria-label="按年份筛选"
                   size="sm"
@@ -285,7 +402,7 @@ export default function WritingTranslationPage({
                     setYearFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
                   }
                   options={yearOptions}
-                  containerClassName="w-32"
+                  containerClassName="w-28"
                 />
 
                 <Select
@@ -294,7 +411,7 @@ export default function WritingTranslationPage({
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
                   options={categoryOptions}
-                  containerClassName="w-40"
+                  containerClassName="w-36"
                 />
               </div>
 
@@ -325,6 +442,7 @@ export default function WritingTranslationPage({
                     variant="subtle"
                     onClick={() => {
                       setLevelFilter('all')
+                      setStatusFilter('all')
                       setYearFilter('all')
                       setCategoryFilter('all')
                       setSearchQuery('')

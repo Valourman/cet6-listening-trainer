@@ -192,12 +192,20 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
   const sectionEmpty = data ? data.sectionAccuracy.every((s) => s.total === 0) : true
   const typeEmpty = data ? data.typeAccuracy.every((t) => t.total === 0) : true
   const tagEmpty = data ? data.wrongByTag.length === 0 : true
-  const hasAny =
+  const wtStats = data?.writingTranslation
+  const readingStats = data?.reading
+  const mockStats = data?.mockExam
+  const hasListeningData =
     data !== null &&
     (data.accuracyTrend.length > 0 ||
       data.sectionAccuracy.some((s) => s.total > 0) ||
       data.typeAccuracy.some((t) => t.total > 0) ||
       data.wrongByTag.length > 0)
+  const hasAny =
+    hasListeningData ||
+    Boolean(wtStats && wtStats.totalSubmissions > 0) ||
+    Boolean(readingStats && readingStats.totalAttempts > 0) ||
+    Boolean(mockStats && mockStats.totalSessions > 0)
 
   const maxTag = data ? Math.max(1, ...data.wrongByTag.map((t) => t.count)) : 1
   const totalTagFreq = data ? data.wrongByTag.reduce((sum, t) => sum + t.count, 0) : 0
@@ -272,7 +280,7 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
           />
         )}
 
-        {hasAny && options && insights && (
+        {hasListeningData && options && insights && (
           <>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <ChartCard
@@ -349,6 +357,151 @@ export default function StatsPage({ onGoLibrary }: StatsPageProps): React.JSX.El
               )}
             </Surface>
           </>
+        )}
+
+        {wtStats && wtStats.totalSubmissions > 0 && (
+          <Surface elevation="raised" padding="md" className="space-y-4">
+            <SectionLabel index="06" ruled>
+              写作与翻译训练统计
+            </SectionLabel>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">累计写译草稿</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {wtStats.totalSubmissions}
+                  <span className="ml-1 font-sans text-caption font-normal text-ink-3">篇</span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">Part I 写作</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {wtStats.writingCount}
+                  <span className="ml-1.5 font-mono text-caption font-normal text-accent">
+                    {wtStats.avgWritingScore !== null
+                      ? `均分 ${wtStats.avgWritingScore.toFixed(1)}/106.5`
+                      : '待批改'}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">Part IV 翻译</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {wtStats.translationCount}
+                  <span className="ml-1.5 font-mono text-caption font-normal text-accent">
+                    {wtStats.avgTranslationScore !== null
+                      ? `均分 ${wtStats.avgTranslationScore.toFixed(1)}/106.5`
+                      : '待批改'}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">写译专练用时</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {studyTime(wtStats.totalStudyMs)}
+                </div>
+              </div>
+            </div>
+          </Surface>
+        )}
+        {readingStats && readingStats.totalAttempts > 0 && (
+          <Surface elevation="raised" padding="md" className="space-y-4">
+            <SectionLabel index="07" ruled>
+              阅读理解训练统计
+            </SectionLabel>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">阅读交卷次数</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {readingStats.totalAttempts}
+                  <span className="ml-1 font-sans text-caption font-normal text-ink-3">次</span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">平均估算分</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-accent">
+                  {readingStats.avgScaledScore !== null
+                    ? readingStats.avgScaledScore.toFixed(1)
+                    : '—'}
+                  <span className="ml-1 font-mono text-caption font-normal text-ink-3">/248.5</span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">最高估算分</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ok">
+                  {readingStats.bestScaledScore !== null
+                    ? readingStats.bestScaledScore.toFixed(1)
+                    : '—'}
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">阅读累计用时</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {studyTime(readingStats.totalStudyMs)}
+                </div>
+              </div>
+            </div>
+            {readingStats.sectionAccuracy.length > 0 && (
+              <div className="flex flex-wrap gap-2 border-t border-line pt-3 text-caption">
+                {readingStats.sectionAccuracy.map((sec) => (
+                  <div
+                    key={sec.code}
+                    className="rounded-ctl border border-line bg-surface px-3 py-1.5"
+                  >
+                    <span className="font-semibold text-ink">Section {sec.code}：</span>
+                    <span className="tnum font-mono text-accent">
+                      {Math.round(sec.accuracy * 100)}%
+                    </span>
+                    <span className="ml-1 text-ink-3">({sec.total} 题)</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Surface>
+        )}
+
+        {mockStats && mockStats.totalSessions > 0 && (
+          <Surface elevation="raised" padding="md" className="space-y-4">
+            <SectionLabel index="08" ruled>
+              710 分全真整卷模考战绩
+            </SectionLabel>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">完赛整卷数</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ink">
+                  {mockStats.totalSessions}
+                  <span className="ml-1 font-sans text-caption font-normal text-ink-3">场</span>
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">最高 710 总分</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-ok">
+                  {mockStats.bestTotalScore !== null
+                    ? mockStats.bestTotalScore.toFixed(1)
+                    : '待合分'}
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">整卷均分</div>
+                <div className="tnum mt-1 font-display text-heading leading-none text-accent">
+                  {mockStats.avgTotalScore !== null
+                    ? mockStats.avgTotalScore.toFixed(1)
+                    : '—'}
+                </div>
+              </div>
+              <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3.5 py-2.5">
+                <div className="text-caption text-ink-3">听 / 读模考均分</div>
+                <div className="tnum mt-1 font-mono text-body font-semibold text-ink">
+                  {mockStats.avgListeningScore !== null
+                    ? mockStats.avgListeningScore.toFixed(1)
+                    : '—'}{' '}
+                  /{' '}
+                  {mockStats.avgReadingScore !== null
+                    ? mockStats.avgReadingScore.toFixed(1)
+                    : '—'}
+                </div>
+              </div>
+            </div>
+          </Surface>
         )}
       </div>
     </div>

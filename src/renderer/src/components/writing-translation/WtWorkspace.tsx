@@ -15,13 +15,16 @@ import {
   Button,
   ClockIcon,
   Collapsible,
+  MarkdownView,
   Segmented,
   Surface,
   Textarea,
   toast,
   type SegmentedOption
 } from '../ui'
+import HandwritingUploadModal from './HandwritingUploadModal'
 import WtAiCoachPanel, { type WtExternalAiTrigger } from './WtAiCoachPanel'
+import WtGuidedEditor from './WtGuidedEditor'
 import WtReferencePanel from './WtReferencePanel'
 import WtVocabGuidePanel from './WtVocabGuidePanel'
 
@@ -34,6 +37,7 @@ interface WtWorkspaceProps {
 }
 
 type RightTab = 'ai' | 'reference' | 'vocab'
+type EditorMode = 'full' | 'guided'
 
 const TASK_TYPE_OPTIONS: SegmentedOption<WtTaskType>[] = [
   { label: 'Part I 写作', value: 'writing' },
@@ -188,6 +192,8 @@ export default function WtWorkspace({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [taskType, setTaskType] = useState<WtTaskType>(initialTaskType)
   const [rightTab, setRightTab] = useState<RightTab>('ai')
+  const [editorMode, setEditorMode] = useState<EditorMode>('full')
+  const [syncRevision, setSyncRevision] = useState(0)
 
   const [draft, setDraft] = useState('')
   const [currentSubId, setCurrentSubId] = useState<number | undefined>(undefined)
@@ -198,6 +204,8 @@ export default function WtWorkspace({
 
   const [loadedFeedback, setLoadedFeedback] = useState<string | null>(null)
   const [loadedScore, setLoadedScore] = useState<number | null>(null)
+  const [handwritingModalOpen, setHandwritingModalOpen] = useState(false)
+  const [handwritingDiagnosis, setHandwritingDiagnosis] = useState<string | null>(null)
   const [aiTrigger, setAiTrigger] = useState<WtExternalAiTrigger | null>(null)
   const triggerSeqRef = useRef(0)
   const timerRef = useRef<WtCountdownTimerHandle | null>(null)
@@ -229,7 +237,9 @@ export default function WtWorkspace({
     setCurrentSubId(undefined)
     setLoadedFeedback(null)
     setLoadedScore(null)
+    setHandwritingDiagnosis(null)
     setSaveTip(null)
+    setSyncRevision((v) => v + 1)
     void loadHistory()
   }, [setKey, taskType, loadHistory])
 
@@ -312,6 +322,16 @@ export default function WtWorkspace({
     })
   }
 
+  const handleAskAiQuestion = (question: string): void => {
+    setRightTab('ai')
+    triggerSeqRef.current += 1
+    setAiTrigger({
+      seq: triggerSeqRef.current,
+      mode: 'chat',
+      question
+    })
+  }
+
   const handleInsertOpening = (): void => {
     if (!setDetail?.writing.openingSentence) return
     const opening = setDetail.writing.openingSentence.trim()
@@ -320,6 +340,7 @@ export default function WtWorkspace({
       if (prev.trimStart().startsWith(opening)) return prev
       return `${opening} ${prev}`
     })
+    setSyncRevision((v) => v + 1)
   }
 
   const handleInsertVocab = (snippet: string): void => {
@@ -328,6 +349,7 @@ export default function WtWorkspace({
       const spacer = /[\s\n]$/.test(prev) ? '' : ' '
       return `${prev}${spacer}${snippet} `
     })
+    setSyncRevision((v) => v + 1)
   }
 
   const handleLoadRecord = (rec: WtSubmissionRecord): void => {
@@ -335,6 +357,7 @@ export default function WtWorkspace({
     setCurrentSubId(rec.id)
     setLoadedFeedback(rec.aiFeedback)
     setLoadedScore(rec.aiScore)
+    setSyncRevision((v) => v + 1)
     if (rec.aiFeedback) {
       setRightTab('ai')
     }
@@ -457,30 +480,64 @@ export default function WtWorkspace({
           </Surface>
 
           <Surface elevation="raised" padding="sm" className="space-y-3 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-body font-semibold text-ink">
-                {taskType === 'writing' ? '我的作文作答区' : '我的英语译文区'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
+                <span className="text-body font-semibold text-ink">
+                  {taskType === 'writing' ? '我的作文作答区' : '我的英语译文区'}
+                </span>
                 {saveTip && <Badge tone="ok">{saveTip}</Badge>}
                 {currentSubId && <Badge tone="neutral">草稿 #{currentSubId}</Badge>}
               </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented
+                  aria-label="作答模式切换"
+                  value={editorMode}
+                  onChange={(nextMode) => {
+                    setEditorMode(nextMode)
+                    setSyncRevision((v) => v + 1)
+                  }}
+                  options={[
+                    { value: 'full', label: taskType === 'writing' ? '整篇写作' : '整篇翻译' },
+                    { value: 'guided', label: taskType === 'writing' ? '三段引导' : '逐句精练' }
+                  ]}
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setHandwritingModalOpen(true)}
+                >
+                  拍照/粘贴手写卷
+                </Button>
+              </div>
             </div>
 
-            <Textarea
-              aria-label={taskType === 'writing' ? '作文作答输入框' : '译文作答输入框'}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={taskType === 'writing' ? 14 : 11}
-              placeholder={
-                taskType === 'writing'
-                  ? setDetail.writing.openingSentence
-                    ? '建议先点上方「填入首句」，按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
-                    : '请按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
-                  : '请在此输入完整英语译文，注意先定主干、再做分词/从句降级并统一全篇时态…'
-              }
-              className="resize-y border-line bg-canvas p-4 font-sans text-reading leading-[1.68] text-ink focus:bg-surface"
-            />
+            {editorMode === 'guided' ? (
+              <WtGuidedEditor
+                setDetail={setDetail}
+                taskType={taskType}
+                draft={draft}
+                syncRevision={syncRevision}
+                isCet4={isCet4}
+                onDraftChange={setDraft}
+                onAskAi={handleAskAiQuestion}
+              />
+            ) : (
+              <Textarea
+                aria-label={taskType === 'writing' ? '作文作答输入框' : '译文作答输入框'}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                rows={taskType === 'writing' ? 14 : 11}
+                placeholder={
+                  taskType === 'writing'
+                    ? setDetail.writing.openingSentence
+                      ? '建议先点上方「填入首句」，按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
+                      : '请按三段式（引入立论 → 深度论证 → 总结升华）展开写作…'
+                    : '请在此输入完整英语译文，注意先定主干、再做分词/从句降级并统一全篇时态…'
+                }
+                className="resize-y border-line bg-canvas p-4 font-sans text-reading leading-[1.68] text-ink focus:bg-surface"
+              />
+            )}
 
             {/* 统计与硬约束校验条 */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-fine">
@@ -546,6 +603,8 @@ export default function WtWorkspace({
                     setCurrentSubId(undefined)
                     setLoadedFeedback(null)
                     setLoadedScore(null)
+                    setHandwritingDiagnosis(null)
+                    setSyncRevision((v) => v + 1)
                   }}
                 >
                   新建空白
@@ -553,6 +612,27 @@ export default function WtWorkspace({
               </div>
             </div>
           </Surface>
+
+          {handwritingDiagnosis && (
+            <Surface elevation="raised" padding="sm" className="space-y-2 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Badge tone="brand">手写卷面诊断</Badge>
+                  <span className="text-caption text-ink-3">基于拍照导入时的原始笔迹评估</span>
+                </div>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setHandwritingDiagnosis(null)}
+                >
+                  收起
+                </Button>
+              </div>
+              <div className="text-fine">
+                <MarkdownView text={handwritingDiagnosis} />
+              </div>
+            </Surface>
+          )}
 
           {/* 历史练习记录 */}
           <Collapsible open={showHistory} unmountOnClose>
@@ -657,6 +737,30 @@ export default function WtWorkspace({
           )}
         </div>
       </div>
+
+      <HandwritingUploadModal
+        open={handwritingModalOpen}
+        onClose={() => setHandwritingModalOpen(false)}
+        taskType={taskType}
+        setKey={setKey}
+        hasExistingDraft={draft.trim().length > 0}
+        onOpenSettings={onOpenSettings}
+        onApplyTranscript={(text, mode, diagnosis) => {
+          if (mode === 'append' && draft.trim()) {
+            setDraft(`${draft.trimEnd()}\n\n${text}`)
+          } else {
+            setDraft(text)
+            if (editorMode === 'guided') {
+              setEditorMode('full')
+            }
+          }
+          if (diagnosis) {
+            setHandwritingDiagnosis(diagnosis)
+          }
+          setSyncRevision((v) => v + 1)
+          toast.success('已将手写转录内容填入作答区')
+        }}
+      />
     </div>
   )
 }
