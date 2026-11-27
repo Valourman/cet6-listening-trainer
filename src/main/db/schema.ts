@@ -70,11 +70,14 @@ export const questions = sqliteTable(
     audioEndMs: integer('audio_end_ms'),
     answerLabel: text('answer_label').notNull(),
     explanation: text('explanation'),
-    difficulty: integer('difficulty')
+    difficulty: integer('difficulty'),
+    topic: text('topic'),
+    topicSource: text('topic_source')
   },
   (t) => [
     unique('questions_paper_id_q_no_unique').on(t.paperId, t.qNo),
-    index('idx_questions_paper').on(t.paperId, t.qNo)
+    index('idx_questions_paper').on(t.paperId, t.qNo),
+    index('idx_questions_topic').on(t.topic)
   ]
 )
 
@@ -303,6 +306,27 @@ export const drillAnswers = sqliteTable(
   ]
 )
 
+/** 2.16 writing_translation_submissions — 写作与翻译练习草稿/批改记录 */
+export const writingTranslationSubmissions = sqliteTable(
+  'writing_translation_submissions',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    setKey: text('set_key').notNull(),
+    taskType: text('task_type').notNull(),
+    content: text('content').notNull(),
+    wordCount: integer('word_count').notNull().default(0),
+    durationMs: integer('duration_ms').notNull().default(0),
+    aiFeedback: text('ai_feedback'),
+    aiScore: real('ai_score'),
+    aiModel: text('ai_model'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull()
+  },
+  (t) => [
+    index('idx_wt_submissions_set_task').on(t.setKey, t.taskType, t.updatedAt)
+  ]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -333,3 +357,5 @@ export type DrillSession = typeof drillSessions.$inferSelect
 export type NewDrillSession = typeof drillSessions.$inferInsert
 export type DrillAnswer = typeof drillAnswers.$inferSelect
 export type NewDrillAnswer = typeof drillAnswers.$inferInsert
+export type WritingTranslationSubmission = typeof writingTranslationSubmissions.$inferSelect
+export type NewWritingTranslationSubmission = typeof writingTranslationSubmissions.$inferInsert

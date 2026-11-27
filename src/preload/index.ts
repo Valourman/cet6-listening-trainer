@@ -30,7 +30,16 @@ import type {
   DrillComposeResult,
   DrillSubmitPayload,
   DrillSubmitResult,
-  DrillHistoryItem
+  DrillHistoryItem,
+  TopicStat,
+  WtAiCoachInput,
+  WtAiCoachResult,
+  WtDatasetMeta,
+  WtSaveSubmissionInput,
+  WtSetDetail,
+  WtSetSummary,
+  WtSubmissionRecord,
+  WtTaskType
 } from '../shared/types/domain'
 
 /**
@@ -103,7 +112,8 @@ const api = {
     submit: (payload: DrillSubmitPayload): Promise<DrillSubmitResult> =>
       ipcRenderer.invoke(IPC.DRILL_SUBMIT, payload),
     history: (limit?: number): Promise<DrillHistoryItem[]> =>
-      ipcRenderer.invoke(IPC.DRILL_HISTORY, { limit })
+      ipcRenderer.invoke(IPC.DRILL_HISTORY, { limit }),
+    topics: (): Promise<TopicStat[]> => ipcRenderer.invoke(IPC.DRILL_TOPICS)
   },
 
   settings: {
@@ -145,6 +155,24 @@ const api = {
       return () => {
         ipcRenderer.removeListener(IPC_EVENTS.AI_DONE, handler)
       }
+    }
+  },
+
+  writingTranslation: {
+    listSets: (): Promise<WtSetSummary[]> => ipcRenderer.invoke(IPC.WT_LIST_SETS),
+    getSet: (setKey: string): Promise<WtSetDetail> =>
+      ipcRenderer.invoke(IPC.WT_GET_SET, { setKey }),
+    getVocabGuide: (): Promise<WtDatasetMeta> => ipcRenderer.invoke(IPC.WT_GET_VOCAB_GUIDE),
+    saveSubmission: (input: WtSaveSubmissionInput): Promise<WtSubmissionRecord> =>
+      ipcRenderer.invoke(IPC.WT_SAVE_SUBMISSION, input),
+    listSubmissions: (setKey: string, taskType: WtTaskType): Promise<WtSubmissionRecord[]> =>
+      ipcRenderer.invoke(IPC.WT_LIST_SUBMISSIONS, { setKey, taskType }),
+    deleteSubmission: (id: number): Promise<void> =>
+      ipcRenderer.invoke(IPC.WT_DELETE_SUBMISSION, { id }),
+    aiCoach: (input: WtAiCoachInput): Promise<WtAiCoachResult> => {
+      const reqId =
+        input.requestId || `wt_${input.setKey}_${input.taskType}_${input.mode}_${Date.now()}`
+      return ipcRenderer.invoke(IPC.WT_AI_COACH, { ...input, requestId: reqId })
     }
   }
 }

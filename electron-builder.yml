@@ -1,5 +1,5 @@
 appId: com.cet6.listeningtrainer
-productName: CET6 听力训练
+productName: CET4-6听力训练
 copyright: Copyright © 2026
 electronVersion: 45.2.3
 
@@ -25,11 +25,12 @@ extraResources:
   # 迁移 SQL 必须随包分发，运行时从 process.resourcesPath/migrations 读取
   - from: src/main/db/migrations
     to: migrations
-  # 随包分发 CET6 词库（生词本查词用）
+  # 随包分发 CET6 词库与内置纯净题库种子库
   - from: resources
     to: resources
     filter:
       - '**/*.json'
+      - 'seed.db'
 
 asar: true
 asarUnpack:
@@ -48,7 +49,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   perMachine: false
   createDesktopShortcut: always
-  shortcutName: CET6 听力训练
+  shortcutName: CET4-6听力训练
 
 mac:
   target:

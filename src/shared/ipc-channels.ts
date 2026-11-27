@@ -50,12 +50,22 @@ export const IPC = {
   DRILL_COMPOSE: 'drill:compose',
   DRILL_SUBMIT: 'drill:submit',
   DRILL_HISTORY: 'drill:history',
+  DRILL_TOPICS: 'drill:topics',
 
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   SETTINGS_GET_PUBLIC_AI_CONFIG: 'settings:get-public-ai-config',
-  SETTINGS_SET_AI_CONFIG: 'settings:set-ai-config'
+  SETTINGS_SET_AI_CONFIG: 'settings:set-ai-config',
+
+  // ---- 写作与翻译 ----
+  WT_LIST_SETS: 'wt:list-sets',
+  WT_GET_SET: 'wt:get-set',
+  WT_GET_VOCAB_GUIDE: 'wt:get-vocab-guide',
+  WT_SAVE_SUBMISSION: 'wt:save-submission',
+  WT_LIST_SUBMISSIONS: 'wt:list-submissions',
+  WT_DELETE_SUBMISSION: 'wt:delete-submission',
+  WT_AI_COACH: 'wt:ai-coach'
 } as const
 
 /**
