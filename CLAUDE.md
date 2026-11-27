@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-CET4/6 英语四六级真题听力精听训练器 —— Electron 桌面应用。
+声墨四六级（Vox & Ink）—— CET-4/6 英语四六级全科真题精研桌面应用（包名保持 `cet6-listening-trainer` 以兼容本地 `userData` 数据库路径）。
 本文件写给在此仓库里改代码的 AI/人，只收录「动手前必须知道的事」。深度设计见 `docs/`。
 
 ## 技术栈
@@ -93,7 +93,7 @@ docs/design/        前端视觉规范（tokens.md / components.md / motion.md /
 - `npmRebuild: false` 是有意为之：better-sqlite3 13 是 N-API 包，自带 `prebuilds/win32-x64.node`，打开会要求本机装 Visual Studio。
 - 打 portable 包前先 `npm run build` 生成 `out/`，否则打进去的是旧代码。
 - 若环境拦截 electron-builder 清空输出目录，用 `npx electron-builder --win --config.directories.output=release/<新目录>` 换目录输出。
-- **每次修改后必须重建程序并更新桌面快捷方式**：完成修改后执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/<目录>`，并将桌面快捷方式 `CET4-6听力训练.lnk` 的目标与工作目录更新指向最新的 `win-unpacked/CET4-6听力训练.exe`。
+- **每次修改后必须重建程序并更新桌面快捷方式**：完成修改后执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/<目录>`，并将桌面快捷方式 `声墨四六级.lnk` 的目标与工作目录更新指向最新的 `win-unpacked/声墨四六级.exe`。
 
 ## 已知坑
 

@@ -38,7 +38,7 @@ export function ContentContainer({
   return <div className={cn('mx-auto w-full', WIDTH_CLASS[width], className)}>{children}</div>
 }
 
-/** 本地声波音标品牌徽标 SVG（零远程图片、零 emoji） */
+/** 本地「声墨 · Vox & Ink」书卷 × 声波品牌徽标 SVG（零远程图片、零 emoji） */
 function BrandMark(): React.JSX.Element {
   return (
     <span
@@ -51,14 +51,16 @@ function BrandMark(): React.JSX.Element {
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.85"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        <line className="brand-wave-line" x1="5" y1="9" x2="5" y2="15" />
-        <line className="brand-wave-line" x1="9.5" y1="5" x2="9.5" y2="19" />
-        <line className="brand-wave-line" x1="14" y1="8" x2="14" y2="16" />
-        <line className="brand-wave-line" x1="18.5" y1="3" x2="18.5" y2="21" />
+        <path d="M3.25 5.6C5.8 4.65 8.85 5.05 11.25 6.8v11.2c-2.4-1.7-5.45-2.1-8-1.15V5.6Z" />
+        <line x1="5.75" y1="9.4" x2="8.65" y2="9.8" strokeWidth="1.55" />
+        <line x1="5.75" y1="12.8" x2="8.35" y2="13.15" strokeWidth="1.55" />
+        <line className="brand-wave-line" data-wave="1" x1="14.5" y1="9.2" x2="14.5" y2="14.8" />
+        <line className="brand-wave-line" data-wave="2" x1="17.6" y1="5.6" x2="17.6" y2="18.4" />
+        <line className="brand-wave-line" data-wave="3" x1="20.7" y1="9.8" x2="20.7" y2="14.2" />
       </svg>
     </span>
   )
@@ -130,10 +132,10 @@ export function AppShell<T extends string = string>({
             <BrandMark />
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="truncate text-body font-semibold tracking-tight text-ink">
-                CET4/6 听力训练
+                声墨四六级
               </span>
               <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
-                Editorial Audio
+                Vox &amp; Ink
               </span>
               {activeTabMeta && (
                 <span className="hidden text-caption text-ink-3 xl:inline">

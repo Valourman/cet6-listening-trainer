@@ -49,10 +49,11 @@ __pycache__/
 *.pyc
 *.pyo
 
-# 截图工具产物
+# 截图工具产物（保留应用图标 PNG）
 _*.png
 _*.cjs
 *.png
+!resources/icon.png
 
 # 临时产物
 .tmp/

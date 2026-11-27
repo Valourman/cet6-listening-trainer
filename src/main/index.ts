@@ -1,5 +1,5 @@
 import { app, BrowserWindow, nativeTheme, shell } from 'electron'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { registerAllIpc } from './ipc'
@@ -7,6 +7,7 @@ import {
   registerAudioProtocolHandler,
   registerAudioSchemePrivileges
 } from './protocol/audio.protocol'
+import { stopLanUploadSession } from './services/handwriting/lan-upload.service'
 
 // 必须在 app ready 之前登记：Chromium 只在启动早期接受 scheme 权限声明
 registerAudioSchemePrivileges()
@@ -25,8 +26,17 @@ function getTitleBarOverlay(isDark: boolean): Electron.TitleBarOverlay {
   }
 }
 
+function resolveWindowIcon(): string | undefined {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'resources', iconFile)]
+    : [join(app.getAppPath(), 'resources', iconFile), join(process.cwd(), 'resources', iconFile)]
+  return candidates.find((p) => existsSync(p))
+}
+
 function createWindow(): void {
   const isDark = nativeTheme.shouldUseDarkColors
+  const icon = resolveWindowIcon()
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -37,7 +47,8 @@ function createWindow(): void {
     backgroundColor: getWindowBackgroundColor(isDark),
     titleBarStyle: 'hidden',
     titleBarOverlay: getTitleBarOverlay(isDark),
-    title: 'CET4/6听力训练',
+    title: '声墨四六级',
+    ...(icon ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -107,4 +118,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  stopLanUploadSession()
 })
