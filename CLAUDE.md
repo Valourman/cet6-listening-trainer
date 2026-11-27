@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-CET-6 英语六级真题听力精听训练器 —— Electron 桌面应用。
+CET4/6 英语四六级真题听力精听训练器 —— Electron 桌面应用。
 本文件写给在此仓库里改代码的 AI/人，只收录「动手前必须知道的事」。深度设计见 `docs/`。
 
 ## 技术栈
@@ -52,10 +52,11 @@ src/main/           主进程
   protocol/         audio.protocol.ts：音频走自定义协议，不用 file://
   utils/paths.ts    资源路径统一入口（已处理 dev 与 process.resourcesPath 双环境）
 src/preload/        index.ts 暴露 window.api，index.d.ts 必须同步类型
-src/renderer/src/   pages / components / stores / lib/ipc.ts（IPC 调用与错误解包）
+src/renderer/src/   pages / components / stores / lib/ipc.ts（IPC 调用与错误解包）/ assets/fonts/（本地 OFL .woff2 字体）
 src/shared/         ipc-channels.ts、types/、key-sanitizer.ts —— 主/渲染共用
 scripts/            ingest（素材→DB）、audio（探测/归一化/切片），不参与打包
 tests/              *.test.ts，node 环境
+docs/design/        前端视觉规范（tokens.md / components.md / motion.md / 99-final-report.md）
 ```
 
 ## 编码约定
@@ -92,7 +93,7 @@ tests/              *.test.ts，node 环境
 - `npmRebuild: false` 是有意为之：better-sqlite3 13 是 N-API 包，自带 `prebuilds/win32-x64.node`，打开会要求本机装 Visual Studio。
 - 打 portable 包前先 `npm run build` 生成 `out/`，否则打进去的是旧代码。
 - 若环境拦截 electron-builder 清空输出目录，用 `npx electron-builder --win --config.directories.output=release/<新目录>` 换目录输出。
-- **每次修改后必须重建程序并更新桌面快捷方式**：完成修改后执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/<目录>`，并将桌面快捷方式 `CET6 听力训练.lnk` 的目标与工作目录更新指向最新的 `win-unpacked/CET6 听力训练.exe`。
+- **每次修改后必须重建程序并更新桌面快捷方式**：完成修改后执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/<目录>`，并将桌面快捷方式 `CET4-6听力训练.lnk` 的目标与工作目录更新指向最新的 `win-unpacked/CET4-6听力训练.exe`。
 
 ## 已知坑
 
