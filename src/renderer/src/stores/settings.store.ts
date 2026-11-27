@@ -1,14 +1,176 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import type { AttemptMode } from '@shared/types/domain'
+import {
+  normalizeRecipe,
+  type ThemeBase,
+  type ThemeMode,
+  type ThemeRecipe
+} from '../lib/theme-engine'
+import {
+  findThemeById,
+  isBuiltinThemeId,
+  type CustomThemeItem
+} from '../lib/theme-presets'
 
-export type ThemePreference = 'light' | 'dark' | 'system'
-export type ResolvedTheme = 'light' | 'dark'
+export const DEFAULT_LIGHT_THEME_ID = 'editorial-paper'
+export const DEFAULT_DARK_THEME_ID = 'editorial-ink'
+export const MAX_CUSTOM_THEMES = 12
+export const MAX_THEME_NAME_LENGTH = 24
+
+/** @deprecated 临时兼容旧调用方，任务 6 收口移除 */
+export type ThemePreference = ThemeMode
+/** @deprecated 临时兼容旧调用方，任务 6 收口移除 */
+export type ResolvedTheme = ThemeBase
 
 export interface LastPracticeRecord {
   paperId: number
   mode: AttemptMode
   practicedAt: string
+}
+
+export interface SettingsState {
+  /** 是否隐藏听力原文（盲听模式） */
+  hideTranscript: boolean
+  /** 是否隐藏题干（考场真题模拟） */
+  hideStem: boolean
+  /** 自主练习时是否高亮同题选项差异焦点词 */
+  highlightOptionFocus: boolean
+  /** 自主练习与复盘时是否开启选项点击查词 */
+  clickWordLookup: boolean
+  /** 外观模式偏好（浅色 / 深色 / 跟随系统） */
+  themeMode: ThemeMode
+  /** @deprecated 临时兼容别名，任务 6 移除 */
+  theme: ThemeMode
+  /** 浅色模式及跟随系统浅色时使用的主题 ID */
+  preferredLightThemeId: string
+  /** 深色模式及跟随系统深色时使用的主题 ID */
+  preferredDarkThemeId: string
+  /** 用户保存的自定义主题列表（最多 12 套） */
+  customThemes: CustomThemeItem[]
+  /** 侧边导航是否折叠为图标栏（与模考偏好锁定相互独立） */
+  sidebarCollapsed: boolean
+  /** 最近一次进卷练习记录（渲染端本地持久化，与模考偏好锁定相互独立） */
+  lastPractice: LastPracticeRecord | null
+  setHideTranscript: (hide: boolean) => void
+  setHideStem: (hide: boolean) => void
+  setHighlightOptionFocus: (enabled: boolean) => void
+  setClickWordLookup: (enabled: boolean) => void
+  setThemeMode: (mode: ThemeMode) => void
+  /** @deprecated 临时兼容别名，任务 6 移除 */
+  setTheme: (theme: ThemeMode) => void
+  selectTheme: (themeId: string) => void
+  createCustomTheme: (input: {
+    name: string
+    recipe: ThemeRecipe
+    activate?: boolean
+  }) => CustomThemeItem | null
+  updateCustomTheme: (
+    id: string,
+    patch: { name?: string; recipe?: ThemeRecipe }
+  ) => CustomThemeItem | null
+  deleteCustomTheme: (id: string) => void
+  setSidebarCollapsed: (collapsed: boolean) => void
+  toggleSidebar: () => void
+  setLastPractice: (record: LastPracticeRecord | null) => void
+}
+
+let customIdSeq = 0
+
+function generateCustomThemeId(): string {
+  customIdSeq += 1
+  return `custom-${Date.now().toString(36)}-${customIdSeq}`
+}
+
+function isThemeMode(val: unknown): val is ThemeMode {
+  return val === 'light' || val === 'dark' || val === 'system'
+}
+
+function sanitizeThemeName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  return trimmed.slice(0, MAX_THEME_NAME_LENGTH)
+}
+
+function sanitizeRecipe(raw: unknown): ThemeRecipe | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (r.base !== 'light' && r.base !== 'dark') return null
+  const normalized = normalizeRecipe({
+    base: r.base,
+    accentHue: typeof r.accentHue === 'number' ? r.accentHue : 0,
+    accentChroma: typeof r.accentChroma === 'number' ? r.accentChroma : undefined,
+    tint:
+      r.tint === 'paper' ||
+      r.tint === 'neutral' ||
+      r.tint === 'sage' ||
+      r.tint === 'cool' ||
+      r.tint === 'warm'
+        ? r.tint
+        : 'paper',
+    contrast:
+      r.contrast === 'soft' || r.contrast === 'high' || r.contrast === 'standard'
+        ? r.contrast
+        : 'standard'
+  })
+  return normalized
+}
+
+function sanitizeCustomThemeItem(
+  raw: unknown,
+  seenIds: Set<string>
+): CustomThemeItem | null {
+  if (!raw || typeof raw !== 'object') return null
+  const candidate = raw as Record<string, unknown>
+  const id = typeof candidate.id === 'string' ? candidate.id.trim() : ''
+  if (!id || isBuiltinThemeId(id) || seenIds.has(id)) return null
+  const name = sanitizeThemeName(candidate.name)
+  if (!name) return null
+  const recipe = sanitizeRecipe(candidate.recipe)
+  if (!recipe) return null
+  seenIds.add(id)
+  const now = new Date().toISOString()
+  return {
+    id,
+    name,
+    recipe,
+    createdAt:
+      typeof candidate.createdAt === 'string' && candidate.createdAt.trim()
+        ? candidate.createdAt
+        : now,
+    updatedAt:
+      typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim()
+        ? candidate.updatedAt
+        : now
+  }
+}
+
+function sanitizeCustomThemes(raw: unknown): CustomThemeItem[] {
+  if (!Array.isArray(raw)) return []
+  const seenIds = new Set<string>()
+  const result: CustomThemeItem[] = []
+  for (const item of raw) {
+    if (result.length >= MAX_CUSTOM_THEMES) break
+    const sanitized = sanitizeCustomThemeItem(item, seenIds)
+    if (sanitized) result.push(sanitized)
+  }
+  return result
+}
+
+function resolvePreferredThemeId(
+  candidate: unknown,
+  expectedBase: ThemeBase,
+  customThemes: readonly CustomThemeItem[],
+  fallbackId: string
+): string {
+  if (typeof candidate === 'string' && candidate.trim()) {
+    const found = findThemeById(candidate, customThemes)
+    if (found && found.recipe.base === expectedBase) {
+      return found.id
+    }
+  }
+  return fallbackId
 }
 
 function parseLastPractice(raw: unknown): LastPracticeRecord | null {
@@ -21,89 +183,210 @@ function parseLastPractice(raw: unknown): LastPracticeRecord | null {
   return { paperId, mode, practicedAt }
 }
 
-interface SettingsState {
-  /** 是否隐藏听力原文（盲听模式） */
-  hideTranscript: boolean
-  /** 是否隐藏题干（考场真题模拟） */
-  hideStem: boolean
-  /** 自主练习时是否高亮同题选项差异焦点词 */
-  highlightOptionFocus: boolean
-  /** 自主练习与复盘时是否开启选项点击查词 */
-  clickWordLookup: boolean
-  /** 界面外观主题偏好（与模考偏好锁定相互独立） */
-  theme: ThemePreference
-  /** 侧边导航是否折叠为图标栏（与模考偏好锁定相互独立） */
-  sidebarCollapsed: boolean
-  /** 最近一次进卷练习记录（渲染端本地持久化，与模考偏好锁定相互独立） */
-  lastPractice: LastPracticeRecord | null
-  setHideTranscript: (hide: boolean) => void
-  setHideStem: (hide: boolean) => void
-  setHighlightOptionFocus: (enabled: boolean) => void
-  setClickWordLookup: (enabled: boolean) => void
-  setTheme: (theme: ThemePreference) => void
-  setSidebarCollapsed: (collapsed: boolean) => void
-  toggleSidebar: () => void
-  setLastPractice: (record: LastPracticeRecord | null) => void
+export function mergeSettingsState(
+  persistedState: unknown,
+  currentState: SettingsState
+): SettingsState {
+  const raw = (
+    persistedState && typeof persistedState === 'object' ? persistedState : {}
+  ) as Record<string, unknown>
+
+  const themeMode: ThemeMode = isThemeMode(raw.themeMode)
+    ? raw.themeMode
+    : isThemeMode(raw.theme)
+      ? raw.theme
+      : currentState.themeMode
+
+  const customThemes =
+    raw.customThemes !== undefined
+      ? sanitizeCustomThemes(raw.customThemes)
+      : currentState.customThemes
+
+  const preferredLightThemeId = resolvePreferredThemeId(
+    raw.preferredLightThemeId,
+    'light',
+    customThemes,
+    DEFAULT_LIGHT_THEME_ID
+  )
+  const preferredDarkThemeId = resolvePreferredThemeId(
+    raw.preferredDarkThemeId,
+    'dark',
+    customThemes,
+    DEFAULT_DARK_THEME_ID
+  )
+
+  const lastPractice =
+    raw.lastPractice === null
+      ? null
+      : raw.lastPractice === undefined
+        ? currentState.lastPractice
+        : parseLastPractice(raw.lastPractice) ?? currentState.lastPractice
+
+  return {
+    ...currentState,
+    hideTranscript:
+      typeof raw.hideTranscript === 'boolean' ? raw.hideTranscript : currentState.hideTranscript,
+    hideStem: typeof raw.hideStem === 'boolean' ? raw.hideStem : currentState.hideStem,
+    highlightOptionFocus:
+      typeof raw.highlightOptionFocus === 'boolean'
+        ? raw.highlightOptionFocus
+        : currentState.highlightOptionFocus,
+    clickWordLookup:
+      typeof raw.clickWordLookup === 'boolean' ? raw.clickWordLookup : currentState.clickWordLookup,
+    themeMode,
+    theme: themeMode,
+    preferredLightThemeId,
+    preferredDarkThemeId,
+    customThemes,
+    sidebarCollapsed:
+      typeof raw.sidebarCollapsed === 'boolean'
+        ? raw.sidebarCollapsed
+        : currentState.sidebarCollapsed,
+    lastPractice
+  }
 }
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       hideTranscript: false,
       hideStem: false,
       highlightOptionFocus: true,
       clickWordLookup: true,
+      themeMode: 'system',
       theme: 'system',
+      preferredLightThemeId: DEFAULT_LIGHT_THEME_ID,
+      preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
+      customThemes: [],
       sidebarCollapsed: false,
       lastPractice: null,
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
       setClickWordLookup: (clickWordLookup) => set({ clickWordLookup }),
-      setTheme: (theme) => set({ theme }),
+      setThemeMode: (themeMode) => set({ themeMode, theme: themeMode }),
+      setTheme: (theme) => set({ themeMode: theme, theme }),
+      selectTheme: (themeId) => {
+        const state = get()
+        const entry = findThemeById(themeId, state.customThemes)
+        if (!entry) return
+        if (entry.recipe.base === 'light') {
+          set({
+            themeMode: 'light',
+            theme: 'light',
+            preferredLightThemeId: entry.id
+          })
+        } else {
+          set({
+            themeMode: 'dark',
+            theme: 'dark',
+            preferredDarkThemeId: entry.id
+          })
+        }
+      },
+      createCustomTheme: ({ name, recipe, activate = false }) => {
+        const state = get()
+        if (state.customThemes.length >= MAX_CUSTOM_THEMES) return null
+        const cleanName = sanitizeThemeName(name)
+        if (!cleanName) return null
+        const cleanRecipe = normalizeRecipe(recipe)
+        const now = new Date().toISOString()
+        const item: CustomThemeItem = {
+          id: generateCustomThemeId(),
+          name: cleanName,
+          recipe: cleanRecipe,
+          createdAt: now,
+          updatedAt: now
+        }
+        const nextCustomThemes = [...state.customThemes, item]
+        if (activate) {
+          set({
+            customThemes: nextCustomThemes,
+            themeMode: cleanRecipe.base,
+            theme: cleanRecipe.base,
+            ...(cleanRecipe.base === 'light'
+              ? { preferredLightThemeId: item.id }
+              : { preferredDarkThemeId: item.id })
+          })
+        } else {
+          set({ customThemes: nextCustomThemes })
+        }
+        return item
+      },
+      updateCustomTheme: (id, patch) => {
+        const state = get()
+        const existing = state.customThemes.find((t) => t.id === id)
+        if (!existing) return null
+        const nextName =
+          patch.name !== undefined ? sanitizeThemeName(patch.name) ?? existing.name : existing.name
+        const nextRecipe =
+          patch.recipe !== undefined ? normalizeRecipe(patch.recipe) : existing.recipe
+        const updated: CustomThemeItem = {
+          ...existing,
+          name: nextName,
+          recipe: nextRecipe,
+          updatedAt: new Date().toISOString()
+        }
+        const nextCustomThemes = state.customThemes.map((t) => (t.id === id ? updated : t))
+
+        const wasLightPref = state.preferredLightThemeId === id
+        const wasDarkPref = state.preferredDarkThemeId === id
+        let preferredLightThemeId = state.preferredLightThemeId
+        let preferredDarkThemeId = state.preferredDarkThemeId
+        let themeMode = state.themeMode
+
+        if (existing.recipe.base !== nextRecipe.base) {
+          if (nextRecipe.base === 'dark' && wasLightPref) {
+            preferredLightThemeId = DEFAULT_LIGHT_THEME_ID
+            preferredDarkThemeId = id
+            if (state.themeMode === 'light') themeMode = 'dark'
+          } else if (nextRecipe.base === 'light' && wasDarkPref) {
+            preferredDarkThemeId = DEFAULT_DARK_THEME_ID
+            preferredLightThemeId = id
+            if (state.themeMode === 'dark') themeMode = 'light'
+          }
+        }
+
+        set({
+          customThemes: nextCustomThemes,
+          preferredLightThemeId,
+          preferredDarkThemeId,
+          themeMode,
+          theme: themeMode
+        })
+        return updated
+      },
+      deleteCustomTheme: (id) => {
+        const state = get()
+        if (!state.customThemes.some((t) => t.id === id)) return
+        const nextCustomThemes = state.customThemes.filter((t) => t.id !== id)
+        set({
+          customThemes: nextCustomThemes,
+          preferredLightThemeId:
+            state.preferredLightThemeId === id
+              ? DEFAULT_LIGHT_THEME_ID
+              : state.preferredLightThemeId,
+          preferredDarkThemeId:
+            state.preferredDarkThemeId === id ? DEFAULT_DARK_THEME_ID : state.preferredDarkThemeId
+        })
+      },
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       setLastPractice: (lastPractice) => set({ lastPractice })
     }),
     {
       name: 'cet6-trainer-settings',
-      merge: (persistedState, currentState) => {
-        const raw = (
-          persistedState && typeof persistedState === 'object' ? persistedState : {}
-        ) as Partial<SettingsState>
-        const theme: ThemePreference =
-          raw.theme === 'light' || raw.theme === 'dark' || raw.theme === 'system'
-            ? raw.theme
-            : currentState.theme
-        const lastPractice =
-          raw.lastPractice === null
-            ? null
-            : raw.lastPractice === undefined
-              ? currentState.lastPractice
-              : parseLastPractice(raw.lastPractice) ?? currentState.lastPractice
-        return {
-          ...currentState,
-          hideTranscript:
-            typeof raw.hideTranscript === 'boolean'
-              ? raw.hideTranscript
-              : currentState.hideTranscript,
-          hideStem: typeof raw.hideStem === 'boolean' ? raw.hideStem : currentState.hideStem,
-          highlightOptionFocus:
-            typeof raw.highlightOptionFocus === 'boolean'
-              ? raw.highlightOptionFocus
-              : currentState.highlightOptionFocus,
-          clickWordLookup:
-            typeof raw.clickWordLookup === 'boolean'
-              ? raw.clickWordLookup
-              : currentState.clickWordLookup,
-          theme,
-          sidebarCollapsed:
-            typeof raw.sidebarCollapsed === 'boolean'
-              ? raw.sidebarCollapsed
-              : currentState.sidebarCollapsed,
-          lastPractice
+      storage: createJSONStorage((): StateStorage => {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          return window.localStorage
         }
-      }
+        return {
+          getItem: () => null,
+          setItem: () => {},
+          removeItem: () => {}
+        }
+      }),
+      merge: (persistedState, currentState) => mergeSettingsState(persistedState, currentState)
     }
   )
 )
