@@ -78,13 +78,14 @@ import {
   type TabItem
 } from '../components/ui'
 import { Chart, axisBase, tooltipBase, type ChartPalette } from '../components/stats'
-import { useSettingsStore, type ThemePreference } from '../stores/settings.store'
+import type { ThemeMode } from '../lib/theme-engine'
+import { useSettingsStore } from '../stores/settings.store'
 
 interface DesignGalleryPageProps {
   onExit?: () => void
 }
 
-const THEME_OPTIONS: SegmentedOption<ThemePreference>[] = [
+const THEME_OPTIONS: SegmentedOption<ThemeMode>[] = [
   { label: '浅色 Paper', value: 'light' },
   { label: '深色 Ink', value: 'dark' },
   { label: '跟随系统', value: 'system' }
@@ -274,8 +275,8 @@ function ContextPreviewColumn({
 }
 
 function GalleryBody({ onExit }: DesignGalleryPageProps): React.JSX.Element {
-  const theme = useSettingsStore((s) => s.theme)
-  const setTheme = useSettingsStore((s) => s.setTheme)
+  const themeMode = useSettingsStore((s) => s.themeMode)
+  const setThemeMode = useSettingsStore((s) => s.setThemeMode)
 
   const [segVal, setSegVal] = useState<'all' | 'CET4' | 'CET6'>('CET6')
   const [tabVal, setTabVal] = useState<'tokens' | 'controls' | 'overlays'>('tokens')
@@ -336,8 +337,8 @@ function GalleryBody({ onExit }: DesignGalleryPageProps): React.JSX.Element {
             <Segmented
               aria-label="全局主题切换"
               options={THEME_OPTIONS}
-              value={theme}
-              onChange={setTheme}
+              value={themeMode}
+              onChange={setThemeMode}
             />
             {onExit && (
               <Button variant="outline" size="sm" leftIcon={<ArrowLeftIcon size="sm" />} onClick={onExit}>

@@ -66,6 +66,7 @@ export function resolveCssToken(
 
 /**
  * 监听当前元素所属的主题作用域变化（同时观察 `document.documentElement` 与所有祖先 `[data-theme]` / `[data-surface]`）。
+ * `data-theme-rev` 用于同明暗基调下切换预设或实时微调自定义调色板时通知 Canvas 库重采样。
  * 同一帧内的多次属性写入会通过 requestAnimationFrame 去抖合并。
  */
 export function observeThemeScope(targetEl: Element | null, onChange: () => void): () => void {
@@ -95,7 +96,7 @@ export function observeThemeScope(targetEl: Element | null, onChange: () => void
   for (const el of targets) {
     observer.observe(el, {
       attributes: true,
-      attributeFilter: ['data-theme', 'data-surface']
+      attributeFilter: ['data-theme', 'data-surface', 'data-theme-rev']
     })
   }
 
