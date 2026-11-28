@@ -151,6 +151,11 @@ export default function SettingsModal({
     ok: boolean
     message: string
   } | null>(null)
+  const [testingVision, setTestingVision] = useState(false)
+  const [visionTestResult, setVisionTestResult] = useState<{
+    ok: boolean
+    message: string
+  } | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -206,6 +211,7 @@ export default function SettingsModal({
     let cancelled = false
     setApiKey('')
     setTestResult(null)
+    setVisionTestResult(null)
     setSaveSuccess(false)
     setSaveError(null)
     setCleanTip(null)
@@ -278,6 +284,33 @@ export default function SettingsModal({
       })
     } finally {
       setTesting(false)
+    }
+  }
+
+  const handleTestVision = async (): Promise<void> => {
+    setTestingVision(true)
+    setVisionTestResult(null)
+    setSaveError(null)
+    try {
+      const cleanedVisionKey = isChangingVisionKey ? cleanApiKey(visionApiKey) || undefined : undefined
+      const fallbackMainKey =
+        isChangingKey && !config?.hasVisionKey ? cleanApiKey(apiKey) || undefined : undefined
+      const res = await call(() =>
+        window.api.settings.testConnection({
+          mode: 'vision',
+          baseUrl: visionBaseUrl.trim() || baseUrl.trim(),
+          model: visionModel.trim() || model.trim(),
+          apiKey: cleanedVisionKey ?? fallbackMainKey
+        })
+      )
+      setVisionTestResult(res)
+    } catch (e) {
+      setVisionTestResult({
+        ok: false,
+        message: e instanceof Error ? e.message : String(e)
+      })
+    } finally {
+      setTestingVision(false)
     }
   }
 
@@ -677,13 +710,23 @@ export default function SettingsModal({
                   如 <code className="font-mono">deepseek-chat</code> 不支持识图，可在此单独指定免费/低价多模态模型；留空默认复用主模型。
                 </p>
               </div>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => setShowVisionAdvanced((v) => !v)}
-              >
-                {showVisionAdvanced ? '收起独立接口/密钥' : '配置独立视觉接口/密钥'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  loading={testingVision}
+                  onClick={() => void handleTestVision()}
+                >
+                  {testingVision ? '视觉测试中…' : '测试视觉模型连通性'}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setShowVisionAdvanced((v) => !v)}
+                >
+                  {showVisionAdvanced ? '收起独立接口/密钥' : '配置独立视觉接口/密钥'}
+                </Button>
+              </div>
             </div>
 
             <Input
@@ -707,6 +750,7 @@ export default function SettingsModal({
                     title={p.hint}
                     onClick={() => {
                       setVisionModel(p.model)
+                      setVisionTestResult(null)
                       if (p.url !== baseUrl.trim()) {
                         setVisionBaseUrl(p.url)
                         setShowVisionAdvanced(true)
@@ -769,6 +813,12 @@ export default function SettingsModal({
                   )}
                 </div>
               </div>
+            )}
+
+            {visionTestResult && (
+              <InlineAlert tone={visionTestResult.ok ? 'ok' : 'bad'}>
+                <span className="whitespace-pre-line">{visionTestResult.message}</span>
+              </InlineAlert>
             )}
           </div>
         </section>

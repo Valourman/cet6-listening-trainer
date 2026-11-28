@@ -9,14 +9,13 @@ import {
 } from '../services/writing-translation/dataset.service'
 import { wtAiService } from '../services/agent/writing-translation-ai.service'
 import { recognizeHandwritingImage } from '../services/agent/handwriting-ocr.service'
+import { runIpcAiStream, toAiFailure } from '../services/agent/agent-runtime'
 import {
   startLanUploadSession,
   stopLanUploadSession
 } from '../services/handwriting/lan-upload.service'
-import { IpcFailure, guard, guardAsync, ipcFail } from '../utils/errors'
+import { guard, guardAsync, ipcFail } from '../utils/errors'
 import type {
-  AiStreamChunk,
-  AiStreamDone,
   WtAiCoachInput,
   WtAiCoachResult,
   WtDatasetMeta,
@@ -95,37 +94,6 @@ const stopLanUploadSchema = z
   })
   .optional()
 
-const CONFIG_ERROR_TAGS = new Set(['NO_API_KEY', 'CONFIG', 'NOT_CONFIGURED', 'VISION_NOT_SUPPORTED'])
-const UPSTREAM_ERROR_TAGS = new Set(['API_ERROR', 'STREAM_ERROR'])
-const NETWORK_ERROR_MESSAGE =
-  /fetch failed|socket hang up|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i
-
-function isAborted(error: unknown): boolean {
-  if (error instanceof Error && error.name === 'AbortError') return true
-  const message = error instanceof Error ? error.message : String(error)
-  return message.startsWith('[ABORTED]')
-}
-
-function classifyAiMessage(raw: string): IpcFailure {
-  const matched = /^\[([A-Z_]+)\]\s*([\s\S]*)$/.exec(raw)
-  const tag = matched?.[1] ?? ''
-  const detail = (matched?.[2] ?? raw).trim() || raw
-
-  if (CONFIG_ERROR_TAGS.has(tag)) return new IpcFailure('VALIDATION', detail)
-  if (tag === 'VALIDATION') return new IpcFailure('VALIDATION', detail)
-  if (tag === 'NOT_FOUND') return new IpcFailure('NOT_FOUND', detail)
-  if (UPSTREAM_ERROR_TAGS.has(tag)) return new IpcFailure('UPSTREAM', detail)
-  if (NETWORK_ERROR_MESSAGE.test(raw)) return new IpcFailure('UPSTREAM', detail)
-  return new IpcFailure('UNKNOWN', detail)
-}
-
-function toAiFailure(error: unknown): IpcFailure | null {
-  if (isAborted(error)) return null
-  const raw = error instanceof Error ? error.message : String(error)
-  if (error instanceof TypeError) return new IpcFailure('UPSTREAM', raw)
-  return classifyAiMessage(raw)
-}
-
 export function registerWritingTranslationIpc(): void {
   ipcMain.handle(IPC.WT_LIST_SETS, (): WtSetSummary[] => guard(() => listWtSets()))
 
@@ -185,39 +153,7 @@ export function registerWritingTranslationIpc(): void {
       }
     }
 
-    ;(async () => {
-      let doneSent = false
-      try {
-        await wtAiService.runCoach(input, reqId, (streamEvent) => {
-          if (event.sender.isDestroyed()) return
-          if (streamEvent.type === 'chunk') {
-            const chunkPayload: AiStreamChunk = { requestId: reqId, delta: streamEvent.delta }
-            event.sender.send(IPC_EVENTS.AI_CHUNK, chunkPayload)
-          } else if (streamEvent.type === 'done') {
-            doneSent = true
-            const donePayload: AiStreamDone = streamEvent.ok
-              ? { requestId: reqId, ok: true }
-              : {
-                  requestId: reqId,
-                  ok: false,
-                  error: classifyAiMessage(streamEvent.error).message
-                }
-            event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
-          }
-        })
-      } catch (err) {
-        const failure = toAiFailure(err)
-        if (!failure) return
-        if (!event.sender.isDestroyed() && !doneSent) {
-          const donePayload: AiStreamDone = {
-            requestId: reqId,
-            ok: false,
-            error: failure.message
-          }
-          event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
-        }
-      }
-    })()
+    runIpcAiStream(event.sender, reqId, (push) => wtAiService.runCoach(input, reqId, push))
 
     return {
       requestId: reqId,

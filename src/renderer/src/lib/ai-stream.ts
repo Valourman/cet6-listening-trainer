@@ -2,6 +2,7 @@ import type { AiStreamChunk, AiStreamDone } from '@shared/types/domain'
 
 export interface AiStreamHandlers {
   onChunk: (delta: string) => void
+  onReasoningChunk?: (delta: string) => void
   onDone: (payload: AiStreamDone) => void
 }
 
@@ -15,7 +16,11 @@ function ensureGlobalListeners(): void {
 
   offGlobalChunk = window.api.ai.onChunk((payload: AiStreamChunk) => {
     const handler = subscribers.get(payload.requestId)
-    handler?.onChunk(payload.delta)
+    if (payload.channel === 'reasoning') {
+      handler?.onReasoningChunk?.(payload.delta)
+    } else {
+      handler?.onChunk(payload.delta)
+    }
   })
 
   offGlobalDone = window.api.ai.onDone((payload: AiStreamDone) => {

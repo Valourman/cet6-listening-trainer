@@ -113,7 +113,7 @@ export default function MockScoreReport({
       toast.success('AI 写译精批与 710 总分合成完成！')
     } catch (e) {
       setAiError(e instanceof Error ? e.message : String(e))
-      // 写作与翻译为串行批改，若翻译阶段中途报错，尝试拉取最新成绩单以展示已落库的写作批改结果
+      // 若写作或翻译其中一项失败而另一项已落库，尝试拉取最新成绩单以展示已落库的局部批改结果
       try {
         const partial = await call(() => window.api.mock.getResult(report.sessionId))
         onUpdateReport(partial)
@@ -303,7 +303,7 @@ export default function MockScoreReport({
               leftIcon={<SparklesIcon size="xs" />}
               onClick={() => void handleAiGrade()}
             >
-              {aiGrading ? '正在 AI 精批写译…' : '一键 AI 批改写译并生成 710 总分'}
+              {aiGrading ? '正在并行 AI 精批写作与翻译…' : '一键 AI 批改写译并生成 710 总分'}
             </Button>
             <Button
               size="sm"

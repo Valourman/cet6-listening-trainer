@@ -8,6 +8,7 @@ import type {
   AiPublicConfig,
   AiStreamChunk,
   AiStreamDone,
+  AiTestConnectionInput,
   AppHealth,
   AttemptMode,
   AttemptResult,
@@ -191,11 +192,7 @@ const api = {
       ipcRenderer.invoke(IPC.SETTINGS_GET_PUBLIC_AI_CONFIG),
     setAiConfig: (input: AiConfigInput): Promise<AiPublicConfig> =>
       ipcRenderer.invoke(IPC.SETTINGS_SET_AI_CONFIG, input),
-    testConnection: (input?: {
-      baseUrl?: string
-      apiKey?: string
-      model?: string
-    }): Promise<{ ok: boolean; message: string }> =>
+    testConnection: (input?: AiTestConnectionInput): Promise<{ ok: boolean; message: string }> =>
       ipcRenderer.invoke(IPC.AI_TEST_CONNECTION, input)
   },
 

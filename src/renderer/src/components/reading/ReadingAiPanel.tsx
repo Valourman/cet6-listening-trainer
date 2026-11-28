@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReadingAiMode } from '@shared/types/domain'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import AiReasoningBlock from '../ai/AiReasoningBlock'
 import {
   Badge,
   Button,
@@ -35,6 +36,7 @@ export default function ReadingAiPanel({
   onOpenSettings
 }: ReadingAiPanelProps): React.JSX.Element {
   const [content, setContent] = useState('')
+  const [reasoning, setReasoning] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [cached, setCached] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -44,6 +46,7 @@ export default function ReadingAiPanel({
     cleanupRef.current?.()
     cleanupRef.current = null
     setContent('')
+    setReasoning('')
     setError(null)
     setCached(false)
     setStreaming(true)
@@ -54,6 +57,9 @@ export default function ReadingAiPanel({
     const offStream = subscribeAiRequest(requestId, {
       onChunk: (delta) => {
         if (!closed) setContent((prev) => prev + delta)
+      },
+      onReasoningChunk: (delta) => {
+        if (!closed) setReasoning((prev) => prev + delta)
       },
       onDone: (payload) => {
         if (closed) return
@@ -96,7 +102,12 @@ export default function ReadingAiPanel({
   }
 
   useEffect(() => {
-    if (!trigger) return
+    if (!trigger) {
+      setContent('')
+      setReasoning('')
+      setError(null)
+      return
+    }
     void runRequest(trigger, false)
     return () => {
       cleanupRef.current?.()
@@ -177,12 +188,18 @@ export default function ReadingAiPanel({
         </InlineAlert>
       )}
 
+      <AiReasoningBlock
+        reasoning={reasoning}
+        isThinking={streaming && !content}
+      />
+
       {content ? (
         <div className="rounded-ctl border border-line bg-surface p-4">
           <MarkdownView text={content} />
         </div>
       ) : (
-        !error && (
+        !error &&
+        !reasoning.trim() && (
           <div className="flex min-h-40 items-center justify-center text-fine text-ink-3">
             正在调用大模型解析阅读原文…
           </div>

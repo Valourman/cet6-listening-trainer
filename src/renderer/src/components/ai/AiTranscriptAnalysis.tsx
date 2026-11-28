@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SectionCode } from '@shared/types/domain'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import AiReasoningBlock from './AiReasoningBlock'
 import {
   Badge,
   Button,
@@ -34,6 +35,7 @@ export default function AiTranscriptAnalysis({
 }: AiTranscriptAnalysisProps): React.JSX.Element {
   const [status, setStatus] = useState<Status>('idle')
   const [content, setContent] = useState('')
+  const [reasoning, setReasoning] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [cached, setCached] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -48,62 +50,71 @@ export default function AiTranscriptAnalysis({
     unsubStreamRef.current = null
   }, [])
 
-  const startAnalysis = useCallback(async () => {
-    cleanupStream()
-    if (activeReqIdRef.current) {
-      const prevId = activeReqIdRef.current
-      activeReqIdRef.current = null
-      void window.api.ai.abort(prevId).catch(() => {})
-    }
-
-    const reqId = `t_${paperId}_${section}_${Date.now()}`
-    activeReqIdRef.current = reqId
-    setStatus('streaming')
-    setContent('')
-    setErrorMsg(null)
-    setCached(false)
-
-    unsubStreamRef.current = subscribeAiRequest(reqId, {
-      onChunk: (delta) => {
-        if (!mountedRef.current || activeReqIdRef.current !== reqId) return
-        setStatus('streaming')
-        setContent((prev) => prev + delta)
-      },
-      onDone: (payload) => {
-        if (activeReqIdRef.current !== reqId) return
-        activeReqIdRef.current = null
-        cleanupStream()
-        if (!mountedRef.current) return
-        if (payload.ok) {
-          setStatus('done')
-        } else {
-          setStatus('error')
-          setErrorMsg(payload.error || '生成中断')
-        }
-      }
-    })
-
-    try {
-      const res = await call(() =>
-        window.api.ai.analyzeTranscript({ paperId, section, requestId: reqId })
-      )
-      if (!mountedRef.current || activeReqIdRef.current !== reqId) return
-      if (res.cached && res.cachedContent) {
-        activeReqIdRef.current = null
-        cleanupStream()
-        setContent(res.cachedContent)
-        setStatus('done')
-        setCached(true)
-      }
-    } catch (err) {
-      if (!mountedRef.current || activeReqIdRef.current !== reqId) return
-      activeReqIdRef.current = null
+  const startAnalysis = useCallback(
+    async (forceRefresh = false) => {
       cleanupStream()
-      setStatus('error')
-      const msg = err instanceof Error ? err.message : String(err)
-      setErrorMsg(msg)
-    }
-  }, [paperId, section, cleanupStream])
+      if (activeReqIdRef.current) {
+        const prevId = activeReqIdRef.current
+        activeReqIdRef.current = null
+        void window.api.ai.abort(prevId).catch(() => {})
+      }
+
+      const reqId = `t_${paperId}_${section}_${Date.now()}`
+      activeReqIdRef.current = reqId
+      setStatus('streaming')
+      setContent('')
+      setReasoning('')
+      setErrorMsg(null)
+      setCached(false)
+
+      unsubStreamRef.current = subscribeAiRequest(reqId, {
+        onChunk: (delta) => {
+          if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+          setStatus('streaming')
+          setContent((prev) => prev + delta)
+        },
+        onReasoningChunk: (delta) => {
+          if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+          setStatus('streaming')
+          setReasoning((prev) => prev + delta)
+        },
+        onDone: (payload) => {
+          if (activeReqIdRef.current !== reqId) return
+          activeReqIdRef.current = null
+          cleanupStream()
+          if (!mountedRef.current) return
+          if (payload.ok) {
+            setStatus('done')
+          } else {
+            setStatus('error')
+            setErrorMsg(payload.error || '生成中断')
+          }
+        }
+      })
+
+      try {
+        const res = await call(() =>
+          window.api.ai.analyzeTranscript({ paperId, section, requestId: reqId, forceRefresh })
+        )
+        if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+        if (res.cached && res.cachedContent) {
+          activeReqIdRef.current = null
+          cleanupStream()
+          setContent(res.cachedContent)
+          setStatus('done')
+          setCached(true)
+        }
+      } catch (err) {
+        if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+        activeReqIdRef.current = null
+        cleanupStream()
+        setStatus('error')
+        const msg = err instanceof Error ? err.message : String(err)
+        setErrorMsg(msg)
+      }
+    },
+    [paperId, section, cleanupStream]
+  )
 
   const handleAbort = async (): Promise<void> => {
     const reqId = activeReqIdRef.current
@@ -187,7 +198,7 @@ export default function AiTranscriptAnalysis({
                 variant="ghost"
                 size="sm"
                 leftIcon={<RefreshIcon size="xs" />}
-                onClick={() => void startAnalysis()}
+                onClick={() => void startAnalysis(true)}
               >
                 重新生成
               </Button>
@@ -225,10 +236,17 @@ export default function AiTranscriptAnalysis({
         </InlineAlert>
       )}
 
+      <AiReasoningBlock
+        reasoning={reasoning}
+        isThinking={status === 'streaming' && !content}
+        className="mb-3"
+      />
+
       {content ? (
         <MarkdownView text={content} />
       ) : (
-        status === 'streaming' && (
+        status === 'streaming' &&
+        !reasoning.trim() && (
           <div className="py-6 text-center text-fine text-ink-3">
             正在全面分析考点词汇、长难句与语音现象…
           </div>

@@ -44,8 +44,15 @@ export interface SectionPreviewSource {
   }>
 }
 
+export interface PaperMeta {
+  id: number
+  title: string
+  level: 'CET4' | 'CET6'
+}
+
 export interface PaperRepository {
   list(): PaperSummary[]
+  findMetaById(paperId: number): PaperMeta | null
   findDetail(paperId: number): PaperDetail | null
   getOptionsScanSource(paperId: number): OptionsScanSource | null
   getSectionPreviewSource(paperId: number, section: SectionCode): SectionPreviewSource | null
@@ -210,6 +217,7 @@ function mapTranscript(row: TranscriptRow): TranscriptLine {
 export function createPaperRepository(db: Database.Database): PaperRepository {
   const listStmt = db.prepare(`${PAPER_SELECT}${PAPER_ORDER}`)
   const findStmt = db.prepare(`${PAPER_SELECT} WHERE p.id = ?`)
+  const findMetaStmt = db.prepare(`SELECT id, title, level FROM papers WHERE id = ?`)
   const audioStmt = db.prepare(
     `SELECT id, file_path, duration_ms, peaks FROM audio_assets WHERE paper_id = ? ORDER BY id LIMIT 1`
   )
@@ -232,6 +240,22 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
     list(): PaperSummary[] {
       const rows = listStmt.all() as PaperListRow[]
       return rows.map(toSummary)
+    },
+
+    findMetaById(paperId: number): PaperMeta | null {
+      const row = findMetaStmt.get(paperId) as
+        | { id: number; title: string; level: string | null }
+        | undefined
+      if (!row) return null
+      const isCet4 =
+        (row.level ?? '').toUpperCase() === 'CET4' ||
+        row.title.toUpperCase().includes('CET-4') ||
+        row.title.toUpperCase().includes('CET4')
+      return {
+        id: row.id,
+        title: row.title,
+        level: isCet4 ? 'CET4' : 'CET6'
+      }
     },
 
     findDetail(paperId: number): PaperDetail | null {
@@ -480,6 +504,7 @@ function repo(): PaperRepository {
 
 export const paperRepo: PaperRepository = {
   list: () => repo().list(),
+  findMetaById: (paperId) => repo().findMetaById(paperId),
   findDetail: (paperId) => repo().findDetail(paperId),
   getOptionsScanSource: (paperId) => repo().getOptionsScanSource(paperId),
   getSectionPreviewSource: (paperId, section) => repo().getSectionPreviewSource(paperId, section),

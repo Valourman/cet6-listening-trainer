@@ -1,12 +1,11 @@
 import { ipcMain } from 'electron'
 import { z } from 'zod'
-import { IPC, IPC_EVENTS } from '../../shared/ipc-channels'
+import { IPC } from '../../shared/ipc-channels'
 import { readingRepo } from '../db/repositories/reading.repository'
 import { readingAiService } from '../services/agent/reading-ai.service'
-import { IpcFailure, guard, ipcFail } from '../utils/errors'
+import { runIpcAiStream } from '../services/agent/agent-runtime'
+import { guard, ipcFail } from '../utils/errors'
 import type {
-  AiStreamChunk,
-  AiStreamDone,
   ReadingAiExplainInput,
   ReadingAiExplainResult,
   ReadingAttemptResult,
@@ -71,23 +70,6 @@ function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
   return parsed.data
 }
 
-const CONFIG_ERROR_TAGS = new Set(['NO_API_KEY', 'CONFIG', 'NOT_CONFIGURED'])
-const UPSTREAM_ERROR_TAGS = new Set(['API_ERROR', 'STREAM_ERROR'])
-const NETWORK_ERROR_MESSAGE =
-  /fetch failed|socket hang up|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i
-
-function classifyAiMessage(raw: string): IpcFailure {
-  const matched = /^\[([A-Z_]+)\]\s*([\s\S]*)$/.exec(raw)
-  const tag = matched?.[1] ?? ''
-  const detail = (matched?.[2] ?? raw).trim() || raw
-  if (CONFIG_ERROR_TAGS.has(tag)) return new IpcFailure('VALIDATION', detail)
-  if (tag === 'VALIDATION') return new IpcFailure('VALIDATION', detail)
-  if (tag === 'NOT_FOUND') return new IpcFailure('NOT_FOUND', detail)
-  if (UPSTREAM_ERROR_TAGS.has(tag)) return new IpcFailure('UPSTREAM', detail)
-  if (NETWORK_ERROR_MESSAGE.test(raw)) return new IpcFailure('UPSTREAM', detail)
-  return new IpcFailure('UNKNOWN', detail)
-}
-
 export function registerReadingIpc(): void {
   ipcMain.handle(IPC.READING_LIST_PAPERS, (_e, raw?: unknown): ReadingPaperSummary[] =>
     guard(() => {
@@ -128,43 +110,7 @@ export function registerReadingIpc(): void {
       }
     }
 
-    ;(async () => {
-      let doneSent = false
-      try {
-        await readingAiService.runExplain(input, reqId, (ev) => {
-          if (event.sender.isDestroyed()) return
-          if (ev.type === 'chunk') {
-            const chunkPayload: AiStreamChunk = { requestId: reqId, delta: ev.delta }
-            event.sender.send(IPC_EVENTS.AI_CHUNK, chunkPayload)
-          } else if (ev.type === 'done') {
-            doneSent = true
-            const donePayload: AiStreamDone = ev.ok
-              ? { requestId: reqId, ok: true }
-              : {
-                  requestId: reqId,
-                  ok: false,
-                  error: classifyAiMessage(ev.error).message
-                }
-            event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
-          }
-        })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        if (err instanceof Error && (err.name === 'AbortError' || msg.startsWith('[ABORTED]'))) {
-          return
-        }
-        if (!event.sender.isDestroyed() && !doneSent) {
-          const failure =
-            err instanceof TypeError ? new IpcFailure('UPSTREAM', msg) : classifyAiMessage(msg)
-          const donePayload: AiStreamDone = {
-            requestId: reqId,
-            ok: false,
-            error: failure.message
-          }
-          event.sender.send(IPC_EVENTS.AI_DONE, donePayload)
-        }
-      }
-    })()
+    runIpcAiStream(event.sender, reqId, (push) => readingAiService.runExplain(input, reqId, push))
 
     return { requestId: reqId, cached: false }
   })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import AiReasoningBlock from './AiReasoningBlock'
 import {
   Badge,
   Button,
@@ -27,6 +28,7 @@ export default function AiExplanation({
 }: AiExplanationProps): React.JSX.Element {
   const [status, setStatus] = useState<Status>('idle')
   const [content, setContent] = useState('')
+  const [reasoning, setReasoning] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [cached, setCached] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -52,6 +54,7 @@ export default function AiExplanation({
   useEffect(() => {
     setStatus('idle')
     setContent('')
+    setReasoning('')
     setErrorMsg(null)
     setCached(false)
     setCopied(false)
@@ -82,6 +85,7 @@ export default function AiExplanation({
     activeReqIdRef.current = reqId
     setStatus('streaming')
     setContent('')
+    setReasoning('')
     setErrorMsg(null)
     setCached(false)
 
@@ -90,6 +94,11 @@ export default function AiExplanation({
         if (!mountedRef.current || activeReqIdRef.current !== reqId) return
         setStatus('streaming')
         setContent((prev) => prev + delta)
+      },
+      onReasoningChunk: (delta) => {
+        if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+        setStatus('streaming')
+        setReasoning((prev) => prev + delta)
       },
       onDone: (payload) => {
         if (activeReqIdRef.current !== reqId) return
@@ -230,6 +239,12 @@ export default function AiExplanation({
           解析失败：{errorMsg}
         </InlineAlert>
       )}
+
+      <AiReasoningBlock
+        reasoning={reasoning}
+        isThinking={status === 'streaming' && !content}
+        className={content ? 'mb-3' : undefined}
+      />
 
       {content && <MarkdownView text={content} />}
     </div>

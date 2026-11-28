@@ -10,6 +10,8 @@ export interface TranscriptRepository {
   findByPaper(paperId: number): TranscriptLine[]
   /** 播放中用：一次性取某 Section 全部句子，交给内存数组二分查找，不逐句查库 */
   findBySection(paperId: number, section: SectionCode): TranscriptLine[]
+  findByQuestionId(questionId: number): TranscriptLine[]
+  findByTimeWindow(paperId: number, startMs: number, endMs: number): TranscriptLine[]
 }
 
 interface TranscriptRow {
@@ -47,6 +49,12 @@ export function createTranscriptRepository(db: Database.Database): TranscriptRep
   const bySectionStmt = db.prepare(
     `SELECT ${COLUMNS} FROM transcripts WHERE paper_id = ? AND section = ? ORDER BY seq`
   )
+  const byQuestionStmt = db.prepare(
+    `SELECT ${COLUMNS} FROM transcripts WHERE question_id = ? ORDER BY seq`
+  )
+  const byTimeWindowStmt = db.prepare(
+    `SELECT ${COLUMNS} FROM transcripts WHERE paper_id = ? AND start_ms <= ? AND end_ms >= ? ORDER BY seq`
+  )
 
   return {
     findByPaper(paperId: number): TranscriptLine[] {
@@ -55,6 +63,14 @@ export function createTranscriptRepository(db: Database.Database): TranscriptRep
 
     findBySection(paperId: number, section: SectionCode): TranscriptLine[] {
       return (bySectionStmt.all(paperId, section) as TranscriptRow[]).map(mapRow)
+    },
+
+    findByQuestionId(questionId: number): TranscriptLine[] {
+      return (byQuestionStmt.all(questionId) as TranscriptRow[]).map(mapRow)
+    },
+
+    findByTimeWindow(paperId: number, startMs: number, endMs: number): TranscriptLine[] {
+      return (byTimeWindowStmt.all(paperId, endMs, startMs) as TranscriptRow[]).map(mapRow)
     }
   }
 }
@@ -68,5 +84,7 @@ function repo(): TranscriptRepository {
 
 export const transcriptRepo: TranscriptRepository = {
   findByPaper: (paperId) => repo().findByPaper(paperId),
-  findBySection: (paperId, section) => repo().findBySection(paperId, section)
+  findBySection: (paperId, section) => repo().findBySection(paperId, section),
+  findByQuestionId: (questionId) => repo().findByQuestionId(questionId),
+  findByTimeWindow: (paperId, startMs, endMs) => repo().findByTimeWindow(paperId, startMs, endMs)
 }

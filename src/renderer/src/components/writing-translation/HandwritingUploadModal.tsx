@@ -162,8 +162,17 @@ export default function HandwritingUploadModal({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const activeSessionIdRef = useRef<string | null>(null)
+  const activeOcrReqIdRef = useRef<string | null>(null)
   const openRef = useRef(open)
   openRef.current = open
+
+  const abortActiveOcr = useCallback(() => {
+    const reqId = activeOcrReqIdRef.current
+    if (!reqId) return
+    activeOcrReqIdRef.current = null
+    setOcrLoading(false)
+    void window.api.ai.abort(reqId).catch(() => {})
+  }, [])
 
   const stopLanIfActive = useCallback(() => {
     const sid = activeSessionIdRef.current
@@ -179,15 +188,18 @@ export default function HandwritingUploadModal({
   useEffect(() => {
     if (!open) {
       stopLanIfActive()
+      abortActiveOcr()
       setDragActive(false)
       return
     }
     return () => {
       stopLanIfActive()
+      abortActiveOcr()
     }
-  }, [open, stopLanIfActive])
+  }, [open, stopLanIfActive, abortActiveOcr])
 
   const loadProcessedImage = useCallback(async (source: Blob | string) => {
+    abortActiveOcr()
     try {
       setOcrError(null)
       setOcrResult(null)
@@ -202,7 +214,7 @@ export default function HandwritingUploadModal({
     } catch (e) {
       toast.error(`图片处理失败：${e instanceof Error ? e.message : String(e)}`)
     }
-  }, [])
+  }, [abortActiveOcr])
 
   // 监听局域网手机端推送图片
   useEffect(() => {
@@ -277,6 +289,8 @@ export default function HandwritingUploadModal({
 
   const handleRunOcr = async (): Promise<void> => {
     if (!imageDataUrl || ocrLoading) return
+    const ocrReqId = `ocr_${Date.now()}`
+    activeOcrReqIdRef.current = ocrReqId
     setOcrLoading(true)
     setOcrError(null)
     try {
@@ -284,15 +298,21 @@ export default function HandwritingUploadModal({
         window.api.writingTranslation.ocrImage({
           imageDataUrl,
           taskType,
-          setKey
+          setKey,
+          requestId: ocrReqId
         })
       )
+      if (!openRef.current || activeOcrReqIdRef.current !== ocrReqId) return
       setOcrResult(res)
       setEditableTranscript(res.transcript)
     } catch (e) {
+      if (!openRef.current || activeOcrReqIdRef.current !== ocrReqId) return
       setOcrError(e instanceof Error ? e.message : String(e))
     } finally {
-      setOcrLoading(false)
+      if (activeOcrReqIdRef.current === ocrReqId) {
+        activeOcrReqIdRef.current = null
+        setOcrLoading(false)
+      }
     }
   }
 
@@ -423,16 +443,23 @@ export default function HandwritingUploadModal({
                   />
                 </div>
 
-                <Button
-                  variant="primary"
-                  size="md"
-                  className="w-full"
-                  loading={ocrLoading}
-                  leftIcon={<SparklesIcon size="sm" />}
-                  onClick={() => void handleRunOcr()}
-                >
-                  {ocrLoading ? '正在逐字母忠实识别并评估卷面…' : '开始忠实转录 (OCR) + 卷面诊断'}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    className="flex-1"
+                    loading={ocrLoading}
+                    leftIcon={<SparklesIcon size="sm" />}
+                    onClick={() => void handleRunOcr()}
+                  >
+                    {ocrLoading ? '正在逐字母忠实识别并评估卷面…' : '开始忠实转录 (OCR) + 卷面诊断'}
+                  </Button>
+                  {ocrLoading && (
+                    <Button variant="subtle" size="md" onClick={abortActiveOcr}>
+                      取消识别
+                    </Button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center py-6 text-center">

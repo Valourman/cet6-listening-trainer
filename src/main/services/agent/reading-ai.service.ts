@@ -4,15 +4,18 @@ import { aiAnalysisRepo } from '../../db/repositories/ai-analysis.repository'
 import { readingRepo, type ReadingAiContext } from '../../db/repositories/reading.repository'
 import { settingsRepo } from '../../db/repositories/settings.repository'
 import { streamChat, type ChatMessage } from '../llm/openai.provider'
-import type { AiStreamEvent } from './analyze.service'
+import {
+  abortAgentRequest,
+  registerAbortController,
+  releaseAbortController,
+  type AiStreamEvent
+} from './agent-runtime'
 
 export const READING_PROMPT_VERSION = {
   question: 'r-question-v1',
   longSentence: 'r-long-sentence-v1',
   clozeGrammar: 'r-cloze-grammar-v1'
 } as const
-
-const activeControllers = new Map<string, AbortController>()
 
 function hashTextId(text: string): number {
   const hex = createHash('sha1').update(text).digest('hex').slice(0, 10)
@@ -139,11 +142,7 @@ ${passageText}`
 
 export const readingAiService = {
   abort(requestId: string): void {
-    const ctrl = activeControllers.get(requestId)
-    if (ctrl) {
-      ctrl.abort()
-      activeControllers.delete(requestId)
-    }
+    abortAgentRequest(requestId)
   },
 
   getCached(input: ReadingAiExplainInput): string | null {
@@ -175,8 +174,7 @@ export const readingAiService = {
     const ctx = readingRepo.getAiContext(input.paperId, input.passageId, input.questionId)
     const messages = buildMessages(input, ctx)
 
-    const controller = new AbortController()
-    activeControllers.set(requestId, controller)
+    const controller = registerAbortController(requestId)
 
     try {
       let accumulated = ''
@@ -189,7 +187,10 @@ export const readingAiService = {
         signal: controller.signal,
         onChunk: (delta) => {
           accumulated += delta
-          push({ type: 'chunk', requestId, delta })
+          push({ type: 'chunk', requestId, delta, channel: 'content' })
+        },
+        onReasoningChunk: (delta) => {
+          push({ type: 'chunk', requestId, delta, channel: 'reasoning' })
         }
       })
 
@@ -212,7 +213,7 @@ export const readingAiService = {
       }
       throw err
     } finally {
-      activeControllers.delete(requestId)
+      releaseAbortController(requestId, controller)
     }
   }
 }

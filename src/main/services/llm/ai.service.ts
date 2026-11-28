@@ -1,8 +1,15 @@
-import { getDb } from '../../db'
 import { aiAnalysisRepo } from '../../db/repositories/ai-analysis.repository'
 import { paperRepo } from '../../db/repositories/paper.repository'
+import { questionRepo } from '../../db/repositories/question.repository'
 import { settingsRepo } from '../../db/repositories/settings.repository'
+import { transcriptRepo } from '../../db/repositories/transcript.repository'
 import type { SectionCode } from '../../../shared/types/domain'
+import {
+  abortAgentRequest,
+  registerAbortController,
+  releaseAbortController
+} from '../agent/agent-runtime'
+import { formatTranscriptLines } from '../agent/analyze.service'
 import { streamChat, type ChatMessage } from './openai.provider'
 
 export const PROMPT_VERSION = {
@@ -11,73 +18,22 @@ export const PROMPT_VERSION = {
   previewOptions: 'opt-preview-v1'
 } as const
 
-interface QuestionExplanationMeta {
-  id: number
-  paperId: number
-  section: string
-  qNo: number
-  stem: string | null
-  answerLabel: string
-  audioStartMs: number | null
-  audioEndMs: number | null
-}
-
-interface OptionMeta {
-  label: string
-  content: string
-}
-
-interface TranscriptMeta {
-  speaker: string | null
-  textEn: string
-  textZh: string | null
-}
-
 export class AiService {
-  private activeControllers = new Map<string, AbortController>()
-
   abort(requestId: string): void {
-    const controller = this.activeControllers.get(requestId)
-    if (controller) {
-      controller.abort()
-      this.activeControllers.delete(requestId)
-    }
+    abortAgentRequest(requestId)
   }
 
   getCachedQuestionExplanation(questionId: number): string | null {
-    const db = getDb()
     const { model } = settingsRepo.getAiCredentials()
-    const stmt = db.prepare(`
-      SELECT content FROM ai_analyses
-      WHERE target_type = 'question'
-        AND target_id = ?
-        AND prompt_version = ?
-        AND model = ?
-      LIMIT 1
-    `)
-    const row = stmt.get(questionId, PROMPT_VERSION.explainQuestion, model) as
-      | { content: string }
-      | undefined
-    return row ? row.content : null
-  }
-
-  private saveExplanationCache(questionId: number, model: string, content: string): void {
-    const db = getDb()
-    const now = new Date().toISOString()
-    const stmt = db.prepare(`
-      INSERT INTO ai_analyses (target_type, target_id, prompt_version, model, content, created_at)
-      VALUES ('question', ?, ?, ?, ?, ?)
-      ON CONFLICT(target_type, target_id, prompt_version, model)
-      DO UPDATE SET content = excluded.content, created_at = excluded.created_at
-    `)
-    stmt.run(questionId, PROMPT_VERSION.explainQuestion, model, content, now)
+    return aiAnalysisRepo.find('question', questionId, PROMPT_VERSION.explainQuestion, model)
   }
 
   async explainQuestion(
     questionId: number,
     requestId: string,
     onDelta: (delta: string) => void,
-    forceRefresh = false
+    forceRefresh = false,
+    onReasoningDelta?: (delta: string) => void
   ): Promise<{ fullText: string; cached: boolean }> {
     // 1. 优先查缓存
     if (!forceRefresh) {
@@ -93,69 +49,46 @@ export class AiService {
       throw new Error('[NO_API_KEY] 尚未配置 API Key，请点击右上角「设置」配置大模型凭证')
     }
 
-    // 3. 读取题目与选项数据（显式 AS 映射到 camelCase，防止 SQLite snake_case 字段读取为 undefined）
-    const db = getDb()
-    const qStmt = db.prepare(`
-      SELECT id,
-             paper_id AS paperId,
-             section,
-             q_no AS qNo,
-             stem,
-             answer_label AS answerLabel,
-             audio_start_ms AS audioStartMs,
-             audio_end_ms AS audioEndMs
-      FROM questions WHERE id = ?
-    `)
-    const q = qStmt.get(questionId) as QuestionExplanationMeta | undefined
-    if (!q) {
+    // 3. 通过仓储读取题目上下文（含试卷级别、选项、错题笔记）
+    const ctx = questionRepo.findAiContextById(questionId)
+    if (!ctx) {
       throw new Error(`[NOT_FOUND] 题目 ${questionId} 不存在`)
     }
 
-    const optStmt = db.prepare(`
-      SELECT label, content FROM options WHERE question_id = ? ORDER BY label
-    `)
-    const options = optStmt.all(questionId) as OptionMeta[]
+    // 4. 抽取对应的听力原文（优先按 question_id 关联，其次按时间窗或 Section 覆盖），过滤 Directions 题头
+    let transcriptLines = formatTranscriptLines(transcriptRepo.findByQuestionId(questionId))
 
-    // 4. 抽取对应的听力原文（优先按 question_id 关联，其次按时间窗或 Section 覆盖）
-    let transcripts: TranscriptMeta[] = []
-    const byQidStmt = db.prepare(`
-      SELECT speaker, text_en AS textEn, text_zh AS textZh
-      FROM transcripts WHERE question_id = ? ORDER BY seq
-    `)
-    transcripts = byQidStmt.all(questionId) as TranscriptMeta[]
-
-    if (transcripts.length === 0 && q.audioStartMs !== null && q.audioEndMs !== null) {
+    if (
+      transcriptLines.length === 0 &&
+      ctx.audioStartMs !== null &&
+      ctx.audioEndMs !== null
+    ) {
       // 容差前后 6 秒时间窗
-      const byTimeStmt = db.prepare(`
-        SELECT speaker, text_en AS textEn, text_zh AS textZh FROM transcripts
-        WHERE paper_id = ? AND start_ms <= ? AND end_ms >= ?
-        ORDER BY seq
-      `)
-      transcripts = byTimeStmt.all(
-        q.paperId,
-        q.audioEndMs + 6000,
-        Math.max(0, q.audioStartMs - 6000)
-      ) as TranscriptMeta[]
+      transcriptLines = formatTranscriptLines(
+        transcriptRepo.findByTimeWindow(
+          ctx.paperId,
+          Math.max(0, ctx.audioStartMs - 6000),
+          ctx.audioEndMs + 6000
+        )
+      )
     }
 
-    if (transcripts.length === 0) {
-      // 兜底：取该 Section 前 20 句
-      const bySectionStmt = db.prepare(`
-        SELECT speaker, text_en AS textEn, text_zh AS textZh FROM transcripts
-        WHERE paper_id = ? AND section = ?
-        ORDER BY seq LIMIT 20
-      `)
-      transcripts = bySectionStmt.all(q.paperId, q.section) as TranscriptMeta[]
+    if (transcriptLines.length === 0) {
+      // 兜底：过滤 Directions 后取该 Section 前 20 句
+      transcriptLines = formatTranscriptLines(
+        transcriptRepo.findBySection(ctx.paperId, ctx.section)
+      ).slice(0, 20)
     }
 
     // 5. 组装 Prompt
-    const transcriptText = transcripts
-      .map((t) => (t.speaker ? `${t.speaker}: ` : '') + t.textEn)
-      .join('\n')
+    const transcriptText = transcriptLines.join('\n')
+    const optionsText = ctx.options.map((o) => `${o.label}. ${o.content}`).join('\n')
+    const levelLabel = ctx.level === 'CET4' ? 'CET-4 四级' : 'CET-6 六级'
+    const wrongNoteLine = ctx.wrongNote?.trim()
+      ? `\n【考生备注】${ctx.wrongNote.trim()}`
+      : ''
 
-    const optionsText = options.map((o) => `${o.label}. ${o.content}`).join('\n')
-
-    const systemPrompt = `你是一位精通大学英语四六级（CET-4/CET-6）听力教学的权威名师。
+    const systemPrompt = `你是一位精通大学英语${levelLabel}听力教学的权威名师。
 请针对给定的听力题目、选项、听力原文背景和标准答案，输出一份对词汇薄弱学生极其友好的高质量 Markdown 解析。
 
 格式规范如下：
@@ -177,11 +110,12 @@ export class AiService {
 - 提取线索句中 1~2 个关键听力词汇/短语（音标 + 语境释义）。
 - 若存在连读（Liaison）、弱读（Weak form）、失爆或同化现象，做出简要发音提醒。`
 
-    const userPrompt = `【题目编号】第 ${q.qNo} 题（Section ${q.section}）
-【题干】${q.stem || '（无印制题干，题干随音频提问）'}
+    const userPrompt = `【试卷】${ctx.paperTitle}（${levelLabel}）
+【题目编号】第 ${ctx.qNo} 题（Section ${ctx.section}）
+【题干】${ctx.stem || '（无印制题干，题干随音频提问）'}
 【选项】
 ${optionsText}
-【标准答案】${q.answerLabel}
+【标准答案】${ctx.answerLabel}${wrongNoteLine}
 
 【关联听力原文片段】
 ${transcriptText || '（暂无对应听力文本）'}`
@@ -191,8 +125,7 @@ ${transcriptText || '（暂无对应听力文本）'}`
       { role: 'user', content: userPrompt }
     ]
 
-    const controller = new AbortController()
-    this.activeControllers.set(requestId, controller)
+    const controller = registerAbortController(requestId)
 
     try {
       const fullText = await streamChat({
@@ -202,16 +135,23 @@ ${transcriptText || '（暂无对应听力文本）'}`
         temperature: aiConfig.temperature,
         messages,
         signal: controller.signal,
-        onChunk: onDelta
+        onChunk: onDelta,
+        onReasoningChunk: onReasoningDelta
       })
 
       // 仅在流返回有效内容时保存到数据库缓存，避免缓存空串
       if (fullText.trim()) {
-        this.saveExplanationCache(questionId, aiConfig.model, fullText)
+        aiAnalysisRepo.save(
+          'question',
+          questionId,
+          PROMPT_VERSION.explainQuestion,
+          aiConfig.model,
+          fullText
+        )
       }
       return { fullText, cached: false }
     } finally {
-      this.activeControllers.delete(requestId)
+      releaseAbortController(requestId, controller)
     }
   }
 
@@ -232,7 +172,8 @@ ${transcriptText || '（暂无对应听力文本）'}`
     section: SectionCode,
     requestId: string,
     onDelta: (delta: string) => void,
-    forceRefresh = false
+    forceRefresh = false,
+    onReasoningDelta?: (delta: string) => void
   ): Promise<{ fullText: string; cached: boolean }> {
     const targetId = paperId * 100 + (section.charCodeAt(0) - 64)
     if (!forceRefresh) {
@@ -256,12 +197,13 @@ ${transcriptText || '（暂无对应听力文本）'}`
       throw new Error(`[NOT_FOUND] 试卷 ${paperId} Section ${section} 没有题目`)
     }
 
+    const levelLabel = paper.level?.toUpperCase() === 'CET4' ? 'CET-4 四级' : 'CET-6 六级'
     const blocks = paper.questions.map((q) => {
       const optLines = q.options.map((o) => `  ${o.label}. ${o.content}`).join('\n')
       return `第 ${q.qNo} 题（题型：${q.type}${q.stem ? ` | 题干：${q.stem}` : ''}）\n${optLines}`
     })
 
-    const systemPrompt = `你是一位精通大学英语四六级（CET-4/CET-6）听力的名师。
+    const systemPrompt = `你是一位精通大学英语${levelLabel}听力的名师。
 现在有一位英语基础薄弱的考生即将听这段音频，他连选项都看不懂。请你**仅根据给出的 A/B/C/D 选项**做「听前选项速通导读」。
 
 严格约束：
@@ -287,8 +229,7 @@ ${transcriptText || '（暂无对应听力文本）'}`
 【题目选项列表】
 ${blocks.join('\n\n')}`
 
-    const controller = new AbortController()
-    this.activeControllers.set(requestId, controller)
+    const controller = registerAbortController(requestId)
 
     try {
       const fullText = await streamChat({
@@ -301,7 +242,8 @@ ${blocks.join('\n\n')}`
           { role: 'user', content: userPrompt }
         ],
         signal: controller.signal,
-        onChunk: onDelta
+        onChunk: onDelta,
+        onReasoningChunk: onReasoningDelta
       })
 
       if (fullText.trim()) {
@@ -315,7 +257,7 @@ ${blocks.join('\n\n')}`
       }
       return { fullText, cached: false }
     } finally {
-      this.activeControllers.delete(requestId)
+      releaseAbortController(requestId, controller)
     }
   }
 }

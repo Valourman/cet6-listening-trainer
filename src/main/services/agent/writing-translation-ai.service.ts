@@ -3,7 +3,12 @@ import { settingsRepo } from '../../db/repositories/settings.repository'
 import { wtSubmissionRepo } from '../../db/repositories/writing-translation.repository'
 import { streamChat, type ChatMessage } from '../llm/openai.provider'
 import { getWtSetById } from '../writing-translation/dataset.service'
-import type { AiStreamEvent } from './analyze.service'
+import {
+  abortAgentRequest,
+  registerAbortController,
+  releaseAbortController,
+  type AiStreamEvent
+} from './agent-runtime'
 import type {
   WtAiCoachInput,
   WtSetDetail,
@@ -14,8 +19,6 @@ export const WT_PROMPT_VERSION = {
   outlineWriting: 'wt-outline-w-v1',
   outlineTranslation: 'wt-outline-t-v1'
 } as const
-
-const activeControllers = new Map<string, AbortController>()
 
 /** 将 `2025-12-1` 或 `cet4-2025-12-1` + 任务类型转为稳定唯一正整数，用于 ai_analyses 缓存键 */
 export function toOutlineCacheTargetId(setKey: string, taskType: WtTaskType): number {
@@ -55,17 +58,26 @@ function getLevelMeta(set: WtSetDetail): {
       }
 }
 
-/** 从批改输出首行提取 0–106.5 估算分 */
+/** 从批改输出提取 0–106.5 估算分（兼容 Markdown 加粗、全角斜杠、多种标签及 15 分制原始档位） */
 export function extractEstimatedScore(markdown: string): number | null {
-  const m106 = markdown.match(/估算分[：:\s]*(\d{1,3}(?:\.\d+)?)\s*\/\s*106\.5/)
+  const clean = markdown.replace(/[*_`]/g, '')
+
+  const m106Labeled = clean.match(
+    /(?:估算总?分|估算得分|预估总?分|折合(?:总?分|分)?|总分|得分)[：:\s]*(\d{1,3}(?:\.\d+)?)\s*(?:分\s*)?[/／]\s*106\.5/
+  )
+  const m106 =
+    m106Labeled ?? clean.match(/(\d{1,3}(?:\.\d+)?)\s*(?:分\s*)?[/／]\s*106\.5/)
   if (m106?.[1]) {
     const val = Number(m106[1])
     if (Number.isFinite(val) && val >= 0 && val <= 106.5) {
       return Math.round(val * 10) / 10
     }
   }
+
   // 兜底：从原始 15 分档位换算（15 分对应 106.5）
-  const m15 = markdown.match(/原始档位[：:\s]*(\d{1,2}(?:\.\d+)?)\s*\/\s*15/)
+  const m15 = clean.match(
+    /(?:原始档位|原始总?分|原始得分|15\s*分制|档位|估算总?分|估算得分|预估总?分|总分|得分)[：:\s]*(\d{1,2}(?:\.\d+)?)\s*(?:分\s*)?[/／]\s*15(?:\.0)?(?!\d)/
+  )
   if (m15?.[1]) {
     const raw15 = Number(m15[1])
     if (Number.isFinite(raw15) && raw15 >= 0 && raw15 <= 15) {
@@ -277,11 +289,7 @@ ${contextHeader}${draftPart}`
 
 export const wtAiService = {
   abort(requestId: string): void {
-    const ctrl = activeControllers.get(requestId)
-    if (ctrl) {
-      ctrl.abort()
-      activeControllers.delete(requestId)
-    }
+    abortAgentRequest(requestId)
   },
 
   getCachedOutline(setKey: string, taskType: WtTaskType): string | null {
@@ -350,8 +358,7 @@ export const wtAiService = {
       )
     }
 
-    const controller = new AbortController()
-    activeControllers.set(requestId, controller)
+    const controller = registerAbortController(requestId)
 
     try {
       let accumulated = ''
@@ -364,7 +371,10 @@ export const wtAiService = {
         signal: controller.signal,
         onChunk: (delta) => {
           accumulated += delta
-          push({ type: 'chunk', requestId, delta })
+          push({ type: 'chunk', requestId, delta, channel: 'content' })
+        },
+        onReasoningChunk: (delta) => {
+          push({ type: 'chunk', requestId, delta, channel: 'reasoning' })
         }
       })
 
@@ -391,7 +401,7 @@ export const wtAiService = {
       }
       throw err
     } finally {
-      activeControllers.delete(requestId)
+      releaseAbortController(requestId, controller)
     }
   }
 }

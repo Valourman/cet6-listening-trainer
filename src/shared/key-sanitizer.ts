@@ -118,5 +118,9 @@ export function formatApiErrorMessage(
     return `请求过于频繁或账户额度耗尽（HTTP 429）。请检查账户余额或稍后重试。（服务商返回：${rawMessage}）`
   }
 
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return `模型服务端暂时不可用或网关超时，请稍后重试（HTTP ${status}${rawMessage ? `：${rawMessage}` : ''}）`
+  }
+
   return `HTTP ${status}: ${rawMessage}`
 }

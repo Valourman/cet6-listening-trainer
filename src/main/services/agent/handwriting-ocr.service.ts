@@ -1,6 +1,7 @@
 import type { WtOcrImageInput, WtOcrImageResult } from '../../../shared/types/domain'
 import { settingsRepo } from '../../db/repositories/settings.repository'
 import { completeChat, type ChatMessage } from '../llm/openai.provider'
+import { registerAbortController, releaseAbortController } from './agent-runtime'
 
 const KNOWN_TEXT_ONLY_MODELS = [
   /^deepseek-chat$/i,
@@ -13,10 +14,13 @@ const KNOWN_TEXT_ONLY_MODELS = [
   /^qwen-turbo$/i
 ]
 
+const MULTIMODAL_MODEL_RE =
+  /(vl|vision|4v|4\.\d+v|glm-\d+(?:\.\d+)?v|4o|gemini|claude-(?:3|4|sonnet-4|opus-4|haiku-4)|gpt-(?:4o|4\.1|5)|(?:^|[/-])o4(?:-|$))/i
+
 function isKnownTextOnlyModel(model: string): boolean {
   const m = model.trim()
   if (!m) return false
-  if (/(vl|vision|4v|4o|gemini|claude-3|claude-sonnet-4|gpt-4\.1)/i.test(m)) return false
+  if (MULTIMODAL_MODEL_RE.test(m)) return false
   return KNOWN_TEXT_ONLY_MODELS.some((re) => re.test(m))
 }
 
@@ -114,6 +118,9 @@ export async function recognizeHandwritingImage(
     }
   ]
 
+  const requestId = input.requestId?.trim()
+  const controller = requestId ? registerAbortController(requestId) : undefined
+
   let rawMarkdown: string
   try {
     rawMarkdown = await completeChat({
@@ -122,7 +129,10 @@ export async function recognizeHandwritingImage(
       model: creds.model,
       messages,
       temperature: 0.1,
-      maxTokens: 4096
+      maxTokens: 4096,
+      timeoutMs: 75_000,
+      maxRetries: 2,
+      signal: controller?.signal
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -130,6 +140,10 @@ export async function recognizeHandwritingImage(
       throw buildVisionNotSupportedError(creds.model)
     }
     throw err
+  } finally {
+    if (requestId && controller) {
+      releaseAbortController(requestId, controller)
+    }
   }
 
   const parsed = parseHandwritingOcrOutput(rawMarkdown)

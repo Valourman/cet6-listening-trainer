@@ -967,6 +967,7 @@ export interface AiConfigInput {
 export interface AiStreamChunk {
   requestId: string
   delta: string
+  channel?: 'content' | 'reasoning'
 }
 
 export interface AiStreamDone {
@@ -985,6 +986,14 @@ export interface AiAnalyzeTranscriptInput {
   paperId: number
   section: SectionCode
   requestId?: string
+  forceRefresh?: boolean
+}
+
+export interface AiTestConnectionInput {
+  baseUrl?: string
+  apiKey?: string
+  model?: string
+  mode?: 'text' | 'vision'
 }
 
 export interface AiPreviewOptionsInput {
