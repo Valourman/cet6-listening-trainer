@@ -5,19 +5,19 @@
   <p>纯本地离线 · 零弹窗零广告 · 录音棚暗场精听 × 出版级纸墨阅读</p>
 
   <p>
-    <a href="https://github.com/Valourman/cet6-listening-trainer/releases/tag/v0.1.0">
-      <img src="https://img.shields.io/github/v/release/Valourman/cet6-listening-trainer?style=flat-square&amp;label=Release&amp;color=F59E0B" alt="Latest Release" />
+    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0">
+      <img src="https://img.shields.io/github/v/release/Valourman/vox-ink-cet?style=flat-square&amp;label=Release&amp;color=F59E0B" alt="Latest Release" />
     </a>
     <a href="./LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-1D4F7A.svg?style=flat-square" alt="License: MIT" />
     </a>
     <img src="https://img.shields.io/badge/Electron-45-191970.svg?style=flat-square&amp;logo=electron&amp;logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg?style=flat-square&amp;logo=windows" alt="Platform Windows x64" />
-    <a href="https://github.com/Valourman/cet6-listening-trainer/stargazers">
-      <img src="https://img.shields.io/github/stars/Valourman/cet6-listening-trainer?style=flat-square&amp;color=1D4F7A" alt="GitHub Stars" />
+    <a href="https://github.com/Valourman/vox-ink-cet/stargazers">
+      <img src="https://img.shields.io/github/stars/Valourman/vox-ink-cet?style=flat-square&amp;color=1D4F7A" alt="GitHub Stars" />
     </a>
-    <a href="https://github.com/Valourman/cet6-listening-trainer/releases">
-      <img src="https://img.shields.io/github/downloads/Valourman/cet6-listening-trainer/total?style=flat-square&amp;color=10B981" alt="GitHub Downloads" />
+    <a href="https://github.com/Valourman/vox-ink-cet/releases">
+      <img src="https://img.shields.io/github/downloads/Valourman/vox-ink-cet/total?style=flat-square&amp;color=10B981" alt="GitHub Downloads" />
     </a>
   </p>
 
@@ -37,13 +37,13 @@
 ## 🎬 宣传片预览
 
 <div align="center">
-  <a href="https://github.com/Valourman/cet6-listening-trainer/releases/download/v0.1.0/vox-ink-promo.mp4" title="点击观看 / 下载 40 秒 1080p 完整有声宣传片">
+  <a href="https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-promo.mp4" title="点击观看 / 下载 40 秒 1080p 完整有声宣传片">
     <img src="./docs/media/promo-preview.gif" width="840" alt="声墨四六级 40 秒宣传片精华预览" />
   </a>
   <p>
-    <a href="https://github.com/Valourman/cet6-listening-trainer/releases/download/v0.1.0/vox-ink-promo.mp4"><strong>▶ 点击播放 / 下载 40s 1080p 完整有声宣传片（120 BPM 定制配乐 + 拟音）</strong></a>
+    <a href="https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-promo.mp4"><strong>▶ 点击播放 / 下载 40s 1080p 完整有声宣传片（120 BPM 定制配乐 + 拟音）</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Valourman/cet6-listening-trainer/releases/tag/v0.1.0"><strong>📦 前往 Release v0.1.0 下载应用</strong></a>
+    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0"><strong>📦 前往 Release v0.1.0 下载应用</strong></a>
   </p>
 </div>
 
@@ -106,9 +106,9 @@
 
 ## 📦 下载与快速上手
 
-前往 [**GitHub Releases v0.1.0**](https://github.com/Valourman/cet6-listening-trainer/releases/tag/v0.1.0) 下载 Windows 64 位单文件安装程序：
+前往 [**GitHub Releases v0.1.0**](https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0) 下载 Windows 64 位单文件安装程序：
 
-- **安装包**：[`vox-ink-0.1.0-x64-setup.exe`](https://github.com/Valourman/cet6-listening-trainer/releases/download/v0.1.0/vox-ink-0.1.0-x64-setup.exe)（`707.69 MB`，内置全部离线词典、题库与历年真题音频）
+- **安装包**：[`vox-ink-0.1.0-x64-setup.exe`](https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-0.1.0-x64-setup.exe)（`707.69 MB`，内置全部离线词典、题库与历年真题音频）
 - **SHA256 校验**：`1a4314bde1ac5dc1269968227f61fef02bc59cdc45334693c0f5cdfd30d4c099`
 
 > [!NOTE]
