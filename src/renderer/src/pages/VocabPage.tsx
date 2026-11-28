@@ -10,8 +10,10 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
+import { speakUSWord, stopPronunciation, warmupUSVoices } from '../lib/pronounce'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
 import { runViewTransition } from '../lib/view-transition'
+import { useSettingsStore } from '../stores/settings.store'
 import { ContentContainer, PageHeader, PageLoadingState } from '../components/layout'
 import {
   ArrowLeftIcon,
@@ -22,17 +24,16 @@ import {
   Collapsible,
   Dialog,
   EmptyState,
-  IconButton,
   Input,
   Kbd,
   SearchIcon,
   Segmented,
   Surface,
   TrashIcon,
-  VolumeIcon,
   toast,
   type SegmentedOption
 } from '../components/ui'
+import { AutoPronounceToggle, USPronounceButton } from '../components/vocab/PronounceControls'
 import WordbookDashboard from '../components/vocab/WordbookDashboard'
 import VocabSessionPlayer from '../components/vocab/VocabSessionPlayer'
 
@@ -166,11 +167,15 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [loading, setLoading] = useState(true)
 
   /** 卡片复习模式状态 */
+  const vocabAutoPronounceUS = useSettingsStore((s) => s.vocabAutoPronounceUS)
   const [reviewing, setReviewing] = useState(false)
+  const [reviewSessionId, setReviewSessionId] = useState(0)
   const [reviewQueue, setReviewQueue] = useState<VocabItem[]>([])
   const [reviewIndex, setReviewIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
   const [ratingSubmitting, setRatingSubmitting] = useState(false)
+  const lastAutoSpokenReviewKeyRef = useRef<string>('')
+  const lastReviewCardKeyRef = useRef<string>('')
 
   /** 删除确认原生 Dialog */
   const [pendingDeleteItem, setPendingDeleteItem] = useState<VocabItem | null>(null)
@@ -235,6 +240,15 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   }, [])
 
   useEffect(() => {
+    warmupUSVoices()
+    return () => {
+      stopPronunciation()
+      lastAutoSpokenReviewKeyRef.current = ''
+      lastReviewCardKeyRef.current = ''
+    }
+  }, [])
+
+  useEffect(() => {
     loadWords()
   }, [loadWords])
 
@@ -291,16 +305,6 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     }
   }
 
-  const handlePronounce = (word: string): void => {
-    try {
-      const u = new SpeechSynthesisUtterance(word)
-      u.lang = 'en-US'
-      window.speechSynthesis.speak(u)
-    } catch {
-      // 忽略语音不可用
-    }
-  }
-
   const handleQuickLookup = async (): Promise<void> => {
     const q = quickQuery.trim()
     if (!q || quickLoading) return
@@ -347,9 +351,13 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
   const startReview = (queue: VocabItem[]): void => {
     if (queue.length === 0) return
+    stopPronunciation()
+    lastAutoSpokenReviewKeyRef.current = ''
+    lastReviewCardKeyRef.current = ''
     runViewTransition({
       kind: 'push',
       update: () => {
+        setReviewSessionId((s) => s + 1)
         setReviewQueue(queue)
         setReviewIndex(0)
         setIsFlipped(false)
@@ -360,6 +368,9 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   }
 
   const exitReview = (): void => {
+    stopPronunciation()
+    lastAutoSpokenReviewKeyRef.current = ''
+    lastReviewCardKeyRef.current = ''
     runViewTransition({
       kind: 'pop',
       update: () => {
@@ -394,17 +405,48 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     [ratingSubmitting, reviewQueue, reviewIndex]
   )
 
-  // 复习卡片快捷键：Space/Enter 翻面，0–5 数字键直接评分（加模态/弹层/输入态守卫）
+  // 生词本复习模式：进词与切词时自动播放美式发音
+  useEffect(() => {
+    if (!reviewing) return
+    const currentCard = reviewQueue[reviewIndex]
+    if (!currentCard || reviewIndex >= reviewQueue.length) {
+      stopPronunciation()
+      return
+    }
+    const cardKey = `personal:${reviewSessionId}:${reviewIndex}:${currentCard.id}:${currentCard.word}`
+    if (!vocabAutoPronounceUS) {
+      if (lastReviewCardKeyRef.current !== cardKey) {
+        lastReviewCardKeyRef.current = cardKey
+        stopPronunciation()
+      }
+      lastAutoSpokenReviewKeyRef.current = ''
+      return
+    }
+    lastReviewCardKeyRef.current = cardKey
+    if (lastAutoSpokenReviewKeyRef.current === cardKey) return
+    lastAutoSpokenReviewKeyRef.current = cardKey
+    speakUSWord(currentCard.word, { dedupeKey: cardKey })
+  }, [reviewing, vocabAutoPronounceUS, reviewSessionId, reviewIndex, reviewQueue])
+
+  // 复习卡片快捷键：Space/Enter 翻面，R 重播美音，0–5 数字键直接评分（加模态/弹层/输入态守卫）
   useEffect(() => {
     if (!reviewing) return
     const isCompleted = reviewIndex >= reviewQueue.length
     if (isCompleted) return
+    const currentCard = reviewQueue[reviewIndex]
+    if (!currentCard) return
 
     const onKeyDown = (e: KeyboardEvent): void => {
       if (isImeComposing(e) || hasOpenModal() || hasOpenPopover() || isTextInputTarget(e.target)) {
         return
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault()
+        speakUSWord(currentCard.word)
+        return
+      }
 
       if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault()
@@ -420,7 +462,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [reviewing, reviewIndex, reviewQueue.length, isFlipped, handleReviewRating])
+  }, [reviewing, reviewIndex, reviewQueue, isFlipped, handleReviewRating])
 
   // --- 词书背诵播放界面 ---
   if (bookSession) {
@@ -455,14 +497,17 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           title="SuperMemo 记忆卡片"
           aside={!isCompleted ? `${reviewIndex + 1} / ${reviewQueue.length}` : undefined}
           actions={
-            <Button
-              variant="subtle"
-              size="sm"
-              leftIcon={<ArrowLeftIcon size="sm" />}
-              onClick={exitReview}
-            >
-              退出复习
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <AutoPronounceToggle />
+              <Button
+                variant="subtle"
+                size="sm"
+                leftIcon={<ArrowLeftIcon size="sm" />}
+                onClick={exitReview}
+              >
+                退出复习
+              </Button>
+            </div>
           }
         />
 
@@ -521,13 +566,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     >
                       {currentCard.word}
                     </span>
-                    <IconButton
-                      label="朗读发音"
-                      size="sm"
-                      onClick={() => handlePronounce(currentCard.word)}
-                    >
-                      <VolumeIcon size="sm" />
-                    </IconButton>
+                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
                   </div>
 
                   {currentCard.phonetic && (
@@ -571,7 +610,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     翻面查看释义
                   </Button>
                   <span className="flex items-center gap-1.5 text-caption text-ink-3">
-                    按 <Kbd>Space</Kbd> 或 <Kbd>Enter</Kbd> 快速翻面
+                    按 <Kbd>Space</Kbd> 或 <Kbd>Enter</Kbd> 快速翻面 · <Kbd>R</Kbd> 重播美音
                   </span>
                 </div>
               )}
@@ -702,13 +741,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                       {quickResult.phonetic}
                     </span>
                   )}
-                  <IconButton
-                    label={`朗读 ${quickResult.word}`}
-                    size="sm"
-                    onClick={() => handlePronounce(quickResult.word)}
-                  >
-                    <VolumeIcon size="xs" />
-                  </IconButton>
+                  <USPronounceButton word={quickResult.word} compact />
                   {quickResult.matchedFrom && (
                     <span className="text-micro text-ink-3">
                       原形：{quickResult.matchedFrom} → {quickResult.word}
@@ -817,7 +850,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
               action={
                 onGoLibrary ? (
                   <Button variant="primary" onClick={onGoLibrary}>
-                    前往真题库练习
+                    前往听力真题练习
                   </Button>
                 ) : undefined
               }
@@ -855,13 +888,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                             {item.phonetic}
                           </span>
                         )}
-                        <IconButton
-                          label={`朗读 ${item.word}`}
-                          size="sm"
-                          onClick={() => handlePronounce(item.word)}
-                        >
-                          <VolumeIcon size="xs" />
-                        </IconButton>
+                        <USPronounceButton word={item.word} compact />
                       </div>
 
                       <div className="shrink-0">

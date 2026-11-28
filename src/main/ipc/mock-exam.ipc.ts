@@ -14,15 +14,29 @@ import type {
   MockSubmitInput
 } from '../../shared/types/domain'
 
-const startSchema = z.object({
-  level: z.enum(['CET4', 'CET6']),
-  sourceType: z.enum(['official', 'composed']),
-  year: z.number().int().min(2000).max(2099).optional(),
-  month: z.number().int().min(1).max(12).optional(),
-  setNo: z.number().int().min(1).max(10).optional(),
-  mode: z.enum(['strict', 'free']),
-  resumeSessionId: z.string().max(100).optional()
-})
+const startSchema = z
+  .object({
+    level: z.enum(['CET4', 'CET6']).optional(),
+    sourceType: z.enum(['official', 'composed']).optional(),
+    year: z.number().int().min(2000).max(2099).optional(),
+    month: z.number().int().min(1).max(12).optional(),
+    setNo: z.number().int().min(1).max(10).optional(),
+    mode: z.enum(['strict', 'free']).optional(),
+    resumeSessionId: z.string().min(1).max(100).optional()
+  })
+  .superRefine((val, ctx) => {
+    if (!val.resumeSessionId) {
+      if (!val.level) {
+        ctx.addIssue({ code: 'custom', path: ['level'], message: 'level 为必填项' })
+      }
+      if (!val.sourceType) {
+        ctx.addIssue({ code: 'custom', path: ['sourceType'], message: 'sourceType 为必填项' })
+      }
+      if (!val.mode) {
+        ctx.addIssue({ code: 'custom', path: ['mode'], message: 'mode 为必填项' })
+      }
+    }
+  })
 
 const draftSchema = z.object({
   currentStage: z.enum(['writing', 'listening', 'reading_translation', 'done']),
@@ -79,8 +93,17 @@ export function registerMockExamIpc(): void {
 
   ipcMain.handle(IPC.MOCK_START, (_e, raw: unknown): MockExamPayload =>
     guard(() => {
-      const input = parseOrFail(startSchema, raw, '开考全真模考参数不合法')
-      return mockExamRepo.startSession(input as MockStartInput)
+      const parsed = parseOrFail(startSchema, raw, '开考全真模考参数不合法')
+      const input: MockStartInput = {
+        level: parsed.level ?? 'CET6',
+        sourceType: parsed.sourceType ?? 'official',
+        mode: parsed.mode ?? 'strict',
+        year: parsed.year,
+        month: parsed.month,
+        setNo: parsed.setNo,
+        resumeSessionId: parsed.resumeSessionId
+      }
+      return mockExamRepo.startSession(input)
     })
   )
 

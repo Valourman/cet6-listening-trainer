@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type {
   MockExamMode,
+  MockIncompleteSessionInfo,
   MockLobbyOverview,
   MockOfficialPaperCard
 } from '@shared/types/domain'
@@ -20,16 +21,17 @@ import {
 
 interface MockExamLobbyProps {
   overview: MockLobbyOverview
+  busyAction?: string | null
   onStartOfficial: (paper: MockOfficialPaperCard, mode: MockExamMode) => void
   onStartComposed: (level: 'CET4' | 'CET6', mode: MockExamMode) => void
-  onResumeSession: (sessionId: string) => void
+  onResumeSession: (session: MockIncompleteSessionInfo) => void
   onAbandonSession: (sessionId: string) => void
   onViewReport: (sessionId: string) => void
 }
 
 const LEVEL_OPTIONS: SegmentedOption<'CET4' | 'CET6'>[] = [
-  { label: 'CET-4 四级全卷 (125m)', value: 'CET4' },
-  { label: 'CET-6 六级全卷 (130m)', value: 'CET6' }
+  { label: 'CET-4 四级全卷（125 分钟）', value: 'CET4' },
+  { label: 'CET-6 六级全卷（130 分钟）', value: 'CET6' }
 ]
 
 const MODE_OPTIONS: SegmentedOption<MockExamMode>[] = [
@@ -45,6 +47,7 @@ const STAGE_LABEL: Record<string, string> = {
 
 export default function MockExamLobby({
   overview,
+  busyAction = null,
   onStartOfficial,
   onStartComposed,
   onResumeSession,
@@ -54,6 +57,7 @@ export default function MockExamLobby({
   const [level, setLevel] = useState<'CET4' | 'CET6'>('CET6')
   const [mode, setMode] = useState<MockExamMode>('strict')
   const [query, setQuery] = useState('')
+  const isBusy = busyAction !== null
 
   const filteredPapers = overview.papers.filter((p) => {
     if (p.level !== level) return false
@@ -105,6 +109,8 @@ export default function MockExamLobby({
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={isBusy}
+                  loading={busyAction === `abandon:${overview.incompleteSession.sessionId}`}
                   onClick={() => onAbandonSession(overview.incompleteSession!.sessionId)}
                 >
                   放弃本次
@@ -112,7 +118,9 @@ export default function MockExamLobby({
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => onResumeSession(overview.incompleteSession!.sessionId)}
+                  disabled={isBusy}
+                  loading={busyAction === `resume:${overview.incompleteSession.sessionId}`}
+                  onClick={() => onResumeSession(overview.incompleteSession!)}
                 >
                   继续考场
                 </Button>
@@ -151,12 +159,12 @@ export default function MockExamLobby({
             <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3 py-2.5">
               <span className="font-mono font-semibold text-accent">Stage 2 · 答题卡 1 背面</span>
               <p className="mt-1 text-fine font-medium text-ink">
-                Part II 听力（{level === 'CET4' ? '~25m' : '~30m'} + 2m 涂卡）
+                Part II 听力（{level === 'CET4' ? '25 分钟' : '30 分钟'}，播完即收卡）
               </p>
               <p className="mt-0.5 text-ink-3">
                 {mode === 'strict'
-                  ? '1.0x 自动播放且禁暂停拖拽；2 分钟涂卡结束强制收缴答题卡 1'
-                  : '音频正常播放结束后进入涂卡缓冲，可手动确认进入答题卡 2'}
+                  ? '1.0x 自动播放且禁暂停拖拽，须边听边选；播完立即停笔收缴答题卡 1（无额外涂卡时间）'
+                  : '可自由控制播放进度，音频播完后手动确认收缴答题卡 1 并进入答题卡 2'}
               </p>
             </div>
             <div className="rounded-ctl border border-line bg-surface-sunken/50 px-3 py-2.5">
@@ -165,7 +173,7 @@ export default function MockExamLobby({
                 Part III 阅读 + Part IV 翻译（70 分钟）
               </p>
               <p className="mt-0.5 text-ink-3">
-                70 分钟内可在选词/匹配/精读/翻译间自由切换与打标，归零整卷自动收卷
+                阅读建议 40 分钟、翻译建议 30 分钟；70 分钟内可自由切换与打标，归零整卷自动收卷
               </p>
             </div>
           </div>
@@ -194,6 +202,8 @@ export default function MockExamLobby({
             <Button
               size="md"
               variant="primary"
+              disabled={isBusy}
+              loading={busyAction === `composed:${level}`}
               onClick={() => onStartComposed(level, mode)}
             >
               立即智能组卷开考
@@ -261,6 +271,11 @@ export default function MockExamLobby({
                     <Button
                       size="sm"
                       variant="outline"
+                      disabled={isBusy}
+                      loading={
+                        busyAction ===
+                        `official:${card.level}-${card.year}-${card.month}-${card.setNo}`
+                      }
                       onClick={() => onStartOfficial(card, mode)}
                     >
                       开始全真模考
@@ -305,6 +320,8 @@ export default function MockExamLobby({
                   <Button
                     size="sm"
                     variant="subtle"
+                    disabled={isBusy}
+                    loading={busyAction === `report:${s.id}`}
                     onClick={() => onViewReport(s.id)}
                   >
                     查看成绩单与复盘

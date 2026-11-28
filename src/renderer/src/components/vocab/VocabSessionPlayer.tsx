@@ -7,23 +7,35 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { speakUSWord, stopPronunciation, warmupUSVoices } from '../../lib/pronounce'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import { ContentContainer, PageHeader } from '../layout'
 import {
   ArrowLeftIcon,
   Badge,
   Button,
   CheckCircleIcon,
-  IconButton,
   Kbd,
   Segmented,
   Surface,
-  VolumeIcon,
   toast,
   type SegmentedOption
 } from '../ui'
+import { AutoPronounceToggle, USPronounceButton } from './PronounceControls'
 import SpellingTrainer from './SpellingTrainer'
-import { speakEnglishWord } from './speech'
+
+const sessionIdMap = new WeakMap<WordbookSessionResult, number>()
+let nextSessionId = 1
+
+function getSessionId(session: WordbookSessionResult): number {
+  let id = sessionIdMap.get(session)
+  if (!id) {
+    id = nextSessionId++
+    sessionIdMap.set(session, id)
+  }
+  return id
+}
 
 interface VocabSessionPlayerProps {
   initialSession: WordbookSessionResult
@@ -73,6 +85,8 @@ export default function VocabSessionPlayer({
   onExit,
   onSwitchMode
 }: VocabSessionPlayerProps): React.JSX.Element {
+  const vocabAutoPronounceUS = useSettingsStore((s) => s.vocabAutoPronounceUS)
+  const [activeSession, setActiveSession] = useState<WordbookSessionResult>(initialSession)
   const [queue, setQueue] = useState<WordbookWordCard[]>(initialSession.queue)
   const [index, setIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
@@ -83,6 +97,8 @@ export default function VocabSessionPlayer({
 
   const cardStartedAtRef = useRef<number>(Date.now())
   const choiceTimerRef = useRef<number | null>(null)
+  const lastAutoSpokenKeyRef = useRef<string>('')
+  const lastCardKeyRef = useRef<string>('')
 
   const clearChoiceTimer = useCallback(() => {
     if (choiceTimerRef.current !== null) {
@@ -92,11 +108,21 @@ export default function VocabSessionPlayer({
   }, [])
 
   useEffect(() => {
-    return () => clearChoiceTimer()
+    warmupUSVoices()
+    return () => {
+      clearChoiceTimer()
+      stopPronunciation()
+      lastAutoSpokenKeyRef.current = ''
+      lastCardKeyRef.current = ''
+    }
   }, [clearChoiceTimer])
 
   useEffect(() => {
     clearChoiceTimer()
+    stopPronunciation()
+    lastAutoSpokenKeyRef.current = ''
+    lastCardKeyRef.current = ''
+    setActiveSession(initialSession)
     setQueue(initialSession.queue)
     setIndex(0)
     setIsFlipped(false)
@@ -115,6 +141,28 @@ export default function VocabSessionPlayer({
     setIsFlipped(false)
     setSelectedChoice(null)
   }, [index, currentCard?.word, initialSession.mode])
+
+  // 全模式（极速翻卡 / 四选一 / 听音拼写）进词与切词时自动播放美式发音
+  useEffect(() => {
+    if (activeSession !== initialSession) return
+    if (isCompleted || !currentCard) {
+      stopPronunciation()
+      return
+    }
+    const cardKey = `book:${getSessionId(initialSession)}:${initialSession.mode}:${index}:${currentCard.word}`
+    if (!vocabAutoPronounceUS) {
+      if (lastCardKeyRef.current !== cardKey) {
+        lastCardKeyRef.current = cardKey
+        stopPronunciation()
+      }
+      lastAutoSpokenKeyRef.current = ''
+      return
+    }
+    lastCardKeyRef.current = cardKey
+    if (lastAutoSpokenKeyRef.current === cardKey) return
+    lastAutoSpokenKeyRef.current = cardKey
+    speakUSWord(currentCard.word, { dedupeKey: cardKey })
+  }, [vocabAutoPronounceUS, activeSession, initialSession, isCompleted, index, currentCard])
 
   const advance = useCallback(() => {
     setIndex((i) => i + 1)
@@ -218,6 +266,12 @@ export default function VocabSessionPlayer({
       if (initialSession.mode === 'spelling') return
       if (isTextInputTarget(e.target)) return
 
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault()
+        speakUSWord(currentCard.word)
+        return
+      }
+
       if (e.key.toLowerCase() === 'f') {
         e.preventDefault()
         void handleMarkFamiliar()
@@ -228,7 +282,6 @@ export default function VocabSessionPlayer({
         if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
           e.preventDefault()
           setIsFlipped(true)
-          speakEnglishWord(currentCard.word)
           return
         }
         if (isFlipped) {
@@ -266,6 +319,7 @@ export default function VocabSessionPlayer({
         aside={!isCompleted ? `${index + 1} / ${queue.length}` : '已完成'}
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <AutoPronounceToggle />
             <Segmented
               aria-label="切换背词模式"
               options={MODE_OPTIONS}
@@ -276,7 +330,10 @@ export default function VocabSessionPlayer({
               variant="subtle"
               size="sm"
               leftIcon={<ArrowLeftIcon size="sm" />}
-              onClick={onExit}
+              onClick={() => {
+                stopPronunciation()
+                onExit()
+              }}
             >
               返回词书
             </Button>
@@ -373,13 +430,7 @@ export default function VocabSessionPlayer({
                     >
                       {currentCard.word}
                     </span>
-                    <IconButton
-                      label="朗读发音"
-                      size="sm"
-                      onClick={() => speakEnglishWord(currentCard.word)}
-                    >
-                      <VolumeIcon size="sm" />
-                    </IconButton>
+                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
                   </div>
                   {currentCard.phonetic && (
                     <p className="selectable mt-1 font-mono text-body text-ink-3">
@@ -425,13 +476,12 @@ export default function VocabSessionPlayer({
                       size="lg"
                       onClick={() => {
                         setIsFlipped(true)
-                        speakEnglishWord(currentCard.word)
                       }}
                     >
                       显示释义与真题例句
                     </Button>
                     <span className="flex items-center gap-1.5 text-caption text-ink-3">
-                      按 <Kbd>Space</Kbd> 翻面 · <Kbd>F</Kbd> 标熟跳过
+                      按 <Kbd>Space</Kbd> 翻面 · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
                     </span>
                   </div>
                 )}
@@ -474,13 +524,7 @@ export default function VocabSessionPlayer({
                     >
                       {currentCard.word}
                     </span>
-                    <IconButton
-                      label="朗读发音"
-                      size="sm"
-                      onClick={() => speakEnglishWord(currentCard.word)}
-                    >
-                      <VolumeIcon size="sm" />
-                    </IconButton>
+                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
                   </div>
                   {currentCard.phonetic && (
                     <p className="mt-1 font-mono text-body text-ink-3">{currentCard.phonetic}</p>
@@ -520,6 +564,9 @@ export default function VocabSessionPlayer({
                       </button>
                     )
                   })}
+                  <p className="pt-1 text-center text-caption text-ink-3">
+                    按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答 · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
+                  </p>
                 </div>
               </div>
             )}

@@ -8,7 +8,13 @@ import {
   useState,
   type MouseEvent
 } from 'react'
-import type { AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
+import type {
+  AttemptMode,
+  MockExamPayload,
+  MockScoreReportData,
+  PaperSummary,
+  StatsOverview
+} from '@shared/types/domain'
 import { call } from './lib/ipc'
 import { hasOpenModal, hasOtherOpenModal, isImeComposing, isTextInputTarget } from './lib/shortcuts'
 import { applyCurrentStoreTheme, getSystemDarkMode, resolveActiveTheme } from './lib/theme'
@@ -35,11 +41,12 @@ import {
 import {
   BarChartIcon,
   BookOpenIcon,
+  BookmarkIcon,
   Button,
   ClockIcon,
   CompassIcon,
   FileTextIcon,
-  LibraryIcon,
+  HeadphonesIcon,
   PenLineIcon,
   TargetIcon,
   ToastProvider
@@ -58,6 +65,7 @@ import ResourcesPage from './pages/ResourcesPage'
 import WritingTranslationPage from './pages/WritingTranslationPage'
 import ReadingLibraryPage from './pages/ReadingLibraryPage'
 import MockExamPage from './pages/MockExamPage'
+import MockExamArena from './components/mock-exam/MockExamArena'
 import SettingsModal, { type SettingsGroup } from './components/settings/SettingsModal'
 
 const DesignGalleryPage = import.meta.env.DEV
@@ -66,12 +74,12 @@ const DesignGalleryPage = import.meta.env.DEV
 
 type Tab =
   | 'library'
-  | 'mock-exam'
-  | 'reading'
   | 'topic'
+  | 'reading'
   | 'writing-translation'
-  | 'wrongbook'
+  | 'mock-exam'
   | 'vocab'
+  | 'wrongbook'
   | 'stats'
   | 'resources'
 
@@ -83,63 +91,72 @@ interface ActivePaperSession {
 const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
   {
     id: 'library',
-    label: '真题库',
+    label: '听力真题',
+    group: '真题备考',
     shortcut: '1',
-    keywords: 'library papers zhentiku 真题 试卷 听力',
-    icon: <LibraryIcon size="sm" />
+    keywords: 'library papers zhentiku tingli 真题库 真题 试卷 听力',
+    icon: <HeadphonesIcon size="sm" />
   },
   {
-    id: 'mock-exam',
-    label: '全真模考',
+    id: 'topic',
+    label: '听力专项',
+    group: '真题备考',
     shortcut: '2',
-    keywords: 'mock exam mokao 全真 模考 710 整卷',
-    icon: <ClockIcon size="sm" />
+    keywords: 'topic drill zhuanxiang tingli 专项训练 主题 专项 听力',
+    icon: <TargetIcon size="sm" />
   },
   {
     id: 'reading',
     label: '阅读理解',
+    group: '真题备考',
     shortcut: '3',
     keywords: 'reading yuedu 阅读 选词 长篇匹配 仔细阅读',
     icon: <FileTextIcon size="sm" />
   },
   {
-    id: 'topic',
-    label: '专项训练',
-    shortcut: '4',
-    keywords: 'topic drill zhuanxiang 主题 专项',
-    icon: <TargetIcon size="sm" />
-  },
-  {
     id: 'writing-translation',
-    label: '写作与翻译',
-    shortcut: '5',
-    keywords: 'writing translation xiezuo fanyi 写作 翻译',
+    label: '写作翻译',
+    group: '真题备考',
+    shortcut: '4',
+    keywords: 'writing translation xiezuo fanyi 写作与翻译 写作 翻译',
     icon: <PenLineIcon size="sm" />
   },
   {
-    id: 'wrongbook',
-    label: '错题本',
-    shortcut: '6',
-    keywords: 'wrongbook cuotiben 错题 复习',
-    icon: <FileTextIcon size="sm" />
+    id: 'mock-exam',
+    label: '全真模考',
+    group: '真题备考',
+    shortcut: '5',
+    keywords: 'mock exam mokao 全真 模考 710 整卷',
+    icon: <ClockIcon size="sm" />
   },
   {
     id: 'vocab',
     label: '词汇中心',
-    shortcut: '7',
-    keywords: 'vocab vocabulary shengciben 生词 单词 词书 背诵',
+    group: '巩固复盘',
+    shortcut: '6',
+    keywords: 'vocab vocabulary shengciben 生词 单词 词书 背诵 词汇',
     icon: <BookOpenIcon size="sm" />
   },
   {
+    id: 'wrongbook',
+    label: '错题本',
+    group: '巩固复盘',
+    shortcut: '7',
+    keywords: 'wrongbook cuotiben 错题 错题本 复习 复盘',
+    icon: <BookmarkIcon size="sm" />
+  },
+  {
     id: 'stats',
-    label: '统计',
+    label: '学习统计',
+    group: '数据与工具',
     shortcut: '8',
-    keywords: 'stats statistics tongji 统计 图表 数据',
+    keywords: 'stats statistics tongji 统计 学习统计 图表 数据',
     icon: <BarChartIcon size="sm" />
   },
   {
     id: 'resources',
     label: '学习资源',
+    group: '数据与工具',
     shortcut: '9',
     keywords: 'resources ziyuan 资源 学习',
     icon: <CompassIcon size="sm" />
@@ -148,12 +165,12 @@ const TABS: (CommandPaletteTabItem & { id: Tab })[] = [
 
 const TAB_WIDTH: Record<Tab, ContentWidth> = {
   library: 'default',
-  'mock-exam': 'default',
-  reading: 'default',
   topic: 'default',
+  reading: 'default',
   'writing-translation': 'narrow',
-  wrongbook: 'default',
+  'mock-exam': 'default',
   vocab: 'default',
+  wrongbook: 'default',
   stats: 'default',
   resources: 'default'
 }
@@ -189,9 +206,11 @@ export default function App(): React.JSX.Element {
   const [statsOverview, setStatsOverview] = useState<StatsOverview | null>(null)
   const [wtWorkspaceActive, setWtWorkspaceActive] = useState(false)
   const [readingWorkspaceActive, setReadingWorkspaceActive] = useState(false)
-  const [mockArenaActive, setMockArenaActive] = useState(false)
+  const [mockArenaPayload, setMockArenaPayload] = useState<MockExamPayload | null>(null)
+  const [pendingMockReport, setPendingMockReport] = useState<MockScoreReportData | null>(null)
   const [mockReviewWide, setMockReviewWide] = useState(false)
   const [incompleteMockTitle, setIncompleteMockTitle] = useState<string | null>(null)
+  const mockArenaActive = mockArenaPayload !== null
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [settingsInitialGroup, setSettingsInitialGroup] = useState<SettingsGroup>('preferences')
   const [isCommandOpen, setIsCommandOpen] = useState(false)
@@ -245,22 +264,25 @@ export default function App(): React.JSX.Element {
       })
   }, [])
 
+  const refreshIncompleteMock = useCallback(() => {
+    call(() => window.api.mock.listPapers())
+      .then((res) => {
+        setIncompleteMockTitle(res.incompleteSession?.title ?? null)
+      })
+      .catch(() => {})
+  }, [])
+
   const reloadLibrary = useCallback(() => {
     loadPapers()
     loadStatsOverview()
-  }, [loadPapers, loadStatsOverview])
+    refreshIncompleteMock()
+  }, [loadPapers, loadStatsOverview, refreshIncompleteMock])
 
   useEffect(() => {
     loadPapers()
     loadStatsOverview()
-    call(() => window.api.mock.listPapers())
-      .then((res) => {
-        if (res.incompleteSession) {
-          setIncompleteMockTitle(res.incompleteSession.title)
-        }
-      })
-      .catch(() => {})
-  }, [loadPapers, loadStatsOverview])
+    refreshIncompleteMock()
+  }, [loadPapers, loadStatsOverview, refreshIncompleteMock])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -367,7 +389,6 @@ export default function App(): React.JSX.Element {
             setReadingWorkspaceActive(false)
           }
           if (next !== 'mock-exam') {
-            setMockArenaActive(false)
             setMockReviewWide(false)
           }
         },
@@ -378,8 +399,11 @@ export default function App(): React.JSX.Element {
         loadPapers()
         loadStatsOverview()
       }
+      if (next === 'library') {
+        refreshIncompleteMock()
+      }
     },
-    [activeSession, tab, loadPapers, loadStatsOverview]
+    [activeSession, tab, loadPapers, loadStatsOverview, refreshIncompleteMock]
   )
 
   /** 招牌时刻 #1「进卷关灯」：持久化最近练习，并在条件满足时执行套卷标题 morph + Studio 暗场转场 */
@@ -465,7 +489,7 @@ export default function App(): React.JSX.Element {
     loadStatsOverview()
   }, [activeSession?.paperId, loadPapers, loadStatsOverview])
 
-  // 全局快捷键：Ctrl/Cmd+K 命令面板、Ctrl/Cmd+1..7 主导航、? 帮助浮层、DEV Ctrl/Cmd+Shift+G
+  // 全局快捷键：Ctrl/Cmd+K 命令面板、Ctrl/Cmd+1..9 主导航、? 帮助浮层、DEV Ctrl/Cmd+Shift+G
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (isImeComposing(e)) return
@@ -496,11 +520,12 @@ export default function App(): React.JSX.Element {
         return
       }
 
-      // Ctrl/Cmd + 1..8：切换主导航（模考答题中禁用、输入态/弹窗打开时禁用；交卷停留 ResultPage 时放行）
+      // Ctrl/Cmd + 1..9：切换主导航（模考答题中禁用、输入态/弹窗打开时禁用；交卷停留 ResultPage 时放行）
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.shiftKey &&
         !e.altKey &&
+        e.key.length === 1 &&
         e.key >= '1' &&
         e.key <= String(TABS.length)
       ) {
@@ -548,7 +573,7 @@ export default function App(): React.JSX.Element {
     if (activeSession !== null) {
       return (
         <>
-          <ErrorBoundary onGoHome={backToList} homeLabel="返回真题库">
+          <ErrorBoundary onGoHome={backToList} homeLabel="返回听力真题">
             <PlayerPage
               key={`${activeSession.paperId}-${activeSession.mode}`}
               paperId={activeSession.paperId}
@@ -570,20 +595,32 @@ export default function App(): React.JSX.Element {
       )
     }
 
-    if (tab === 'mock-exam' && mockArenaActive) {
+    if (mockArenaPayload !== null) {
       return (
         <>
           <ErrorBoundary
             onGoHome={() => {
-              setMockArenaActive(false)
-              navigateTab('library')
+              setMockArenaPayload(null)
+              setTab('library')
+              refreshIncompleteMock()
             }}
-            homeLabel="返回真题库"
+            homeLabel="返回听力真题"
           >
-            <MockExamPage
+            <MockExamArena
+              key={mockArenaPayload.sessionId}
+              payload={mockArenaPayload}
               onOpenSettings={() => openSettings('ai')}
-              onArenaActiveChange={setMockArenaActive}
-              onWorkspaceActiveChange={setMockReviewWide}
+              onExitArena={() => {
+                setMockArenaPayload(null)
+                setTab('mock-exam')
+                refreshIncompleteMock()
+              }}
+              onSubmitted={(report) => {
+                setMockArenaPayload(null)
+                setPendingMockReport(report)
+                setTab('mock-exam')
+                setIncompleteMockTitle(null)
+              }}
             />
           </ErrorBoundary>
           <SettingsModal
@@ -605,6 +642,9 @@ export default function App(): React.JSX.Element {
           onOpenSettings={() => openSettings('preferences')}
           onOpenCommandPalette={() => setIsCommandOpen(true)}
           onOpenShortcuts={() => setIsShortcutsOpen(true)}
+          commandOpen={isCommandOpen}
+          shortcutsOpen={isShortcutsOpen}
+          settingsOpen={isSettingsOpen}
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           themeSwitcher={
@@ -690,8 +730,14 @@ export default function App(): React.JSX.Element {
           )}
           {tab === 'mock-exam' && (
             <MockExamPage
+              initialReport={pendingMockReport}
+              onConsumeInitialReport={() => setPendingMockReport(null)}
+              onEnterArena={(payload) => {
+                setPendingMockReport(null)
+                setMockArenaPayload(payload)
+              }}
+              onIncompleteStatusChange={setIncompleteMockTitle}
               onOpenSettings={() => openSettings('ai')}
-              onArenaActiveChange={setMockArenaActive}
               onWorkspaceActiveChange={setMockReviewWide}
             />
           )}
@@ -713,11 +759,17 @@ export default function App(): React.JSX.Element {
           {tab === 'wrongbook' && (
             <WrongBookPage
               onGoLibrary={() => navigateTab('library')}
+              onNavigateTab={(target) => navigateTab(target)}
               onOpenSettings={() => openSettings('preferences')}
             />
           )}
           {tab === 'vocab' && <VocabPage onGoLibrary={() => navigateTab('library')} />}
-          {tab === 'stats' && <StatsPage onGoLibrary={() => navigateTab('library')} />}
+          {tab === 'stats' && (
+            <StatsPage
+              onGoLibrary={() => navigateTab('library')}
+              onNavigateTab={(target) => navigateTab(target)}
+            />
+          )}
           {tab === 'resources' && <ResourcesPage />}
         </AppShell>
 

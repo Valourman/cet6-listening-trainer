@@ -15,6 +15,7 @@ import type {
   ReadingWordBankItem
 } from '../../../shared/types/domain'
 import { getDb } from '../index'
+import { createWrongBookRepository } from './wrongbook.repository'
 import { lookupWord } from '../../services/vocab/dict.service'
 import {
   calculateReadingScore,
@@ -140,6 +141,8 @@ export function createReadingRepository(
   db: Database.Database,
   nowFn: () => Date = () => new Date()
 ): ReadingRepository {
+  const wrongBook = createWrongBookRepository(db)
+
   function getPaperRowOrThrow(paperId: number): ReadingPaperRow {
     const row = db
       .prepare<[number], ReadingPaperRow>(
@@ -436,6 +439,9 @@ export function createReadingRepository(
         attemptId = Number(info.lastInsertRowid)
         for (const it of items) {
           insertAnswer.run(attemptId, it.questionId, it.selectedLabel, it.isCorrect ? 1 : 0)
+          if (!it.isCorrect && it.selectedLabel !== null) {
+            wrongBook.upsertReading(it.questionId, it.selectedLabel, nowIso, 'reading')
+          }
         }
         if (durationMs > 0) {
           insertActivity.run(startedAt, durationMs)

@@ -38,6 +38,10 @@ interface ResultPageProps {
   onReviewInPlayer?: () => void
   onGoWrongBook?: () => void
   onOpenSettings?: () => void
+  /** 嵌入 AppShell 内容区（如模考成绩单听力复盘）时隐藏窗口拖拽顶栏，避免双顶栏与双滚动条 */
+  embedded?: boolean
+  /** 自定义返回按钮文案，默认「返回听力真题」 */
+  backLabel?: string
 }
 
 type DetailFilter = 'all' | 'wrong'
@@ -73,7 +77,9 @@ export default function ResultPage({
   onBack,
   onReviewInPlayer,
   onGoWrongBook,
-  onOpenSettings
+  onOpenSettings,
+  embedded = false,
+  backLabel = '返回听力真题'
 }: ResultPageProps): React.JSX.Element {
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [detailFilter, setDetailFilter] = useState<DetailFilter>('all')
@@ -173,64 +179,76 @@ export default function ResultPage({
 
   const staggerClass = reduceMotion ? '' : 'rise'
 
-  return (
-    <div className="flex h-full flex-col bg-canvas text-ink">
-      {/* T2 标题栏安全区顶栏（退出 Studio 暗场，恢复 Editorial 纸张质感） */}
-      <header className="app-drag-region app-titlebar-safe-end shrink-0 border-b border-line bg-surface">
-        <div className="flex h-14 items-center gap-3 px-6">
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<ChevronLeftIcon size="sm" />}
-            onClick={onBack}
-            className="app-no-drag -ml-2 shrink-0"
-          >
-            返回真题库
-          </Button>
+  const headerActions = (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        leftIcon={<ChevronLeftIcon size="sm" />}
+        onClick={onBack}
+        className={cn(!embedded && 'app-no-drag -ml-2', 'shrink-0')}
+      >
+        {backLabel}
+      </Button>
 
-          <Divider orientation="vertical" className="h-4 shrink-0" />
+      <Divider orientation="vertical" className="h-4 shrink-0" />
 
-          <h1
-            tabIndex={-1}
-            className="truncate font-display text-title font-medium tracking-tight text-ink focus:outline-none"
-          >
-            {paperLabel} · 成绩单
-          </h1>
+      <h1
+        tabIndex={-1}
+        className="truncate font-display text-title font-medium tracking-tight text-ink focus:outline-none"
+      >
+        {paperLabel} · 成绩单
+      </h1>
 
-          <Badge tone={result.mode === 'mock' ? 'brand' : 'neutral'} className="shrink-0">
-            {result.mode === 'mock' ? '全真模考' : '自主练习'}
-          </Badge>
+      <Badge tone={result.mode === 'mock' ? 'brand' : 'neutral'} className="shrink-0">
+        {result.mode === 'mock' ? '全真模考' : '自主练习'}
+      </Badge>
 
-          {(onReviewInPlayer || onGoWrongBook) && (
-            <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
-              {onReviewInPlayer && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  leftIcon={<HeadphonesIcon size="xs" />}
-                  onClick={onReviewInPlayer}
-                  title="回到原卷对照选项与原文重听精听"
-                >
-                  回原卷精听复盘
-                </Button>
-              )}
-              {onGoWrongBook && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  rightIcon={<ArrowRightIcon size="xs" />}
-                  onClick={onGoWrongBook}
-                  title="前往错题本集中攻克错题"
-                >
-                  前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
-                </Button>
-              )}
-            </div>
+      {(onReviewInPlayer || onGoWrongBook) && (
+        <div className={cn(!embedded && 'app-no-drag', 'ml-auto flex shrink-0 items-center gap-2')}>
+          {onReviewInPlayer && (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={<HeadphonesIcon size="xs" />}
+              onClick={onReviewInPlayer}
+              title="回到原卷对照选项与原文重听精听"
+            >
+              回原卷精听复盘
+            </Button>
+          )}
+          {onGoWrongBook && (
+            <Button
+              variant="primary"
+              size="sm"
+              rightIcon={<ArrowRightIcon size="xs" />}
+              onClick={onGoWrongBook}
+              title="前往错题本集中攻克错题"
+            >
+              前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
+            </Button>
           )}
         </div>
-      </header>
+      )}
+    </>
+  )
 
-      <main className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
+  const ContentWrapper = embedded ? 'div' : 'main'
+
+  return (
+    <div className={cn(embedded ? 'space-y-6 text-ink' : 'flex h-full flex-col bg-canvas text-ink')}>
+      {embedded ? (
+        <Surface elevation="raised" padding="sm">
+          <div className="flex flex-wrap items-center gap-3">{headerActions}</div>
+        </Surface>
+      ) : (
+        /* T2 标题栏安全区顶栏（退出 Studio 暗场，恢复 Editorial 纸张质感） */
+        <header className="app-drag-region app-titlebar-safe-end shrink-0 border-b border-line bg-surface">
+          <div className="flex h-14 items-center gap-3 px-6">{headerActions}</div>
+        </header>
+      )}
+
+      <ContentWrapper className={cn(embedded ? '' : 'min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8')}>
         <ContentContainer width="narrow">
           {/* 单层证书表面 + 内部 1px 编辑双线框（无嵌套阴影卡片） */}
           <Surface
@@ -559,7 +577,7 @@ export default function ResultPage({
           {/* 底部快速动作条 */}
           <div className="mt-5 flex flex-wrap items-center gap-3 pb-4">
             <Button variant="subtle" onClick={onBack}>
-              返回真题库
+              {backLabel}
             </Button>
             {onReviewInPlayer && (
               <Button
@@ -587,7 +605,7 @@ export default function ResultPage({
             </span>
           </div>
         </ContentContainer>
-      </main>
+      </ContentWrapper>
     </div>
   )
 }

@@ -27,21 +27,34 @@ function loadDataset(): RawDatasetFile {
   if (datasetCache) return datasetCache
 
   const possiblePaths: string[] = []
+  let isPackaged = false
   try {
-    if (app?.getAppPath) {
-      possiblePaths.push(join(app.getAppPath(), 'resources', 'cet6-writing-translation.json'))
-    }
+    isPackaged = Boolean(app?.isPackaged)
   } catch {
-    // 非 Electron 环境跳过
+    isPackaged = false
   }
-  possiblePaths.push(join(process.cwd(), 'resources', 'cet6-writing-translation.json'))
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    possiblePaths.push(join(process.resourcesPath, 'resources', 'cet6-writing-translation.json'))
+
+  if (isPackaged) {
+    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+      possiblePaths.push(join(process.resourcesPath, 'resources', 'cet6-writing-translation.json'))
+    }
+  } else {
+    try {
+      if (app?.getAppPath) {
+        possiblePaths.push(join(app.getAppPath(), 'resources', 'cet6-writing-translation.json'))
+      }
+    } catch {
+      // 非 Electron 环境跳过
+    }
+    possiblePaths.push(join(process.cwd(), 'resources', 'cet6-writing-translation.json'))
+    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+      possiblePaths.push(join(process.resourcesPath, 'resources', 'cet6-writing-translation.json'))
+    }
+    possiblePaths.push(
+      join(__dirname, '../../../../resources/cet6-writing-translation.json'),
+      join(__dirname, '../../../resources/cet6-writing-translation.json')
+    )
   }
-  possiblePaths.push(
-    join(__dirname, '../../../../resources/cet6-writing-translation.json'),
-    join(__dirname, '../../../resources/cet6-writing-translation.json')
-  )
 
   for (const p of possiblePaths) {
     if (existsSync(p)) {

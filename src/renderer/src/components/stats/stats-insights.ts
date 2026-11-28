@@ -1,4 +1,13 @@
-import { QUESTION_TYPE_TITLES, type StatsOverview } from '@shared/types/domain'
+import {
+  QUESTION_TYPE_TITLES,
+  type MockExamStatsSummary,
+  type OverallStatsSummary,
+  type ReadingSectionCode,
+  type ReadingStatsSummary,
+  type StatsOverview,
+  type VocabStatsSummary,
+  type WtStatsSummary
+} from '@shared/types/domain'
 
 export interface StatsInsights {
   overview: string
@@ -11,7 +20,62 @@ export interface StatsInsights {
 
 const pct = (v: number): number => Math.round(v * 100)
 
+const READING_SEC_TITLES: Record<ReadingSectionCode, string> = {
+  A: 'Section A 选词填空',
+  B: 'Section B 长篇匹配',
+  C1: 'Section C1 仔细阅读',
+  C2: 'Section C2 仔细阅读'
+}
+
+function fmtMinutes(ms: number): string {
+  const totalMin = Math.round(Math.max(0, ms) / 60_000)
+  if (totalMin < 60) return `${totalMin} 分钟`
+  const h = Math.floor(totalMin / 60)
+  const m = totalMin % 60
+  return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`
+}
+
 export function buildOverviewInsight(data: StatsOverview): string {
+  const overall = data.overall
+  if (overall) {
+    const hasActivity = overall.totalSessions > 0 || overall.totalStudyMs > 0
+    if (!hasActivity) {
+      return '当前筛选窗口暂无全科训练记录，完成任意一科练习或背诵即可生成四维学习画像。'
+    }
+    const parts: string[] = []
+    parts.push(`区间累计投入 ${fmtMinutes(overall.totalStudyMs)}（活跃 ${overall.activeDays} 天）`)
+    if (overall.streakDays >= 3) {
+      parts.push(`已连续坚持 ${overall.streakDays} 天`)
+    } else if (overall.streakDays > 0) {
+      parts.push(`当前连击 ${overall.streakDays} 天`)
+    } else {
+      parts.push('今日完成 1 组任意科目即可开启连击')
+    }
+
+    const measured = overall.radar.filter((d) => d.scoreRate !== null)
+    if (measured.length >= 2) {
+      const sorted = [...measured].sort((a, b) => (a.scoreRate ?? 0) - (b.scoreRate ?? 0))
+      const weakest = sorted[0]
+      const strongest = sorted[sorted.length - 1]
+      const gap = pct((strongest.scoreRate ?? 0) - (weakest.scoreRate ?? 0))
+      if (gap >= 8) {
+        parts.push(
+          `当前「${weakest.label}」相对偏弱（得分率 ${pct(weakest.scoreRate ?? 0)}%，低于「${strongest.label}」${gap} 个百分点）`
+        )
+      } else {
+        parts.push(`已测 ${measured.length} 科表现均衡`)
+      }
+    }
+    if (overall.estimatedTotalScore !== null) {
+      parts.push(
+        overall.estimatedTotalScore >= 425
+          ? `综合推算约 ${overall.estimatedTotalScore.toFixed(1)} / 710（已达过线水平）`
+          : `综合推算约 ${overall.estimatedTotalScore.toFixed(1)} / 710，距 425 过线尚差 ${(425 - overall.estimatedTotalScore).toFixed(1)} 分`
+      )
+    }
+    return `${parts.join('，')}。`
+  }
+
   if (data.totalAttempts <= 0) {
     return '当前筛选窗口暂无已交卷记录，完成一套真题即可生成学习画像。'
   }
@@ -28,7 +92,7 @@ export function buildOverviewInsight(data: StatsOverview): string {
 export function buildTrendInsight(data: StatsOverview): string {
   const pts = data.accuracyTrend
   if (pts.length === 0) {
-    return '暂无每日趋势数据。'
+    return '暂无每日听力趋势数据。'
   }
   if (pts.length === 1) {
     return `仅 ${pts[0].date.slice(5)} 有记录（正确率 ${pct(pts[0].accuracy)}%，共 ${pts[0].count} 题），再练一天即可形成趋势。`
@@ -101,7 +165,7 @@ export function buildActivityInsight(data: StatsOverview): string {
   const totalQ = pts.reduce((sum, d) => sum + d.count, 0)
   const activeDays = pts.filter((d) => d.count > 0).length
   if (totalQ === 0 || activeDays === 0) {
-    return '暂无每日作答题量记录。'
+    return '暂无每日听力作答题量记录。'
   }
   let peak = pts[0]
   for (const pt of pts) {
@@ -129,4 +193,158 @@ export function buildStatsInsights(data: StatsOverview): StatsInsights {
     activity: buildActivityInsight(data),
     tag: buildTagInsight(data)
   }
+}
+
+/* ============================================================================
+ * 全科 & 分科新增洞察函数
+ * ============================================================================ */
+
+export function buildRadarInsight(overall: OverallStatsSummary): string {
+  const measured = overall.radar.filter((d) => d.scoreRate !== null)
+  if (measured.length === 0) {
+    return '尚无可用于能力评估的四科样本，完成听力、阅读或已评分写译后自动生成四维雷达。'
+  }
+  if (measured.length === 1) {
+    const only = measured[0]
+    return `当前仅采集到「${only.label}」维度（得分率 ${pct(only.scoreRate ?? 0)}%），补齐其他科目可解锁全科 710 分估算。`
+  }
+  const sorted = [...measured].sort((a, b) => (a.scoreRate ?? 0) - (b.scoreRate ?? 0))
+  const low = sorted[0]
+  const high = sorted[sorted.length - 1]
+  const missing = overall.radar.filter((d) => d.scoreRate === null).map((d) => d.label)
+  const missingHint = missing.length > 0 ? `；${missing.join('、')}暂缺评分样本` : ''
+  return `最强项为「${high.label}」（${pct(high.scoreRate ?? 0)}%），最短板为「${low.label}」（${pct(low.scoreRate ?? 0)}%）${missingHint}。`
+}
+
+export function buildOverallActivityInsight(overall: OverallStatsSummary): string {
+  const days = overall.dailyActivity
+  if (days.length === 0) {
+    return '当前区间尚无全科学习活跃记录。'
+  }
+  const totalQ = days.reduce((s, d) => s + d.listeningCount + d.readingCount, 0)
+  const totalWt = days.reduce((s, d) => s + d.wtCount, 0)
+  const totalVocab = days.reduce((s, d) => s + d.vocabCount, 0)
+  const avgMin = Math.round(overall.totalStudyMs / days.length / 60_000)
+  return `区间内共活跃 ${days.length} 天（日均约 ${avgMin} 分钟），累计产出客观题 ${totalQ} 道、写译 ${totalWt} 篇、词汇复习 ${totalVocab} 词次。`
+}
+
+export function buildSubjectDistInsight(overall: OverallStatsSummary): string {
+  const active = overall.subjectBreakdown.filter((s) => s.studyMs > 0)
+  if (active.length === 0) {
+    return '各科学习时长均为 0，开始任意科目训练后将展示时间分配结构。'
+  }
+  const top = [...active].sort((a, b) => b.studyMs - a.studyMs)[0]
+  const sharePct = Math.round(top.share * 100)
+  if (active.length === 1) {
+    return `当前全部时长均投入在「${top.label}」（${fmtMinutes(top.studyMs)}），建议穿插其他题型均衡备考。`
+  }
+  return `时间投入最多的是「${top.label}」（${fmtMinutes(top.studyMs)}，占比 ${sharePct}%），覆盖 ${active.length} 个训练模块。`
+}
+
+export function buildReadingTrendInsight(reading: ReadingStatsSummary): string {
+  const pts = reading.accuracyTrend
+  if (pts.length === 0) return '暂无阅读每日趋势数据。'
+  if (pts.length === 1) {
+    return `仅 ${pts[0].date.slice(5)} 有阅读作答（正确率 ${pct(pts[0].accuracy)}%，共 ${pts[0].count} 题）。`
+  }
+  const first = pct(pts[0].accuracy)
+  const last = pct(pts[pts.length - 1].accuracy)
+  const delta = last - first
+  const overallPct = pct(reading.overallAccuracy)
+  if (delta >= 3) {
+    return `阅读正确率呈上升态势（${first}% → ${last}%，+${delta} 个百分点），区间综合正确率 ${overallPct}%。`
+  }
+  if (delta <= -3) {
+    return `近期阅读正确率回落 ${Math.abs(delta)} 个百分点（区间综合 ${overallPct}%），建议复盘定位错题。`
+  }
+  return `阅读发挥平稳，综合正确率维持在 ${overallPct}% 左右。`
+}
+
+export function buildReadingSectionInsight(reading: ReadingStatsSummary): string {
+  const rows = reading.sectionAccuracy.filter((s) => s.total > 0)
+  if (rows.length === 0) return '暂无阅读分 Section 作答记录。'
+  if (rows.length === 1) {
+    return `当前仅作答 ${READING_SEC_TITLES[rows[0].code]}（${pct(rows[0].accuracy)}%，共 ${rows[0].total} 题）。`
+  }
+  const sorted = [...rows].sort((a, b) => a.accuracy - b.accuracy)
+  const low = sorted[0]
+  const high = sorted[sorted.length - 1]
+  const gap = pct(high.accuracy) - pct(low.accuracy)
+  if (gap < 5) {
+    return `阅读各题型表现均衡（最高 ${READING_SEC_TITLES[high.code]} ${pct(high.accuracy)}%）。`
+  }
+  return `${READING_SEC_TITLES[low.code]} 最为薄弱（${pct(low.accuracy)}%），较 ${READING_SEC_TITLES[high.code]} 低 ${gap} 个百分点，建议定向刷题。`
+}
+
+export function buildWtScoreInsight(wt: WtStatsSummary): string {
+  const gradedTotal = wt.gradedWritingCount + wt.gradedTranslationCount
+  if (gradedTotal === 0) {
+    return '当前草稿均未评分，在写译工作台使用「AI 批改」或在模考成绩单打分后将生成得分趋势。'
+  }
+  const parts: string[] = [`已评分 ${gradedTotal} 篇`]
+  if (wt.avgWritingScore !== null) parts.push(`写作均分 ${wt.avgWritingScore.toFixed(1)}/106.5`)
+  if (wt.avgTranslationScore !== null)
+    parts.push(`翻译均分 ${wt.avgTranslationScore.toFixed(1)}/106.5`)
+  return `${parts.join('，')}（及格参考线 63.9 分）。`
+}
+
+export function buildWtWordsInsight(wt: WtStatsSummary): string {
+  if (wt.avgWritingWords === null && wt.avgTranslationWords === null) {
+    return '暂无词数记录。'
+  }
+  const parts: string[] = []
+  if (wt.avgWritingWords !== null) {
+    const hint = wt.avgWritingWords < 120 ? '（偏少，建议扩充至 150 词以上）' : '（符合考纲篇幅要求）'
+    parts.push(`写作均词 ${wt.avgWritingWords} 词${hint}`)
+  }
+  if (wt.avgTranslationWords !== null) {
+    parts.push(`翻译均词 ${wt.avgTranslationWords} 词`)
+  }
+  return `${parts.join('；')}。`
+}
+
+export function buildVocabInsight(vocab: VocabStatsSummary): string {
+  const dueTotal = vocab.wordbookDue + vocab.personalDue
+  const masteredTotal = vocab.wordbookMastered + vocab.wordbookFamiliar + vocab.personalMastered
+  if (vocab.wordbookLearned === 0 && vocab.personalTotal === 0) {
+    return '尚未开始背词，前往「词汇中心」开启 CET-4 / CET-6 核心词书或添加生词本。'
+  }
+  const parts: string[] = [`累计已掌握/熟悉 ${masteredTotal} 词`]
+  if (vocab.reviewedInRange > 0) {
+    parts.push(`区间复习 ${vocab.reviewedInRange} 词次（耗时 ${fmtMinutes(vocab.totalStudyMs)}）`)
+  }
+  if (dueTotal > 0) {
+    parts.push(`当前有 ${dueTotal} 词待复习`)
+  } else {
+    parts.push('今日复习任务已全部清零')
+  }
+  return `${parts.join('，')}。`
+}
+
+export function buildMockTrendInsight(mockExam: MockExamStatsSummary): string {
+  const graded = mockExam.scoreTrend.filter((s) => s.totalScore !== null)
+  if (mockExam.totalSessions === 0) {
+    return '尚未完成 710 分全真整卷模考，完成首场模考即可追踪四科综合战绩。'
+  }
+  if (graded.length === 0) {
+    return `已完成 ${mockExam.totalSessions} 场整卷模考，请为写作与翻译完成 AI 批改或自评以合成 710 总分。`
+  }
+  const passRate = Math.round((mockExam.passCount / graded.length) * 100)
+  const latest = graded[graded.length - 1]
+  return `已合分 ${graded.length} 场，425 过线率 ${passRate}%（${mockExam.passCount}/${graded.length}），最近一场总分 ${latest.totalScore?.toFixed(1)}。`
+}
+
+export function buildMockDimensionInsight(mockExam: MockExamStatsSummary): string {
+  const dims = [
+    { label: '听力', avg: mockExam.avgListeningScore, max: 248.5 },
+    { label: '阅读', avg: mockExam.avgReadingScore, max: 248.5 },
+    { label: '写作', avg: mockExam.avgWritingScore, max: 106.5 },
+    { label: '翻译', avg: mockExam.avgTranslationScore, max: 106.5 }
+  ].filter((d): d is { label: string; avg: number; max: number } => d.avg !== null)
+
+  if (dims.length === 0) return '暂无模考分项成绩数据。'
+  const sorted = [...dims].sort((a, b) => a.avg / a.max - b.avg / b.max)
+  const weak = sorted[0]
+  const strong = sorted[sorted.length - 1]
+  return `模考中「${strong.label}」得分率最高（${pct(strong.avg / strong.max)}%），「${weak.label}」得分率最低（${pct(weak.avg / weak.max)}%），是整卷提分突破口。`
 }

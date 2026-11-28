@@ -42,7 +42,7 @@ interface MockExamArenaProps {
 }
 
 const STAGE1_WRITING_SEC = 30 * 60
-const LISTENING_BUFFER_SEC = 120
+const STRICT_CARD1_COLLECT_SEC = 5
 const STAGE3_CARD2_SEC = 70 * 60
 
 type Card2Tab = ReadingSectionCode | 'translation'
@@ -71,45 +71,43 @@ function MockExamTimer({
   stage,
   isStrict,
   initialStageElapsedMs,
-  initialBufferRemainingSec,
   audioEnded,
   audioDurationSec,
   audioRef,
   submittingRef,
   onStageTimeout,
-  onBufferTimeout,
+  onCollectCard1Timeout,
   onCard2Timeout,
   ref
 }: {
   stage: MockExamStage
   isStrict: boolean
   initialStageElapsedMs: MockDraftPayload['stageElapsedMs']
-  initialBufferRemainingSec: number
   audioEnded: boolean
   audioDurationSec: number
   audioRef: RefObject<HTMLAudioElement | null>
   submittingRef: RefObject<boolean>
   onStageTimeout: (nextStage: MockExamStage) => void
-  onBufferTimeout: () => void
+  onCollectCard1Timeout: () => void
   onCard2Timeout: () => void
   ref?: Ref<MockExamTimerHandle>
 }): React.JSX.Element {
   const [elapsedMs, setElapsedMs] = useState(initialStageElapsedMs)
-  const [bufferRemainingSec, setBufferRemainingSec] = useState(initialBufferRemainingSec)
+  const [collectRemainingSec, setCollectRemainingSec] = useState(STRICT_CARD1_COLLECT_SEC)
   const [audioSec, setAudioSec] = useState(0)
 
   const elapsedMsRef = useRef(initialStageElapsedMs)
-  const bufferRemainingRef = useRef(initialBufferRemainingSec)
+  const collectRemainingRef = useRef(STRICT_CARD1_COLLECT_SEC)
   const firedRef = useRef({
     writing: false,
-    buffer: false,
+    collectCard1: false,
     reading_translation: false
   })
 
   const onStageTimeoutRef = useRef(onStageTimeout)
   onStageTimeoutRef.current = onStageTimeout
-  const onBufferTimeoutRef = useRef(onBufferTimeout)
-  onBufferTimeoutRef.current = onBufferTimeout
+  const onCollectCard1TimeoutRef = useRef(onCollectCard1Timeout)
+  onCollectCard1TimeoutRef.current = onCollectCard1Timeout
   const onCard2TimeoutRef = useRef(onCard2Timeout)
   onCard2TimeoutRef.current = onCard2Timeout
 
@@ -118,11 +116,19 @@ function MockExamTimer({
     () => ({
       getSnapshot: () => ({
         stageElapsedMs: { ...elapsedMsRef.current },
-        listeningBufferRemainingSec: bufferRemainingRef.current
+        listeningBufferRemainingSec: 0
       })
     }),
     []
   )
+
+  useEffect(() => {
+    if (stage === 'listening' && isStrict && audioEnded) {
+      collectRemainingRef.current = STRICT_CARD1_COLLECT_SEC
+      setCollectRemainingSec(STRICT_CARD1_COLLECT_SEC)
+      firedRef.current.collectCard1 = false
+    }
+  }, [stage, isStrict, audioEnded])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -143,13 +149,15 @@ function MockExamTimer({
         setElapsedMs(elapsedMsRef.current)
 
         if (audioEnded) {
-          const nextBuf = Math.max(0, bufferRemainingRef.current - 1)
-          bufferRemainingRef.current = nextBuf
-          setBufferRemainingSec(nextBuf)
+          if (isStrict) {
+            const nextCollect = Math.max(0, collectRemainingRef.current - 1)
+            collectRemainingRef.current = nextCollect
+            setCollectRemainingSec(nextCollect)
 
-          if (isStrict && nextBuf === 0 && !firedRef.current.buffer) {
-            firedRef.current.buffer = true
-            onBufferTimeoutRef.current()
+            if (nextCollect === 0 && !firedRef.current.collectCard1) {
+              firedRef.current.collectCard1 = true
+              onCollectCard1TimeoutRef.current()
+            }
           }
         } else {
           const cur = Math.floor(audioRef.current?.currentTime ?? 0)
@@ -185,9 +193,16 @@ function MockExamTimer({
     urgent = isStrict && rem <= 300
   } else if (stage === 'listening') {
     if (audioEnded) {
-      label = '涂卡收卡倒计时'
-      clock = formatClock(bufferRemainingSec)
-      urgent = bufferRemainingSec <= 30
+      if (isStrict) {
+        label = `正在收缴答题卡 1（${collectRemainingSec}s）`
+        clock = ''
+        urgent = true
+      } else {
+        const elapsedSec = Math.floor(elapsedMs.listening / 1000)
+        label = '播音已结束'
+        clock = formatClock(elapsedSec)
+        urgent = false
+      }
     } else {
       const remAudio = Math.max(0, audioDurationSec - audioSec)
       label = '听力剩余播音'
@@ -214,8 +229,8 @@ function MockExamTimer({
       ) : (
         <ClockIcon size="xs" className="text-ink-3" />
       )}
-      <span className="text-caption font-normal text-ink-3">{label}</span>
-      <span>{clock}</span>
+      <span className={cn(clock ? 'text-caption font-normal text-ink-3' : '')}>{label}</span>
+      {clock && <span>{clock}</span>}
     </div>
   )
 }
@@ -225,18 +240,26 @@ function MockAudioProgressDisplay({
   audioRef,
   audioDurationSec,
   initialTimeSec,
+  audioEnded,
   answeredCount,
   totalCount
 }: {
   audioRef: RefObject<HTMLAudioElement | null>
   audioDurationSec: number
   initialTimeSec: number
+  audioEnded: boolean
   answeredCount: number
   totalCount: number
 }): React.JSX.Element {
-  const [timeSec, setTimeSec] = useState(initialTimeSec)
+  const [timeSec, setTimeSec] = useState(() =>
+    audioEnded ? audioDurationSec : initialTimeSec
+  )
 
   useEffect(() => {
+    if (audioEnded) {
+      setTimeSec(audioDurationSec)
+      return
+    }
     const el = audioRef.current
     if (!el) return
     const sync = (): void => {
@@ -248,10 +271,14 @@ function MockAudioProgressDisplay({
       el.removeEventListener('timeupdate', sync)
       el.removeEventListener('seeked', sync)
     }
-  }, [audioRef])
+  }, [audioRef, audioEnded, audioDurationSec])
 
-  const pct =
-    audioDurationSec > 0 ? Math.min(100, Math.round((timeSec / audioDurationSec) * 100)) : 0
+  const displaySec = audioEnded ? audioDurationSec : timeSec
+  const pct = audioEnded
+    ? 100
+    : audioDurationSec > 0
+      ? Math.min(100, Math.round((displaySec / audioDurationSec) * 100))
+      : 0
 
   return (
     <>
@@ -262,7 +289,7 @@ function MockAudioProgressDisplay({
         />
       </div>
       <div className="flex justify-between font-mono text-caption text-ink-3 tnum">
-        <span>{formatClock(timeSec)}</span>
+        <span>{formatClock(displaySec)}</span>
         <span>
           已选 {answeredCount} / {totalCount} 题
         </span>
@@ -279,9 +306,12 @@ export default function MockExamArena({
   onOpenSettings
 }: MockExamArenaProps): React.JSX.Element {
   const isStrict = payload.mode === 'strict'
-  const initialBufferSec = payload.draft.listeningBufferRemainingSec ?? LISTENING_BUFFER_SEC
+  // 兼容旧版草稿：优先读取 listeningAudioEnded；若无该字段且旧草稿残留了 (0, 120) 区间的缓冲倒计时，则视为音频已播完
+  const legacyBufferSec = payload.draft.listeningBufferRemainingSec
   const initialAudioEnded =
-    Boolean(payload.draft.listeningAudioEnded) || initialBufferSec < LISTENING_BUFFER_SEC
+    payload.draft.listeningAudioEnded !== undefined
+      ? Boolean(payload.draft.listeningAudioEnded)
+      : legacyBufferSec !== undefined && legacyBufferSec > 0 && legacyBufferSec < 120
   const initialAudioTimeSec = initialAudioEnded
     ? 0
     : Math.max(0, payload.draft.listeningAudioTimeSec ?? 0)
@@ -301,9 +331,10 @@ export default function MockExamArena({
     payload.draft.flaggedQuestions ?? {}
   )
 
-  // Stage 2 音频播放与 120s 涂卡缓冲状态
+  // Stage 2 音频播放与收卡过渡状态
   const [audioEnded, setAudioEnded] = useState(initialAudioEnded)
   const [audioPlaying, setAudioPlaying] = useState(false)
+  const [audioError, setAudioError] = useState<string | null>(null)
   const [audioDurationSec, setAudioDurationSec] = useState(
     Math.round((payload.listening.audio?.durationMs ?? 1500000) / 1000)
   )
@@ -312,6 +343,7 @@ export default function MockExamArena({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'to-listening' | 'to-card2' | 'submit' | 'exit' | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [exiting, setExiting] = useState(false)
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null)
   const [handwritingTarget, setHandwritingTarget] = useState<'writing' | 'translation' | null>(null)
 
@@ -323,17 +355,20 @@ export default function MockExamArena({
   const maxReachedAudioTimeRef = useRef(initialAudioTimeSec)
   const restoredSeekRef = useRef(false)
   const mountedRef = useRef(true)
+  const lastPersistedTimingKeyRef = useRef(
+    `${payload.draft.stageElapsedMs.writing}:${payload.draft.stageElapsedMs.listening}:${payload.draft.stageElapsedMs.reading_translation}:${initialAudioEnded ? 1 : 0}:${Math.floor(initialAudioTimeSec)}`
+  )
 
   const getCurrentDraft = useCallback(
     (overrideStage?: MockExamStage): MockDraftPayload => {
       const snap = timerRef.current?.getSnapshot() ?? {
         stageElapsedMs: payload.draft.stageElapsedMs,
-        listeningBufferRemainingSec: initialBufferSec
+        listeningBufferRemainingSec: 0
       }
       return {
         currentStage: overrideStage ?? stage,
         stageElapsedMs: snap.stageElapsedMs,
-        listeningBufferRemainingSec: snap.listeningBufferRemainingSec,
+        listeningBufferRemainingSec: 0,
         listeningAudioTimeSec: Math.floor(maxReachedAudioTimeRef.current),
         listeningAudioEnded: audioEnded,
         writingText,
@@ -345,7 +380,6 @@ export default function MockExamArena({
     },
     [
       payload.draft.stageElapsedMs,
-      initialBufferSec,
       stage,
       audioEnded,
       writingText,
@@ -363,12 +397,22 @@ export default function MockExamArena({
     dirtyRef.current = true
   }, [stage, audioEnded, writingText, translationText, listeningAnswers, readingAnswers, flagged])
 
+  const buildTimingKey = (draft: MockDraftPayload): string =>
+    `${draft.stageElapsedMs.writing}:${draft.stageElapsedMs.listening}:${draft.stageElapsedMs.reading_translation}:${draft.listeningAudioEnded ? 1 : 0}:${draft.listeningAudioTimeSec ?? 0}`
+
+  const hasUnsavedChanges = useCallback((): boolean => {
+    if (dirtyRef.current) return true
+    const current = getCurrentDraftRef.current()
+    return buildTimingKey(current) !== lastPersistedTimingKeyRef.current
+  }, [])
+
   const persistCheckpoint = useCallback(
     async (overrideStage?: MockExamStage) => {
       try {
         const snapshot = getCurrentDraftRef.current(overrideStage)
         await call(() => window.api.mock.saveCheckpoint(payload.sessionId, snapshot))
         dirtyRef.current = false
+        lastPersistedTimingKeyRef.current = buildTimingKey(snapshot)
         if (mountedRef.current) {
           setLastSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
         }
@@ -379,17 +423,17 @@ export default function MockExamArena({
     [payload.sessionId]
   )
 
-  // 每 15 秒自动断点防丢保存 + beforeunload/unmount 兜底
+  // 每 15 秒自动断点防丢保存（覆盖作答变更、计时推进与音频进度）+ beforeunload/unmount 兜底
   useEffect(() => {
     mountedRef.current = true
     const timer = window.setInterval(() => {
-      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
+      if (!submittingRef.current && !exitedRef.current && hasUnsavedChanges()) {
         void persistCheckpoint()
       }
     }, 15_000)
 
     const onBeforeUnload = (): void => {
-      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
+      if (!submittingRef.current && !exitedRef.current && hasUnsavedChanges()) {
         void persistCheckpoint()
       }
     }
@@ -400,11 +444,11 @@ export default function MockExamArena({
       window.clearInterval(timer)
       window.removeEventListener('beforeunload', onBeforeUnload)
       audioRef.current?.pause()
-      if (dirtyRef.current && !submittingRef.current && !exitedRef.current) {
+      if (!submittingRef.current && !exitedRef.current && hasUnsavedChanges()) {
         void persistCheckpoint()
       }
     }
-  }, [persistCheckpoint])
+  }, [persistCheckpoint, hasUnsavedChanges])
 
   const handleFinalSubmit = useCallback(async () => {
     if (submittingRef.current) return
@@ -442,9 +486,16 @@ export default function MockExamArena({
     [persistCheckpoint]
   )
 
-  // Stage 2 自动播放官方音频并锁定 1.0x（已播完进入涂卡缓冲则不再重播）
+  const audioUrl = payload.listening.audio
+    ? buildAudioUrl(payload.listening.audio.absolutePath)
+    : null
+  const audioUnavailable = !audioUrl || Boolean(audioError)
+  const canCollectCard1 = !isStrict || audioEnded || audioUnavailable
+  const listeningLocked = isStrict && audioEnded
+
+  // Stage 2 自动播放官方音频并锁定 1.0x（已播完或音频异常则不再重播）
   useEffect(() => {
-    if (stage !== 'listening' || audioEnded) return
+    if (stage !== 'listening' || audioEnded || audioUnavailable) return
     const el = audioRef.current
     if (!el) return
     el.playbackRate = 1.0
@@ -452,7 +503,7 @@ export default function MockExamArena({
       () => setAudioPlaying(true),
       () => setAudioPlaying(false)
     )
-  }, [stage, audioEnded])
+  }, [stage, audioEnded, audioUnavailable])
 
   const allListeningQuestions = useMemo(
     () => payload.listening.sections.flatMap((s) => s.questions),
@@ -477,10 +528,6 @@ export default function MockExamArena({
       ),
     [allReadingQuestions, flagged]
   )
-
-  const audioUrl = payload.listening.audio
-    ? buildAudioUrl(payload.listening.audio.absolutePath)
-    : null
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
@@ -523,7 +570,6 @@ export default function MockExamArena({
             stage={stage}
             isStrict={isStrict}
             initialStageElapsedMs={payload.draft.stageElapsedMs}
-            initialBufferRemainingSec={initialBufferSec}
             audioEnded={audioEnded}
             audioDurationSec={audioDurationSec}
             audioRef={audioRef}
@@ -532,8 +578,8 @@ export default function MockExamArena({
               toast.info('Part I 写作 30 分钟时间到，已自动切换至 Part II 听力')
               transitionToStage(nextStage)
             }}
-            onBufferTimeout={() => {
-              toast.info('涂卡缓冲结束！已强制收缴答题卡 1，进入答题卡 2（阅读与翻译）')
+            onCollectCard1Timeout={() => {
+              toast.info('已收缴答题卡 1，正式进入答题卡 2（阅读与翻译，70 分钟）')
               transitionToStage('reading_translation')
             }}
             onCard2Timeout={() => {
@@ -559,10 +605,22 @@ export default function MockExamArena({
             <Button
               size="sm"
               variant="primary"
-              disabled={isStrict && !audioEnded}
-              onClick={() => setConfirmAction('to-card2')}
+              disabled={!canCollectCard1}
+              onClick={() => {
+                if (listeningLocked) {
+                  transitionToStage('reading_translation')
+                } else {
+                  setConfirmAction('to-card2')
+                }
+              }}
             >
-              {isStrict && !audioEnded ? '音频播完后可收卡' : '收缴答题卡 1 → 卡 2'}
+              {!canCollectCard1
+                ? '播完即停笔收卡'
+                : listeningLocked
+                  ? '立即进入答题卡 2'
+                  : audioUnavailable
+                    ? '跳过缺失音频 → 卡 2'
+                    : '收缴答题卡 1，进入答题卡 2'}
             </Button>
           )}
           {stage === 'reading_translation' && (
@@ -644,21 +702,35 @@ export default function MockExamArena({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone="brand">Part II Listening Comprehension（25 题）</Badge>
-                    <Badge tone={audioEnded ? 'warn' : 'ok'}>
-                      {audioEnded
-                        ? '音频已结束 · 涂卡缓冲中（见右上角倒计时）'
-                        : audioPlaying
-                          ? '正在 1.0x 播音中'
-                          : '点击播放音频'}
+                    <Badge tone={audioError ? 'bad' : audioEnded ? 'warn' : 'ok'}>
+                      {audioError
+                        ? '音频加载失败 · 可直接收卡进入答题卡 2'
+                        : audioEnded
+                          ? isStrict
+                            ? '播音已结束 · 已停笔锁定答题卡 1，正在收卡'
+                            : '播音已结束 · 可复核后手动收缴答题卡 1'
+                          : audioPlaying
+                            ? '正在 1.0x 播音中'
+                            : '点击播放音频'}
                     </Badge>
                     {isStrict && (
                       <Badge tone="neutral" className="gap-1">
-                        <LockIcon size="xs" /> 禁暂停/倍速/拖拽
+                        <LockIcon size="xs" /> {listeningLocked ? '答题卡 1 已停笔锁定' : '禁暂停/倍速/拖拽 · 须边听边选'}
                       </Badge>
                     )}
                   </div>
 
-                  {!audioPlaying && !audioEnded && audioUrl && (
+                  {listeningLocked && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => transitionToStage('reading_translation')}
+                    >
+                      立即进入答题卡 2
+                    </Button>
+                  )}
+
+                  {!audioPlaying && !audioEnded && audioUrl && !audioError && (
                     <Button
                       size="sm"
                       variant="primary"
@@ -666,7 +738,18 @@ export default function MockExamArena({
                         const el = audioRef.current
                         if (el) {
                           el.playbackRate = 1.0
-                          void el.play().then(() => setAudioPlaying(true))
+                          void el.play().then(
+                            () => {
+                              setAudioError(null)
+                              setAudioPlaying(true)
+                            },
+                            (err) => {
+                              setAudioPlaying(false)
+                              const detail = err instanceof Error ? err.message : '浏览器阻止或解码失败'
+                              setAudioError(`听力音频无法播放（${detail}），可重试或直接点击右上角收卡进入答题卡 2。`)
+                              toast.error(`播放失败：${detail}`)
+                            }
+                          )
                         }
                       }}
                     >
@@ -674,7 +757,7 @@ export default function MockExamArena({
                     </Button>
                   )}
 
-                  {!isStrict && audioUrl && !audioEnded && (
+                  {!isStrict && audioUrl && !audioEnded && !audioError && (
                     <Button
                       size="xs"
                       variant="outline"
@@ -682,7 +765,17 @@ export default function MockExamArena({
                         const el = audioRef.current
                         if (!el) return
                         if (el.paused) {
-                          void el.play().then(() => setAudioPlaying(true))
+                          void el.play().then(
+                            () => {
+                              setAudioError(null)
+                              setAudioPlaying(true)
+                            },
+                            (err) => {
+                              setAudioPlaying(false)
+                              const detail = err instanceof Error ? err.message : '播放被阻止'
+                              toast.error(`音频播放失败：${detail}`)
+                            }
+                          )
                         } else {
                           el.pause()
                           setAudioPlaying(false)
@@ -700,6 +793,7 @@ export default function MockExamArena({
                       ref={audioRef}
                       src={audioUrl}
                       onLoadedMetadata={(e) => {
+                        setAudioError(null)
                         const el = e.currentTarget
                         const dur = Math.round(el.duration || 0)
                         if (dur > 0) setAudioDurationSec(dur)
@@ -713,6 +807,13 @@ export default function MockExamArena({
                             maxReachedAudioTimeRef.current = initialAudioTimeSec
                           }
                         }
+                      }}
+                      onError={() => {
+                        setAudioPlaying(false)
+                        setAudioError(
+                          '本地听力音频加载或解码失败，已解除严格模式收卡限制，您可直接点击右上角进入答题卡 2。'
+                        )
+                        toast.error('听力音频加载失败，已解除收卡限制以免卡死考场')
                       }}
                       onTimeUpdate={(e) => {
                         const el = e.currentTarget
@@ -747,6 +848,7 @@ export default function MockExamArena({
                           !e.currentTarget.ended &&
                           stage === 'listening' &&
                           !audioEnded &&
+                          !audioError &&
                           !exitedRef.current &&
                           !submittingRef.current
                         ) {
@@ -756,19 +858,32 @@ export default function MockExamArena({
                       onEnded={() => {
                         setAudioPlaying(false)
                         setAudioEnded(true)
-                        toast.info('听力录音播放完毕，请在 120 秒内完成答题卡 1 检查！')
+                        if (isStrict) {
+                          toast.info('听力录音播放完毕，已立即停笔锁定答题卡 1，5 秒后自动进入答题卡 2')
+                        } else {
+                          toast.info('听力录音播放完毕，可复核后手动收缴答题卡 1 进入答题卡 2')
+                        }
                       }}
                     />
+                    {audioError && <InlineAlert tone="bad">{audioError}</InlineAlert>}
+                    {listeningLocked && (
+                      <InlineAlert tone="warn">
+                        听力录音已播完，按官方考场规则已立即停笔锁定答题卡 1（无额外涂卡时间），正在收缴答题卡 1 并即将自动进入答题卡 2。
+                      </InlineAlert>
+                    )}
                     <MockAudioProgressDisplay
                       audioRef={audioRef}
                       audioDurationSec={audioDurationSec}
                       initialTimeSec={initialAudioTimeSec}
+                      audioEnded={audioEnded}
                       answeredCount={listeningAnsweredCount}
                       totalCount={allListeningQuestions.length}
                     />
                   </div>
                 ) : (
-                  <InlineAlert tone="bad">未找到本套听力音频文件，请先检查本地素材。</InlineAlert>
+                  <InlineAlert tone="bad">
+                    未找到本套听力音频文件，已解除收卡限制，您可直接点击右上角「跳过缺失音频 → 卡 2」继续作答。
+                  </InlineAlert>
                 )}
               </Surface>
 
@@ -795,11 +910,14 @@ export default function MockExamArena({
                               </span>
                               <button
                                 type="button"
-                                onClick={() =>
+                                disabled={listeningLocked}
+                                onClick={() => {
+                                  if (listeningLocked) return
                                   setFlagged((prev) => ({ ...prev, [flagKey]: !prev[flagKey] }))
-                                }
+                                }}
                                 className={cn(
                                   'rounded-sm p-1',
+                                  listeningLocked && 'cursor-not-allowed opacity-50',
                                   isFlagged ? 'text-warn' : 'text-ink-4 hover:text-ink-2'
                                 )}
                               >
@@ -813,17 +931,22 @@ export default function MockExamArena({
                                   <button
                                     key={opt.label}
                                     type="button"
-                                    onClick={() =>
+                                    disabled={listeningLocked}
+                                    onClick={() => {
+                                      if (listeningLocked) return
                                       setListeningAnswers((prev) => ({
                                         ...prev,
                                         [q.id]: picked ? null : opt.label
                                       }))
-                                    }
+                                    }}
                                     className={cn(
                                       'flex w-full items-start gap-2 rounded-ctl border px-2.5 py-1.5 text-left text-fine transition-colors',
+                                      listeningLocked && 'cursor-not-allowed opacity-75',
                                       picked
                                         ? 'border-accent bg-accent-soft font-medium text-ink'
-                                        : 'border-line bg-surface hover:border-accent/50'
+                                        : listeningLocked
+                                          ? 'border-line bg-surface'
+                                          : 'border-line bg-surface hover:border-accent/50'
                                     )}
                                   >
                                     <span
@@ -973,7 +1096,7 @@ export default function MockExamArena({
             <div className="flex items-center justify-between">
               <span className="font-semibold">Part II 听力（1–25 题）</span>
               <span className="text-caption text-ink-3">
-                已答 {listeningAnsweredCount}/25 {stage === 'reading_translation' ? '· 已锁定' : ''}
+                已答 {listeningAnsweredCount}/25 {stage === 'reading_translation' || listeningLocked ? '· 已锁定' : ''}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -1068,13 +1191,16 @@ export default function MockExamArena({
             <Button
               size="sm"
               variant="primary"
-              loading={submitting}
+              loading={submitting || exiting}
               onClick={() => {
                 if (confirmAction === 'to-listening') transitionToStage('listening')
                 else if (confirmAction === 'to-card2') transitionToStage('reading_translation')
                 else if (confirmAction === 'submit') void handleFinalSubmit()
                 else if (confirmAction === 'exit') {
+                  if (exitedRef.current) return
                   exitedRef.current = true
+                  setExiting(true)
+                  setConfirmAction(null)
                   audioRef.current?.pause()
                   void persistCheckpoint().finally(onExitArena)
                 }

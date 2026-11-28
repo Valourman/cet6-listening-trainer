@@ -45,7 +45,6 @@ import type {
   WordbookSessionResult,
   WordbookStartSessionInput,
   WordbookSummary,
-  WrongBookItem,
   WrongBookQuery,
   DictationSubmitInput,
   DictationResultItem,
@@ -69,6 +68,16 @@ import type {
   WtSubmissionRecord,
   WtTaskType
 } from '../shared/types/domain'
+import type {
+  ListeningWrongBookItem,
+  ReadingWrongBookFilter,
+  ReadingWrongBookItem,
+  ReadingWrongBookUpdate,
+  WrongBookSummary,
+  WtReviewFilter,
+  WtReviewItem,
+  WtReviewUpdate
+} from '../shared/types/wrongbook'
 
 /**
  * 渲染进程可见的唯一外部能力面。
@@ -104,7 +113,7 @@ const api = {
   },
 
   wrongbook: {
-    list: (q?: WrongBookQuery): Promise<WrongBookItem[]> =>
+    list: (q?: WrongBookQuery): Promise<ListeningWrongBookItem[]> =>
       ipcRenderer.invoke(IPC.WRONGBOOK_LIST, q ?? {}),
     update: (
       questionId: number,
@@ -114,7 +123,21 @@ const api = {
       questionIds: number[],
       defaultTag?: string
     ): Promise<{ added: number; total: number }> =>
-      ipcRenderer.invoke(IPC.WRONGBOOK_ADD_BATCH, { questionIds, defaultTag })
+      ipcRenderer.invoke(IPC.WRONGBOOK_ADD_BATCH, { questionIds, defaultTag }),
+    summary: (): Promise<WrongBookSummary> => ipcRenderer.invoke(IPC.WRONGBOOK_SUMMARY),
+    listReading: (filter?: ReadingWrongBookFilter): Promise<ReadingWrongBookItem[]> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_LIST_READING, filter ?? {}),
+    updateReading: (questionId: number, patch: ReadingWrongBookUpdate): Promise<void> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE_READING, { questionId, patch }),
+    addReadingBatch: (
+      questionIds: number[],
+      defaultTag?: string
+    ): Promise<{ added: number; total: number }> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_ADD_READING_BATCH, { questionIds, defaultTag }),
+    listWtReviews: (filter?: WtReviewFilter): Promise<WtReviewItem[]> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_LIST_WT, filter ?? {}),
+    updateWtReview: (submissionId: number, patch: WtReviewUpdate): Promise<void> =>
+      ipcRenderer.invoke(IPC.WRONGBOOK_UPDATE_WT, { submissionId, patch })
   },
 
   vocab: {

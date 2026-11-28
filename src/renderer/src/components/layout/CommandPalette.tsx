@@ -23,6 +23,7 @@ export interface CommandPaletteTabItem {
   label: string
   keywords: string
   shortcut: string
+  group?: string
   icon?: ReactNode
 }
 
@@ -178,10 +179,15 @@ export function CommandPalette({
             id: `page-${t.id}`,
             group: 'pages' as const,
             title: t.label,
-            subtitle: !inPlayer && activeTab === t.id ? '当前所在页面' : '跳转至该功能区',
+            subtitle:
+              !inPlayer && activeTab === t.id
+                ? '当前所在页面'
+                : t.group
+                  ? `${t.group} · 跳转至该功能区`
+                  : '跳转至该功能区',
             shortcut: `Ctrl+${t.shortcut}`,
             icon: t.icon ?? <LibraryIcon size="sm" />,
-            searchText: `${t.label} ${t.id} ${t.keywords} ctrl+${t.shortcut}`,
+            searchText: `${t.label} ${t.group ?? ''} ${t.id} ${t.keywords} ctrl+${t.shortcut}`,
             run: () => onNavigateTab(t.id)
           }))
           .filter((item) => matchesQuery(item.searchText, q))

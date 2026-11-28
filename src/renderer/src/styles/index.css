@@ -415,6 +415,14 @@ body {
   color: var(--color-ink);
 }
 
+/* Tailwind v4 默认移除 button 的 pointer 光标，统一在 base 层恢复可点击手型 */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
+
 /* 数字等宽，避免分数/时间跳动时抖动 */
 .tnum {
   font-variant-numeric: tabular-nums;
@@ -1032,6 +1040,7 @@ input[type='range'].ui-slider::-moz-range-thumb {
 }
 
 .app-no-drag,
+.app-no-drag *,
 .app-drag-region
   :is(button, a, input, select, textarea, [role='button'], [role='combobox'], [role='tab']) {
   -webkit-app-region: no-drag;

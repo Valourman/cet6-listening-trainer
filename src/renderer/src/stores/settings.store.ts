@@ -40,6 +40,8 @@ export interface SettingsState {
   highlightOptionFocus: boolean
   /** 自主练习与复盘时是否开启选项点击查词 */
   clickWordLookup: boolean
+  /** 背单词（词书练习与生词本复习）时是否自动播放美式发音（en-US） */
+  vocabAutoPronounceUS: boolean
   /** 外观模式偏好（浅色 / 深色 / 跟随系统） */
   themeMode: ThemeMode
   /** 浅色模式及跟随系统浅色时使用的主题 ID */
@@ -60,6 +62,7 @@ export interface SettingsState {
   setHideStem: (hide: boolean) => void
   setHighlightOptionFocus: (enabled: boolean) => void
   setClickWordLookup: (enabled: boolean) => void
+  setVocabAutoPronounceUS: (enabled: boolean) => void
   setThemeMode: (mode: ThemeMode) => void
   selectTheme: (themeId: string) => void
   createCustomTheme: (input: {
@@ -259,6 +262,10 @@ export function mergeSettingsState(
         : currentState.highlightOptionFocus,
     clickWordLookup:
       typeof raw.clickWordLookup === 'boolean' ? raw.clickWordLookup : currentState.clickWordLookup,
+    vocabAutoPronounceUS:
+      typeof raw.vocabAutoPronounceUS === 'boolean'
+        ? raw.vocabAutoPronounceUS
+        : currentState.vocabAutoPronounceUS,
     themeMode,
     preferredLightThemeId,
     preferredDarkThemeId,
@@ -280,6 +287,7 @@ export const useSettingsStore = create<SettingsState>()(
       hideStem: false,
       highlightOptionFocus: true,
       clickWordLookup: true,
+      vocabAutoPronounceUS: true,
       themeMode: 'system',
       preferredLightThemeId: DEFAULT_LIGHT_THEME_ID,
       preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
@@ -292,6 +300,7 @@ export const useSettingsStore = create<SettingsState>()(
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
       setClickWordLookup: (clickWordLookup) => set({ clickWordLookup }),
+      setVocabAutoPronounceUS: (vocabAutoPronounceUS) => set({ vocabAutoPronounceUS }),
       setThemeMode: (themeMode) => set({ themeMode }),
       selectTheme: (themeId) => {
         const state = get()

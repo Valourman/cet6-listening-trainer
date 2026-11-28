@@ -83,7 +83,7 @@ const RESOURCES: LearningResource[] = [
     platform: 'bilibili',
     platformLabel: 'Bilibili',
     category: 'social',
-    description: '汇聚 B 站历年 CET4/6 听力逐题精讲、考前串讲与选项预判方法，适合配合真题库错题复盘。',
+    description: '汇聚 B 站历年 CET4/6 听力逐题精讲、考前串讲与选项预判方法，适合配合听力真题错题复盘。',
     tags: ['真题精讲', '选项预判', '长课系统学'],
     url: `https://search.bilibili.com/all?keyword=${encodeURIComponent('四六级听力真题精讲')}`
   },

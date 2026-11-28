@@ -1,6 +1,8 @@
-import { useState } from 'react'
-import { WRONGBOOK_PRESET_TAGS, type MasteredLevel, type WrongBookItem } from '@shared/types/domain'
+import { useEffect, useRef, useState } from 'react'
+import { WRONGBOOK_PRESET_TAGS, type MasteredLevel } from '@shared/types/domain'
+import type { ListeningWrongBookItem } from '@shared/types/wrongbook'
 import { cn } from '../../lib/cn'
+import { formatClock } from '../../lib/format'
 import {
   Badge,
   Button,
@@ -9,9 +11,14 @@ import {
   ChevronRightIcon,
   CloseIcon,
   IconButton,
+  MarkdownView,
+  PauseIcon,
   PenLineIcon,
+  PlayIcon,
   PlusIcon,
-  Surface
+  Surface,
+  VolumeIcon,
+  toast
 } from '../ui'
 import AiExplanation from '../ai/AiExplanation'
 import LookupableText from '../vocab/LookupableText'
@@ -26,6 +33,9 @@ const LEVEL_OPTIONS: SegmentedOption<MasteredLevel>[] = [
   { label: '模糊', value: 1 },
   { label: '已掌握', value: 2 }
 ]
+
+/** 模块级音频互斥：任意一张错题卡片开始播放原音时，自动停掉上一张卡片 */
+let activeClipStopper: (() => void) | null = null
 
 /** ISO / SQLite 时间串 → 相对时间或 MM-DD。 */
 function shortDate(iso: string): string {
@@ -48,7 +58,7 @@ export function WrongItemCard({
   onUpdate,
   onOpenSettings
 }: {
-  item: WrongBookItem
+  item: ListeningWrongBookItem
   expanded: boolean
   collapsible: boolean
   selected?: boolean
@@ -62,6 +72,117 @@ export function WrongItemCard({
   const [noteDraft, setNoteDraft] = useState('')
   const [addingTag, setAddingTag] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
+  const [clipPlaying, setClipPlaying] = useState(false)
+  const [clipError, setClipError] = useState<string | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const stopperRef = useRef<(() => void) | null>(null)
+
+  const stopAudio = (): void => {
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+      audio.ontimeupdate = null
+      audio.onended = null
+      audio.onerror = null
+    }
+    if (activeClipStopper === stopperRef.current) {
+      activeClipStopper = null
+    }
+    setClipPlaying(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      const audio = audioRef.current
+      if (audio) {
+        audio.pause()
+        audio.src = ''
+        audioRef.current = null
+      }
+      if (activeClipStopper === stopperRef.current) {
+        activeClipStopper = null
+      }
+    }
+  }, [item.questionId])
+
+  const handleToggleClip = (): void => {
+    if (!item.audioUrl) return
+
+    if (clipPlaying) {
+      stopAudio()
+      return
+    }
+
+    if (activeClipStopper && activeClipStopper !== stopperRef.current) {
+      activeClipStopper()
+    }
+
+    setClipError(null)
+    let audio = audioRef.current
+    if (!audio || audio.src !== item.audioUrl) {
+      audio?.pause()
+      audio = new Audio(item.audioUrl)
+      audioRef.current = audio
+    }
+
+    const startSec = Math.max(0, (item.audioStartMs ?? 0) / 1000)
+    const endSec =
+      item.audioEndMs != null && item.audioEndMs > (item.audioStartMs ?? 0)
+        ? item.audioEndMs / 1000
+        : null
+
+    const stopThis = (): void => {
+      audio?.pause()
+      setClipPlaying(false)
+      if (activeClipStopper === stopThis) activeClipStopper = null
+    }
+    stopperRef.current = stopThis
+    activeClipStopper = stopThis
+
+    audio.ontimeupdate = () => {
+      if (endSec !== null && audio && audio.currentTime >= endSec) {
+        stopThis()
+      }
+    }
+    audio.onended = () => {
+      stopThis()
+    }
+    audio.onerror = () => {
+      stopThis()
+      setClipError('原音片段读取失败，请检查音频素材')
+      toast.error('原音片段播放失败，请检查音频文件')
+    }
+
+    const playFromStart = (): void => {
+      if (!audio) return
+      try {
+        if (Math.abs(audio.currentTime - startSec) > 0.3 || (endSec !== null && audio.currentTime >= endSec)) {
+          audio.currentTime = startSec
+        }
+      } catch {
+        // 某些解码器在 metadata 未就绪时拒绝 seek，待 loadedmetadata 兜底
+      }
+      void audio
+        .play()
+        .then(() => {
+          setClipPlaying(true)
+        })
+        .catch(() => {
+          stopThis()
+          setClipError('无法播放原音片段，请稍后重试')
+        })
+    }
+
+    if (audio.readyState >= 1) {
+      playFromStart()
+    } else {
+      audio.onloadedmetadata = () => {
+        if (audio) audio.onloadedmetadata = null
+        playFromStart()
+      }
+      audio.load()
+    }
+  }
 
   const meta = deriveWrongItemMeta(item)
   const customTags = item.tags.filter((t) => !PRESET_TAGS.includes(t))
@@ -100,6 +221,11 @@ export function WrongItemCard({
     const next = noteDraft.trim()
     if (next !== (item.note ?? '')) update({ note: next === '' ? null : next })
   }
+
+  const clipRangeLabel =
+    item.audioStartMs != null && item.audioEndMs != null && item.audioEndMs > item.audioStartMs
+      ? `${formatClock(item.audioStartMs)}–${formatClock(item.audioEndMs)}`
+      : null
 
   // 已掌握默认折叠：只显示一行摘要，点击展开
   if (!expanded) {
@@ -175,7 +301,21 @@ export function WrongItemCard({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {item.audioUrl && (
+            <Button
+              size="xs"
+              variant={clipPlaying ? 'primary' : 'outline'}
+              leftIcon={clipPlaying ? <PauseIcon size="xs" /> : <PlayIcon size="xs" />}
+              onClick={handleToggleClip}
+              title={clipRangeLabel ? `原音区间 ${clipRangeLabel}` : '播放所属原音'}
+            >
+              <span>{clipPlaying ? '暂停原音' : '复听原音'}</span>
+              {clipRangeLabel && (
+                <span className="tnum ml-1 font-mono text-micro opacity-80">{clipRangeLabel}</span>
+              )}
+            </Button>
+          )}
           {collapsible && (
             <IconButton size="sm" label="收起卡片" onClick={onToggle}>
               <ChevronDownIcon size="sm" />
@@ -193,6 +333,13 @@ export function WrongItemCard({
 
       {/* 第 2 层：主阅读区（出版物级英文排版：题干 > 选项） */}
       <div className="border-b border-line px-4 py-4">
+        {clipError && (
+          <p className="mb-3 flex items-center gap-1.5 rounded-ctl border border-warn/40 bg-warn-soft/30 px-3 py-1.5 text-caption text-warn">
+            <VolumeIcon size="xs" />
+            <span>{clipError}</span>
+          </p>
+        )}
+
         {item.stem ? (
           <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
             <LookupableText text={item.stem} questionId={item.questionId} clickLookup />
@@ -206,6 +353,11 @@ export function WrongItemCard({
         <ul className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
           {item.options.map((o) => {
             const isAnswer = showAnswer && o.label === item.answerLabel
+            const isLastWrong =
+              showAnswer &&
+              Boolean(item.lastSelectedLabel) &&
+              o.label === item.lastSelectedLabel &&
+              o.label !== item.answerLabel
             return (
               <li
                 key={o.label}
@@ -213,7 +365,9 @@ export function WrongItemCard({
                   'flex items-start gap-2.5 rounded-ctl border px-3 py-2',
                   isAnswer
                     ? 'border-ok/40 bg-ok-soft text-ok'
-                    : 'border-line bg-surface-sunken/50 text-ink-2'
+                    : isLastWrong
+                      ? 'border-bad/40 bg-bad-soft text-bad'
+                      : 'border-line bg-surface-sunken/50 text-ink-2'
                 )}
               >
                 <span
@@ -221,7 +375,9 @@ export function WrongItemCard({
                     'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border font-mono text-micro font-semibold',
                     isAnswer
                       ? 'border-ok bg-ok text-ok-ink'
-                      : 'border-line-strong bg-surface text-ink-2'
+                      : isLastWrong
+                        ? 'border-bad bg-bad text-bad-ink'
+                        : 'border-line-strong bg-surface text-ink-2'
                   )}
                 >
                   {isAnswer ? <CheckIcon size="xs" /> : o.label}
@@ -232,7 +388,7 @@ export function WrongItemCard({
                   clickLookup
                   className={cn(
                     'min-w-0 flex-1 text-reading leading-[1.68]',
-                    isAnswer ? 'font-medium text-ok' : 'text-ink-2'
+                    isAnswer ? 'font-medium text-ok' : isLastWrong ? 'font-medium text-bad' : 'text-ink-2'
                   )}
                 />
               </li>
@@ -241,40 +397,55 @@ export function WrongItemCard({
         </ul>
       </div>
 
-      {/* 第 3 层：答案对比与出处定位条 */}
+      {/* 第 3 层：答案对比与解析条 */}
       <div className="border-b border-line bg-surface-sunken/40 px-4 py-3">
         {showAnswer ? (
-          <div className="rise-subtle flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-              <div className="flex items-center gap-2">
-                <span className="text-caption text-ink-3">正确答案</span>
-                <Badge tone="ok" className="gap-1 font-mono">
-                  <CheckIcon size="xs" />
-                  {item.answerLabel}
-                </Badge>
+          <div className="rise-subtle space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                {item.lastSelectedLabel && (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <span className="text-caption text-ink-3">上次误选</span>
+                      <Badge tone="bad" className="font-mono">
+                        {item.lastSelectedLabel}
+                      </Badge>
+                    </div>
+                    <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+                  </>
+                )}
+                <div className="flex items-center gap-2">
+                  <span className="text-caption text-ink-3">正确答案</span>
+                  <Badge tone="ok" className="gap-1 font-mono">
+                    <CheckIcon size="xs" />
+                    {item.answerLabel}
+                  </Badge>
+                </div>
+                <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+                <div className="text-caption text-ink-3">
+                  出处定位：<span className="text-ink-2">{item.paperTitle}</span> · Section{' '}
+                  {item.section} · 第 {item.qNo} 题
+                </div>
               </div>
-              <div className="h-3.5 w-px bg-line" aria-hidden="true" />
-              <div className="flex flex-wrap items-center gap-2 text-caption text-ink-3">
-                <span>历史错题记录：</span>
-                <span className="tnum font-mono text-ink-2">
-                  累计错 {item.wrongCount} 次（列表未保存历史错选字母）
-                </span>
-              </div>
-              <div className="h-3.5 w-px bg-line" aria-hidden="true" />
-              <div className="text-caption text-ink-3">
-                出处定位：<span className="text-ink-2">{item.paperTitle}</span> · Section{' '}
-                {item.section} · 第 {item.qNo} 题
-              </div>
+
+              <Button size="xs" variant="ghost" onClick={() => setShowAnswer(false)}>
+                收起答案
+              </Button>
             </div>
 
-            <Button size="xs" variant="ghost" onClick={() => setShowAnswer(false)}>
-              收起答案
-            </Button>
+            {item.explanation && (
+              <div className="rounded-ctl border border-line bg-surface px-3.5 py-2.5">
+                <div className="mb-1 text-micro font-semibold tracking-wider text-ink-3 uppercase">
+                  参考解析
+                </div>
+                <MarkdownView text={item.explanation} />
+              </div>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Button size="sm" variant="outline" onClick={() => setShowAnswer(true)}>
-              显示答案与出处
+              显示答案与解析
             </Button>
             <span className="tnum text-caption text-ink-3">
               默认隐藏正确答案以防剧透 · 累计错 {item.wrongCount} 次

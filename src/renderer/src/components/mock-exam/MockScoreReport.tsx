@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { EChartsOption } from 'echarts'
 import type { MockScoreReportData } from '@shared/types/domain'
 import { call, isMissingApiKey } from '../../lib/ipc'
@@ -53,6 +53,14 @@ export default function MockScoreReport({
   const [selfTranslation, setSelfTranslation] = useState<number>(report.translationScore ?? 56.8)
   const [savingSelf, setSavingSelf] = useState(false)
 
+  useEffect(() => {
+    if (report.writingScore !== null) setSelfWriting(report.writingScore)
+  }, [report.writingScore])
+
+  useEffect(() => {
+    if (report.translationScore !== null) setSelfTranslation(report.translationScore)
+  }, [report.translationScore])
+
   const themeVersion = useThemeScopeVersion()
   const palette = useMemo(() => chartPalette(), [themeVersion])
 
@@ -105,6 +113,16 @@ export default function MockScoreReport({
       toast.success('AI 写译精批与 710 总分合成完成！')
     } catch (e) {
       setAiError(e instanceof Error ? e.message : String(e))
+      // 写作与翻译为串行批改，若翻译阶段中途报错，尝试拉取最新成绩单以展示已落库的写作批改结果
+      try {
+        const partial = await call(() => window.api.mock.getResult(report.sessionId))
+        onUpdateReport(partial)
+        if (partial.writingFeedback || partial.translationFeedback) {
+          setShowWtFeedback(true)
+        }
+      } catch {
+        // 忽略兜底拉取失败
+      }
     } finally {
       setAiGrading(false)
     }

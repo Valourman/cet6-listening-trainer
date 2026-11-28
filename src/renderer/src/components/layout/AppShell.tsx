@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { Fragment, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '../../lib/cn'
 import { Button, IconButton, Kbd, Tooltip } from '../ui'
 import {
@@ -15,6 +15,7 @@ export interface AppShellTab<T extends string = string> {
   id: T
   label: string
   shortcut?: string
+  group?: string
   icon?: ReactNode
 }
 
@@ -73,6 +74,12 @@ export interface AppShellProps<T extends string = string> {
   onOpenSettings: () => void
   onOpenCommandPalette?: () => void
   onOpenShortcuts?: () => void
+  /** 全局命令面板打开态，用于顶栏搜索按钮激活反馈 */
+  commandOpen?: boolean
+  /** 快捷键指南弹窗打开态，用于顶栏帮助图标激活反馈 */
+  shortcutsOpen?: boolean
+  /** 模型与设置弹窗打开态，用于顶栏设置按钮激活反馈 */
+  settingsOpen?: boolean
   sidebarCollapsed?: boolean
   onToggleSidebar?: () => void
   /** 顶栏主题速选插槽 */
@@ -92,6 +99,9 @@ export function AppShell<T extends string = string>({
   onOpenSettings,
   onOpenCommandPalette,
   onOpenShortcuts,
+  commandOpen = false,
+  shortcutsOpen = false,
+  settingsOpen = false,
   sidebarCollapsed = false,
   onToggleSidebar,
   themeSwitcher,
@@ -117,10 +127,11 @@ export function AppShell<T extends string = string>({
                 <IconButton
                   {...triggerProps}
                   label={sidebarCollapsed ? '展开侧边导航' : '折叠侧边导航'}
+                  active={sidebarCollapsed}
                   aria-expanded={!sidebarCollapsed}
                   size="sm"
                   onClick={onToggleSidebar}
-                  className="app-no-drag shrink-0"
+                  className="app-no-drag min-h-8 min-w-8 shrink-0"
                 >
                   <SidebarToggleIcon size="sm" />
                 </IconButton>
@@ -153,11 +164,35 @@ export function AppShell<T extends string = string>({
               type="button"
               onClick={onOpenCommandPalette}
               aria-label="打开全局命令面板 (Ctrl+K)"
-              className="flex min-h-8 items-center gap-2 rounded-ctl border border-line bg-surface-sunken px-2.5 text-fine text-ink-2 transition-colors hover:border-line-strong hover:text-ink"
+              aria-expanded={commandOpen}
+              aria-pressed={commandOpen}
+              className={cn(
+                'group app-no-drag flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-ctl border px-2.5 text-fine font-medium',
+                'transition-[transform,color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)]',
+                'motion-safe:active:scale-[0.97]',
+                commandOpen
+                  ? 'border-accent/55 bg-accent-soft text-accent shadow-sm'
+                  : 'border-line-strong/55 bg-surface-sunken/85 text-ink-2 shadow-sm hover:border-accent/50 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
+              )}
             >
-              <SearchIcon size="sm" className="text-ink-3" />
+              <SearchIcon
+                size="sm"
+                className={cn(
+                  'transition-colors duration-150',
+                  commandOpen ? 'text-accent' : 'text-ink-3 group-hover:text-accent'
+                )}
+              />
               <span className="hidden sm:inline">搜索 / 跳转</span>
-              <Kbd className="hidden md:inline-flex">Ctrl K</Kbd>
+              <Kbd
+                className={cn(
+                  'hidden transition-colors duration-150 md:inline-flex',
+                  commandOpen
+                    ? 'border-accent/45 bg-surface text-accent'
+                    : 'group-hover:border-accent/45 group-hover:bg-surface group-hover:text-accent'
+                )}
+              >
+                Ctrl K
+              </Kbd>
             </button>
           )}
 
@@ -169,9 +204,11 @@ export function AppShell<T extends string = string>({
                 <IconButton
                   {...triggerProps}
                   label="键盘快捷键指南"
+                  active={shortcutsOpen}
+                  aria-expanded={shortcutsOpen}
                   size="sm"
                   onClick={onOpenShortcuts}
-                  className="min-h-8 min-w-8"
+                  className="app-no-drag min-h-8 min-w-8"
                 >
                   <HelpCircleIcon size="sm" />
                 </IconButton>
@@ -186,7 +223,13 @@ export function AppShell<T extends string = string>({
             size="sm"
             leftIcon={<SettingsIcon size="sm" />}
             onClick={onOpenSettings}
-            className="min-h-8"
+            aria-expanded={settingsOpen}
+            aria-pressed={settingsOpen}
+            className={cn(
+              'app-no-drag min-h-8',
+              settingsOpen &&
+                'border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/70 hover:bg-accent-soft hover:text-accent'
+            )}
           >
             模型与设置
           </Button>
@@ -201,21 +244,22 @@ export function AppShell<T extends string = string>({
             sidebarCollapsed ? 'w-16 px-2' : 'w-48 px-2.5 min-[1280px]:w-56'
           )}
         >
-          <nav className="flex flex-col gap-1" aria-label="主导航">
-            {tabs.map((item) => {
+          <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" aria-label="主导航">
+            {tabs.map((item, idx) => {
               const isSelected = active === item.id
+              const prevGroup = idx > 0 ? tabs[idx - 1].group : undefined
+              const isGroupStart = Boolean(item.group && item.group !== prevGroup)
+
               const renderNavButton = (
-                triggerProps?: ButtonHTMLAttributes<HTMLButtonElement>,
-                itemKey?: T
+                triggerProps?: ButtonHTMLAttributes<HTMLButtonElement>
               ): React.JSX.Element => (
                 <button
-                  key={itemKey}
                   type="button"
                   onClick={() => onTabChange(item.id)}
                   aria-current={isSelected ? 'page' : undefined}
                   aria-label={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'group relative flex min-h-9 w-full items-center rounded-ctl text-fine transition-[transform,color,background-color] duration-150 motion-safe:active:scale-[0.985]',
+                    'group relative flex min-h-9 w-full cursor-pointer items-center rounded-ctl text-fine transition-[transform,color,background-color] duration-150 motion-safe:active:scale-[0.985]',
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-2.5 px-3',
                     isSelected
                       ? 'bg-accent-soft font-medium text-accent'
@@ -256,18 +300,44 @@ export function AppShell<T extends string = string>({
                 </button>
               )
 
+              const groupHeader = isGroupStart ? (
+                sidebarCollapsed ? (
+                  idx > 0 ? (
+                    <div role="separator" className="my-1.5 border-t border-line" />
+                  ) : null
+                ) : (
+                  <div
+                    role="presentation"
+                    className={cn(
+                      'select-none px-3 pb-1 text-[11px] font-medium tracking-wider text-ink-4',
+                      idx === 0 ? 'pt-0.5' : 'pt-3'
+                    )}
+                  >
+                    {item.group}
+                  </div>
+                )
+              ) : null
+
               if (sidebarCollapsed) {
                 const tipText = item.shortcut
                   ? `${item.label} (Ctrl+${item.shortcut})`
                   : item.label
                 return (
-                  <Tooltip key={item.id} content={tipText} placement="bottom-start">
-                    {(triggerProps) => renderNavButton(triggerProps)}
-                  </Tooltip>
+                  <Fragment key={item.id}>
+                    {groupHeader}
+                    <Tooltip content={tipText} placement="bottom-start">
+                      {(triggerProps) => renderNavButton(triggerProps)}
+                    </Tooltip>
+                  </Fragment>
                 )
               }
 
-              return renderNavButton(undefined, item.id)
+              return (
+                <Fragment key={item.id}>
+                  {groupHeader}
+                  {renderNavButton()}
+                </Fragment>
+              )
             })}
           </nav>
 

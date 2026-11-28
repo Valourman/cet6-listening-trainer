@@ -53,6 +53,7 @@ export {
   type DialogProps,
   type PopoverProps,
   type PopoverTriggerProps,
+  type PopoverTriggerState,
   type PopoverPlacement,
   type TooltipProps,
   type ToastTone,

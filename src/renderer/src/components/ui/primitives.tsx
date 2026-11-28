@@ -51,11 +51,24 @@ function resolveClassConflicts(defaults: string, override?: string): string {
   const hasP = overrideTokens.some((t) => /^p-/.test(t))
   const hasGap = overrideTokens.some((t) => /^gap-/.test(t))
   const hasTextSize = overrideTokens.some((t) => TEXT_SIZE_TOKENS.has(t))
+  const hasTextColor = overrideTokens.some(
+    (t) =>
+      !TEXT_SIZE_TOKENS.has(t) &&
+      /^text-(?:ink|accent|ok|warn|bad|current|transparent)/.test(t)
+  )
+  const hasHoverText = overrideTokens.some((t) => /^hover:text-/.test(t))
+  const hasActiveText = overrideTokens.some((t) => /^active:text-/.test(t))
   const hasBg = overrideTokens.some((t) => /^bg-/.test(t))
+  const hasHoverBg = overrideTokens.some((t) => /^hover:bg-/.test(t))
+  const hasActiveBg = overrideTokens.some((t) => /^active:bg-/.test(t))
   const hasBorderColor = overrideTokens.some((t) =>
     /^border-(?:line|accent|ok|warn|bad|transparent|current)/.test(t)
   )
+  const hasHoverBorder = overrideTokens.some((t) => /^hover:border-/.test(t))
+  const hasActiveBorder = overrideTokens.some((t) => /^active:border-/.test(t))
   const hasShadow = overrideTokens.some((t) => /^shadow-/.test(t))
+  const hasHoverShadow = overrideTokens.some((t) => /^hover:shadow-/.test(t))
+  const hasActiveShadow = overrideTokens.some((t) => /^active:shadow-/.test(t))
 
   const filteredDefaults = defaults
     .split(/\s+/)
@@ -67,9 +80,26 @@ function resolveClassConflicts(defaults: string, override?: string): string {
       if (hasP && /^p(?:x|y)?-/.test(tok)) return false
       if (hasGap && /^gap-/.test(tok)) return false
       if (hasTextSize && TEXT_SIZE_TOKENS.has(tok)) return false
+      if (
+        hasTextColor &&
+        !TEXT_SIZE_TOKENS.has(tok) &&
+        /^text-(?:ink|accent|ok|warn|bad|current|transparent)/.test(tok)
+      ) {
+        return false
+      }
+      if (hasHoverText && /^hover:text-/.test(tok)) return false
+      if (hasActiveText && /^active:text-/.test(tok)) return false
       if (hasBg && /^bg-/.test(tok)) return false
-      if (hasBorderColor && /^border-(?:line|accent|ok|warn|bad)/.test(tok)) return false
+      if (hasHoverBg && /^hover:bg-/.test(tok)) return false
+      if (hasActiveBg && /^active:bg-/.test(tok)) return false
+      if (hasBorderColor && /^border-(?:line|accent|ok|warn|bad|transparent|current)/.test(tok)) {
+        return false
+      }
+      if (hasHoverBorder && /^hover:border-/.test(tok)) return false
+      if (hasActiveBorder && /^active:border-/.test(tok)) return false
       if (hasShadow && /^shadow-/.test(tok)) return false
+      if (hasHoverShadow && /^hover:shadow-/.test(tok)) return false
+      if (hasActiveShadow && /^active:shadow-/.test(tok)) return false
       return true
     })
     .join(' ')
@@ -85,11 +115,16 @@ export type ButtonVariant = 'primary' | 'subtle' | 'ghost' | 'danger' | 'outline
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
-  primary: 'bg-accent text-accent-ink hover:bg-accent-hover active:bg-accent-hover',
-  subtle: 'bg-surface-sunken text-ink hover:bg-line active:bg-line',
-  ghost: 'text-ink-2 hover:bg-surface-sunken hover:text-ink active:bg-line/70',
-  outline: 'border border-line-strong bg-surface text-ink hover:bg-surface-sunken active:bg-line/60',
-  danger: 'bg-bad-soft text-bad hover:bg-bad hover:text-bad-ink active:bg-bad'
+  primary:
+    'border border-transparent bg-accent text-accent-ink shadow-sm hover:bg-accent-hover hover:shadow-md active:bg-accent-hover active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.18)]',
+  subtle:
+    'border border-transparent bg-surface-sunken text-ink hover:border-line hover:bg-line/70 active:border-line-strong/60 active:bg-line active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]',
+  ghost:
+    'border border-transparent text-ink-2 hover:border-accent/45 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]',
+  outline:
+    'border border-line-strong/80 bg-surface text-ink shadow-sm hover:border-accent/50 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]',
+  danger:
+    'border border-transparent bg-bad-soft text-bad hover:border-bad/30 hover:bg-bad hover:text-bad-ink active:bg-bad active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.15)]'
 }
 
 const BUTTON_SIZE: Record<ButtonSize, string> = {
@@ -122,9 +157,9 @@ export function Button({
   ...rest
 }: ButtonProps): React.JSX.Element {
   const base = cn(
-    'inline-flex min-h-6 min-w-6 select-none items-center justify-center rounded-ctl font-medium',
+    'inline-flex min-h-6 min-w-6 cursor-pointer select-none items-center justify-center rounded-ctl font-medium',
     'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
-    'motion-safe:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+    'motion-safe:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 disabled:shadow-none',
     BUTTON_VARIANT[variant],
     BUTTON_SIZE[size]
   )
@@ -175,17 +210,17 @@ export function IconButton({
   ...rest
 }: IconButtonProps): React.JSX.Element {
   const baseVariant = active
-    ? 'border border-accent/30 bg-accent-soft text-accent'
+    ? 'border border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/75 hover:bg-accent-soft active:border-accent active:bg-accent-soft active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
     : variant === 'outline'
-      ? 'border border-line-strong bg-surface text-ink-2 hover:bg-surface-sunken hover:text-ink'
+      ? 'border border-line-strong/80 bg-surface text-ink-2 shadow-sm hover:border-accent/50 hover:bg-accent-soft/75 hover:text-accent active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
       : variant === 'subtle'
-        ? 'bg-surface-sunken text-ink-2 hover:bg-line hover:text-ink'
-        : 'text-ink-2 hover:bg-surface-sunken hover:text-ink'
+        ? 'border border-transparent bg-surface-sunken text-ink-2 hover:border-line hover:bg-line/70 hover:text-ink active:border-line-strong/60 active:bg-line active:text-ink active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]'
+        : 'border border-transparent text-ink-2 hover:border-accent/45 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
 
   const base = cn(
-    'inline-flex min-h-6 min-w-6 select-none items-center justify-center rounded-ctl',
+    'inline-flex min-h-6 min-w-6 cursor-pointer select-none items-center justify-center rounded-ctl',
     'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
-    'motion-safe:active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100',
+    'motion-safe:active:scale-[0.94] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 disabled:shadow-none',
     ICON_BUTTON_SIZE[size],
     baseVariant
   )

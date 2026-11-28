@@ -46,7 +46,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render(): ReactNode {
     if (this.state.error) {
-      const { onGoHome, homeLabel = '返回真题库' } = this.props
+      const { onGoHome, homeLabel = '返回听力真题' } = this.props
       return (
         <Surface elevation="raised" padding="lg" className="mx-auto my-6 max-w-2xl border-bad/35">
           <div className="flex items-start gap-3">

@@ -514,14 +514,27 @@ describe('StatsRepository 补充（独立辅助库）', () => {
 
   it('空库返回结构完整的零值', () => {
     reset()
-    expect(auxStats.overview('all')).toEqual({
+    expect(auxStats.overview('all')).toMatchObject({
       totalAttempts: 0,
       totalStudyMs: 0,
       streakDays: 0,
       accuracyTrend: [],
       sectionAccuracy: [],
       typeAccuracy: [],
-      wrongByTag: []
+      wrongByTag: [],
+      overall: {
+        totalStudyMs: 0,
+        activeDays: 0,
+        streakDays: 0,
+        totalSessions: 0,
+        estimatedTotalScore: null,
+        measuredSubjects: 0,
+        dailyActivity: []
+      },
+      writingTranslation: { totalSubmissions: 0 },
+      reading: { totalAttempts: 0 },
+      mockExam: { totalSessions: 0 },
+      vocab: { personalTotal: 0, wordbookLearned: 0, reviewedInRange: 0 }
     })
   })
 

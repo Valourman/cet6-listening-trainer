@@ -16,6 +16,7 @@ import {
 import { Button, Divider, IconButton, Popover, Segmented, type SegmentedOption } from '../ui'
 import {
   CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   MinusIcon,
   MonitorIcon,
@@ -139,11 +140,11 @@ export function ThemeQuickSwitcher({
               }
               onClick={(e) => onSelectTheme(entry.id, e)}
               className={cn(
-                'group flex min-w-0 items-center gap-1.5 rounded-ctl border px-2 py-1.5 text-left transition-colors duration-150',
+                'group flex min-w-0 cursor-pointer items-center gap-1.5 rounded-ctl border px-2 py-1.5 text-left transition-[transform,color,background-color,border-color] duration-150 motion-safe:active:scale-[0.97]',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40',
                 isActive
-                  ? 'border-accent/45 bg-accent-soft/75 text-ink'
-                  : 'border-line bg-surface hover:border-line-strong hover:bg-surface-sunken text-ink-2 hover:text-ink'
+                  ? 'border-accent/55 bg-accent-soft text-ink'
+                  : 'border-line bg-surface text-ink-2 hover:border-accent/45 hover:bg-accent-soft/55 hover:text-ink active:border-accent/65 active:bg-accent-soft'
               )}
             >
               <span aria-hidden="true" className="flex shrink-0 items-center -space-x-1">
@@ -191,15 +192,29 @@ export function ThemeQuickSwitcher({
     <Popover
       placement="bottom-end"
       className="w-72 p-3"
-      renderTrigger={(triggerProps) => (
+      renderTrigger={(triggerProps, { open }) => (
         <Button
           {...triggerProps}
-          variant="ghost"
+          variant="outline"
           size="sm"
           aria-label={`切换外观与主题，当前为${modeLabel}，主题 ${activeTheme.name}`}
           title={`外观与主题：${modeLabel} · ${activeTheme.name}`}
           leftIcon={renderModeIcon(themeMode)}
-          className="min-h-8 px-2.5"
+          rightIcon={
+            <ChevronDownIcon
+              size="xs"
+              className={cn(
+                'opacity-70 transition-transform duration-150 group-hover:opacity-100',
+                open && 'rotate-180 opacity-100'
+              )}
+            />
+          }
+          className={cn(
+            'group app-no-drag min-h-8 cursor-pointer px-2.5',
+            open
+              ? 'border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/70 hover:bg-accent-soft hover:text-accent'
+              : 'border-line-strong/55 bg-surface-sunken/70 text-ink shadow-sm hover:border-accent/50 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
+          )}
         >
           <span className="hidden min-[1140px]:inline">{triggerShortLabel}</span>
         </Button>
@@ -259,7 +274,7 @@ export function ThemeQuickSwitcher({
                 type="button"
                 title="点击重置阅读字号为 100%"
                 onClick={() => onChangeReadingFontScale(DEFAULT_READING_FONT_SCALE)}
-                className="tnum min-w-11 rounded-xs px-1 py-0.5 text-center font-mono text-caption font-medium text-ink transition-colors hover:bg-surface"
+                className="tnum min-w-11 cursor-pointer rounded-xs px-1 py-0.5 text-center font-mono text-caption font-medium text-ink transition-colors hover:bg-accent-soft/75 hover:text-accent active:bg-accent-soft"
               >
                 {readingFontScale}%
               </button>

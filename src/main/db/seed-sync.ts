@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import Database from 'better-sqlite3'
 
@@ -492,9 +493,13 @@ interface ReadingBankFile {
   }>
 }
 
+const READING_SYNC_VERSION = 'v2'
+
 /**
  * 从随包分发的 resources/reading-bank.json 幂等增量同步四六级阅读真题库。
- * 绝不覆盖用户已有的 reading_attempts 与答题记录。
+ * 对已存在套卷按唯一键原位 UPDATE 篇章与题目内容（严禁 DELETE 重建，保持
+ * paper_id / passage_id / question_id 稳定不变），绝不破坏用户已有的
+ * reading_attempts / reading_attempt_answers / reading_wrong_book / mock_exam_sessions 数据。
  */
 export function syncReadingFromBank(
   targetDb: Database.Database,
@@ -504,8 +509,9 @@ export function syncReadingFromBank(
     return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: false }
   }
 
-  const st = statSync(readingBankPath)
-  const signature = `${st.size}:${Math.trunc(st.mtimeMs)}`
+  const rawBuf = readFileSync(readingBankPath)
+  const contentHash = createHash('sha256').update(rawBuf).digest('hex')
+  const signature = `${READING_SYNC_VERSION}:${contentHash}`
 
   const prevRow = targetDb
     .prepare(`SELECT value FROM settings WHERE key = ?`)
@@ -515,7 +521,7 @@ export function syncReadingFromBank(
     return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: true }
   }
 
-  const parsed = JSON.parse(readFileSync(readingBankPath, 'utf8')) as ReadingBankFile
+  const parsed = JSON.parse(rawBuf.toString('utf8')) as ReadingBankFile
   const papers = parsed.papers ?? []
   if (papers.length === 0) {
     return { addedPapers: 0, updatedQuestions: 0, skippedBySignature: false }
@@ -528,21 +534,45 @@ export function syncReadingFromBank(
     `INSERT INTO reading_papers (level, year, month, set_no, title, question_count, imported_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   )
+  const updatePaper = targetDb.prepare(
+    `UPDATE reading_papers
+        SET title = ?,
+            question_count = ?
+      WHERE id = ?`
+  )
+  const findPassage = targetDb.prepare<[number, string], { id: number }>(
+    `SELECT id FROM reading_passages WHERE paper_id = ? AND section_code = ?`
+  )
   const insertPassage = targetDb.prepare(
     `INSERT INTO reading_passages (paper_id, section_code, passage_type, title, paragraphs_json, word_bank_json)
      VALUES (?, ?, ?, ?, ?, ?)`
+  )
+  const updatePassage = targetDb.prepare(
+    `UPDATE reading_passages
+        SET passage_type = ?,
+            title = ?,
+            paragraphs_json = ?,
+            word_bank_json = ?
+      WHERE id = ?`
+  )
+  const findQuestion = targetDb.prepare<[number, number], { id: number }>(
+    `SELECT id FROM reading_questions WHERE paper_id = ? AND q_no = ?`
   )
   const insertQuestion = targetDb.prepare(
     `INSERT INTO reading_questions
        (paper_id, passage_id, q_no, stem, stem_zh, options_json, answer_label, locate_para, explanation)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-  const updateQuestionFill = targetDb.prepare(
+  const updateQuestionInPlace = targetDb.prepare(
     `UPDATE reading_questions
-        SET stem_zh = COALESCE(NULLIF(stem_zh, ''), ?),
-            locate_para = COALESCE(NULLIF(locate_para, ''), ?),
-            explanation = COALESCE(NULLIF(explanation, ''), ?)
-      WHERE paper_id = ? AND q_no = ?`
+        SET passage_id = ?,
+            stem = ?,
+            stem_zh = ?,
+            options_json = ?,
+            answer_label = ?,
+            locate_para = ?,
+            explanation = ?
+      WHERE id = ?`
   )
 
   let addedPapers = 0
@@ -551,9 +581,9 @@ export function syncReadingFromBank(
 
   const tx = targetDb.transaction(() => {
     for (const p of papers) {
+      const totalQs = p.passages.reduce((sum, sec) => sum + sec.questions.length, 0)
       const existing = findPaper.get(p.year, p.month, p.setNo, p.level)
       if (!existing) {
-        const totalQs = p.passages.reduce((sum, sec) => sum + sec.questions.length, 0)
         const pInfo = insertPaper.run(
           p.level,
           p.year,
@@ -592,17 +622,64 @@ export function syncReadingFromBank(
           }
         }
       } else {
-        // 已存在套卷仅无损补空解释/译文/定位段
+        // 已存在套卷原位 UPDATE 篇章与题目，保持主键 ID 稳定不触发任何级联删除
+        updatePaper.run(p.title, totalQs, existing.id)
+
         for (const sec of p.passages) {
-          for (const q of sec.questions) {
-            const res = updateQuestionFill.run(
-              q.stemZh ?? null,
-              q.locatePara ?? null,
-              q.explanation ?? null,
-              existing.id,
-              q.qNo
+          const paragraphsJson = JSON.stringify(sec.paragraphs)
+          const wordBankJson = sec.wordBank ? JSON.stringify(sec.wordBank) : null
+          const existingPassage = findPassage.get(existing.id, sec.sectionCode)
+          let passageId: number
+          if (existingPassage) {
+            passageId = existingPassage.id
+            updatePassage.run(
+              sec.passageType,
+              sec.title ?? null,
+              paragraphsJson,
+              wordBankJson,
+              passageId
             )
-            if (res.changes > 0) updatedQuestions += res.changes
+          } else {
+            const secInfo = insertPassage.run(
+              existing.id,
+              sec.sectionCode,
+              sec.passageType,
+              sec.title ?? null,
+              paragraphsJson,
+              wordBankJson
+            )
+            passageId = Number(secInfo.lastInsertRowid)
+          }
+
+          for (const q of sec.questions) {
+            const optionsJson = q.options ? JSON.stringify(q.options) : null
+            const existingQuestion = findQuestion.get(existing.id, q.qNo)
+            if (existingQuestion) {
+              const res = updateQuestionInPlace.run(
+                passageId,
+                q.stem ?? '',
+                q.stemZh ?? null,
+                optionsJson,
+                q.answerLabel,
+                q.locatePara ?? null,
+                q.explanation ?? null,
+                existingQuestion.id
+              )
+              if (res.changes > 0) updatedQuestions += res.changes
+            } else {
+              insertQuestion.run(
+                existing.id,
+                passageId,
+                q.qNo,
+                q.stem ?? '',
+                q.stemZh ?? null,
+                optionsJson,
+                q.answerLabel,
+                q.locatePara ?? null,
+                q.explanation ?? null
+              )
+              updatedQuestions += 1
+            }
           }
         }
       }

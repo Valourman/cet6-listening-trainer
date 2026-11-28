@@ -15,6 +15,21 @@ let dictCache: CoreDictData | null = null
 
 function resolveResourceCandidates(filename: string): string[] {
   const candidates: string[] = []
+  let isPackaged = false
+  try {
+    isPackaged = Boolean(app?.isPackaged)
+  } catch {
+    isPackaged = false
+  }
+
+  if (isPackaged) {
+    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+      // 打包后 extraResources 落在 process.resourcesPath/resources 下，优先于 cwd 避免误读开发机资源
+      candidates.push(join(process.resourcesPath, 'resources', filename))
+    }
+    return candidates
+  }
+
   try {
     if (app?.getAppPath) {
       candidates.push(join(app.getAppPath(), 'resources', filename))
@@ -24,7 +39,6 @@ function resolveResourceCandidates(filename: string): string[] {
   }
   candidates.push(join(process.cwd(), 'resources', filename))
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    // 打包后 extraResources 落在 process.resourcesPath/resources 下
     candidates.push(join(process.resourcesPath, 'resources', filename))
   }
   candidates.push(

@@ -11,6 +11,7 @@ import {
   Surface,
   type SegmentedOption
 } from '../ui'
+import { AutoPronounceToggle } from './PronounceControls'
 
 interface WordbookDashboardProps {
   books: WordbookSummary[]
@@ -71,6 +72,7 @@ export default function WordbookDashboard({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+            <AutoPronounceToggle />
             <span className="whitespace-nowrap text-caption font-medium text-ink-2">每日新词目标</span>
             <Segmented
               aria-label="每日新词目标"

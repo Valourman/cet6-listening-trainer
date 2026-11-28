@@ -7,6 +7,7 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { speakUSWord } from '../../lib/pronounce'
 import {
   Badge,
   BookOpenIcon,
@@ -114,13 +115,7 @@ export default function OptionVocabModal({
   }
 
   const handlePronounce = (word: string): void => {
-    try {
-      const u = new SpeechSynthesisUtterance(word)
-      u.lang = 'en-US'
-      window.speechSynthesis.speak(u)
-    } catch {
-      // ignore
-    }
+    speakUSWord(word)
   }
 
   const handleBatchAdd = async (): Promise<void> => {
@@ -293,7 +288,7 @@ export default function OptionVocabModal({
                         </span>
                       )}
                       <IconButton
-                        label={`朗读 ${item.word}`}
+                        label={`播放 ${item.word} 美式发音`}
                         size="sm"
                         onClick={() => handlePronounce(item.word)}
                       >

@@ -11,7 +11,26 @@
  *   [DB] database is locked
  */
 
-export type IpcErrorCode = 'NOT_FOUND' | 'VALIDATION' | 'CONFLICT' | 'DB' | 'UPSTREAM' | 'UNKNOWN'
+export type IpcErrorCode =
+  | 'NOT_FOUND'
+  | 'VALIDATION'
+  | 'CONFLICT'
+  | 'DB'
+  | 'UPSTREAM'
+  | 'UNKNOWN'
+  | 'NO_API_KEY'
+  | 'NOT_CONFIGURED'
+
+const KNOWN_IPC_ERROR_CODES = new Set<string>([
+  'NOT_FOUND',
+  'VALIDATION',
+  'CONFLICT',
+  'DB',
+  'UPSTREAM',
+  'UNKNOWN',
+  'NO_API_KEY',
+  'NOT_CONFIGURED'
+])
 
 export class IpcFailure extends Error {
   readonly code: IpcErrorCode
@@ -31,6 +50,11 @@ export function ipcFail(code: IpcErrorCode, message: string): never {
 function toFailure(error: unknown, fallback: IpcErrorCode): IpcFailure {
   if (error instanceof IpcFailure) return error
   const message = error instanceof Error ? error.message : String(error)
+  // 若底层服务已显式抛出合法的 `[CODE] message` 业务错误，保留原错误码，不再二次包裹为 fallback（如 [DB]）
+  const prefixed = /^\[([A-Z][A-Z0-9_]*)\]\s+([\s\S]*)$/.exec(message)
+  if (prefixed && KNOWN_IPC_ERROR_CODES.has(prefixed[1]!)) {
+    return new IpcFailure(prefixed[1] as IpcErrorCode, prefixed[2]!)
+  }
   return new IpcFailure(fallback, message)
 }
 

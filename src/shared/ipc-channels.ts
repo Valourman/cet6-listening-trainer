@@ -26,6 +26,12 @@ export const IPC = {
   WRONGBOOK_LIST: 'wrongbook:list',
   WRONGBOOK_UPDATE: 'wrongbook:update',
   WRONGBOOK_ADD_BATCH: 'wrongbook:add-batch',
+  WRONGBOOK_SUMMARY: 'wrongbook:summary',
+  WRONGBOOK_LIST_READING: 'wrongbook:list-reading',
+  WRONGBOOK_UPDATE_READING: 'wrongbook:update-reading',
+  WRONGBOOK_ADD_READING_BATCH: 'wrongbook:add-reading-batch',
+  WRONGBOOK_LIST_WT: 'wrongbook:list-wt',
+  WRONGBOOK_UPDATE_WT: 'wrongbook:update-wt',
 
   // ---- 生词本与词书 ----
   VOCAB_ADD: 'vocab:add',

@@ -106,7 +106,7 @@ function emptyDraft(): MockDraftPayload {
       listening: 0,
       reading_translation: 0
     },
-    listeningBufferRemainingSec: 120,
+    listeningBufferRemainingSec: 0,
     writingText: '',
     translationText: '',
     listeningAnswers: {},
@@ -352,13 +352,16 @@ export function createMockExamRepository(
         if (existing.status !== 'in_progress') {
           ipcFail('CONFLICT', '该模考会话已结束，无法恢复')
         }
-        const lpRow = db
-          .prepare<[number], { set_no: number }>(`SELECT set_no FROM papers WHERE id = ?`)
-          .get(existing.listening_paper_id)
-        const rpRow = db
-          .prepare<[number], { set_no: number }>(`SELECT set_no FROM reading_papers WHERE id = ?`)
-          .get(existing.reading_paper_id)
-        const shared = Boolean(lpRow && rpRow && lpRow.set_no !== rpRow.set_no)
+        let shared = false
+        if (existing.source_type === 'official') {
+          const lpRow = db
+            .prepare<[number], { set_no: number }>(`SELECT set_no FROM papers WHERE id = ?`)
+            .get(existing.listening_paper_id)
+          const rpRow = db
+            .prepare<[number], { set_no: number }>(`SELECT set_no FROM reading_papers WHERE id = ?`)
+            .get(existing.reading_paper_id)
+          shared = Boolean(lpRow && rpRow && lpRow.set_no !== rpRow.set_no)
+        }
         return buildPayloadFromSession(existing, shared)
       }
 
@@ -511,8 +514,11 @@ export function createMockExamRepository(
 
       const listenSubmitAnswers = listenQuestions.map((q) => {
         const raw = draft.listeningAnswers[q.id] ?? null
+        const upper = raw ? raw.trim().toUpperCase() : null
         const normalized =
-          raw === 'A' || raw === 'B' || raw === 'C' || raw === 'D' ? (raw as OptionLabel) : null
+          upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D'
+            ? (upper as OptionLabel)
+            : null
         return {
           questionId: q.id,
           selectedLabel: normalized,
@@ -616,6 +622,9 @@ export function createMockExamRepository(
         )
         for (const g of readGraded) {
           insertReadAns.run(readingAttemptId, g.questionId, g.selectedLabel, g.isCorrect ? 1 : 0)
+          if (!g.isCorrect && g.selectedLabel !== null) {
+            wrongBook.upsertReading(g.questionId, g.selectedLabel, finishedIso, 'mock')
+          }
         }
 
         // 3. 写入写作与翻译草稿记录

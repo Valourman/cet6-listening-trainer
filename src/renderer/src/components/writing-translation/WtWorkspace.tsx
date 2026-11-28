@@ -385,7 +385,7 @@ export default function WtWorkspace({
   }
 
   if (!setDetail) {
-    return <PageLoadingState title="正在加载写作与翻译真题工作台…" />
+    return <PageLoadingState title="正在加载写作翻译工作台…" />
   }
 
   return (
@@ -417,7 +417,7 @@ export default function WtWorkspace({
           <div className="flex flex-wrap items-center gap-2.5">
             {/* 写作 / 翻译切换 */}
             <Segmented
-              aria-label="写作与翻译题型切换"
+              aria-label="写作翻译题型切换"
               options={TASK_TYPE_OPTIONS}
               value={taskType}
               onChange={setTaskType}

@@ -202,7 +202,7 @@ export default function WritingTranslationPage({
   const baseHeader = (
     <PageHeader
       eyebrow="03 · WRITING & TRANSLATION"
-      title="写作与翻译"
+      title="写作翻译"
       description={
         sets
           ? `2016–2026 年共 ${sets.length} 套真题（CET-4 / CET-6） · 30 分钟考场计时 · 范文与逐句精析 · AI 批改`
@@ -217,7 +217,7 @@ export default function WritingTranslationPage({
       <div>
         {baseHeader}
         <PageErrorState
-          title="加载写作与翻译题库失败"
+          title="加载写作翻译题库失败"
           message={error}
           onRetry={() => void loadData()}
         />
@@ -229,7 +229,7 @@ export default function WritingTranslationPage({
     return (
       <div>
         {baseHeader}
-        <PageLoadingState title="正在加载 CET-4/6 写作与翻译真题库…" />
+        <PageLoadingState title="正在加载 CET-4/6 写作翻译真题…" />
       </div>
     )
   }
@@ -238,7 +238,7 @@ export default function WritingTranslationPage({
     <div>
       <PageHeader
         eyebrow="03 · WRITING & TRANSLATION"
-        title="写作与翻译"
+        title="写作翻译"
         description={`2016–2026 年共 ${sets.length} 套真题（CET-4 / CET-6） · 30 分钟考场计时 · 范文与逐句精析 · AI 批改`}
         actions={
           <div className="flex flex-wrap items-center gap-3">

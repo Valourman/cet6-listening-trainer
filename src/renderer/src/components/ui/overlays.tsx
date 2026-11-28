@@ -237,11 +237,18 @@ export type PopoverPlacement = 'bottom-start' | 'bottom' | 'bottom-end' | 'top'
 
 export interface PopoverTriggerProps {
   popoverTarget: string
+  'aria-expanded': boolean
+  'aria-haspopup': 'dialog'
+  'data-state': 'open' | 'closed'
   style: React.CSSProperties
 }
 
+export interface PopoverTriggerState {
+  open: boolean
+}
+
 export interface PopoverProps {
-  renderTrigger: (props: PopoverTriggerProps) => ReactNode
+  renderTrigger: (props: PopoverTriggerProps, state: PopoverTriggerState) => ReactNode
   children: ReactNode | ((helpers: { close: () => void }) => ReactNode)
   placement?: PopoverPlacement
   className?: string
@@ -261,6 +268,28 @@ export function Popover({
   const popoverId = `pop-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const anchorName = toCssAnchorIdent(rawId)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    const el = panelRef.current
+    if (!el) return
+
+    const syncOpenState = (e?: Event): void => {
+      const nextState = (e as { newState?: string } | undefined)?.newState
+      if (nextState === 'open' || nextState === 'closed') {
+        setOpen(nextState === 'open')
+        return
+      }
+      try {
+        setOpen(el.matches(':popover-open'))
+      } catch {
+        setOpen(false)
+      }
+    }
+
+    el.addEventListener('toggle', syncOpenState)
+    return () => el.removeEventListener('toggle', syncOpenState)
+  }, [])
 
   const close = useCallback(() => {
     const el = panelRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null
@@ -269,10 +298,16 @@ export function Popover({
 
   return (
     <>
-      {renderTrigger({
-        popoverTarget: popoverId,
-        style: { ['anchorName' as string]: anchorName }
-      })}
+      {renderTrigger(
+        {
+          popoverTarget: popoverId,
+          'aria-expanded': open,
+          'aria-haspopup': 'dialog',
+          'data-state': open ? 'open' : 'closed',
+          style: { ['anchorName' as string]: anchorName }
+        },
+        { open }
+      )}
       <div
         ref={panelRef}
         id={popoverId}

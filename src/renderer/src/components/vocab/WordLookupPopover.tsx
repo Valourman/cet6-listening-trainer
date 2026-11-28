@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { VocabLevel, VocabLookupResult } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
+import { speakUSWord } from '../../lib/pronounce'
 
 const LEVEL_LABELS: Record<VocabLevel, { text: string; tone: 'neutral' | 'brand' | 'warn' | 'ok' }> = {
   basic: { text: '基础', tone: 'neutral' },
@@ -164,13 +165,7 @@ export default function WordLookupPopover({
   }, [])
 
   const handlePronounce = (): void => {
-    try {
-      const u = new SpeechSynthesisUtterance(word)
-      u.lang = 'en-US'
-      window.speechSynthesis.speak(u)
-    } catch {
-      // 忽略语音不可用
-    }
+    speakUSWord(result?.word || word)
   }
 
   const handleAddToVocab = async (): Promise<void> => {
@@ -242,7 +237,7 @@ export default function WordLookupPopover({
               <strong lang="en" className="selectable font-display text-heading leading-none text-ink">
                 {result?.word || word}
               </strong>
-              <IconButton label="朗读发音" size="sm" onClick={handlePronounce}>
+              <IconButton label="播放美式发音" size="sm" onClick={handlePronounce}>
                 <VolumeIcon size="sm" />
               </IconButton>
               {result?.level && LEVEL_LABELS[result.level] && (

@@ -188,7 +188,7 @@ export default function TopicDrillPage({
   const pageHeader = (
     <PageHeader
       eyebrow="02 · TOPIC DRILL"
-      title="主题专项训练"
+      title="听力专项"
       description="从全题库按主题智能抽题，优先推送未练及薄弱题目，答错自动收入错题本"
       aside={totalTagged > 0 ? `共 ${totalTagged} 道已归类题目` : undefined}
     />

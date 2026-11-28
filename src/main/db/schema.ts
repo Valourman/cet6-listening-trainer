@@ -486,6 +486,45 @@ export const mockExamSessions = sqliteTable(
   (t) => [index('idx_mock_sessions_status_started').on(t.status, t.startedAt)]
 )
 
+/** 2.24 reading_wrong_book — 阅读错题本（与 reading_questions 1:1） */
+export const readingWrongBook = sqliteTable(
+  'reading_wrong_book',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    questionId: integer('question_id')
+      .notNull()
+      .unique()
+      .references(() => readingQuestions.id, { onDelete: 'cascade' }),
+    wrongCount: integer('wrong_count').notNull().default(1),
+    lastSelectedLabel: text('last_selected_label'),
+    lastWrongAt: text('last_wrong_at').notNull(),
+    source: text('source').notNull().default('reading'),
+    mastered: integer('mastered').notNull().default(0),
+    reviewCount: integer('review_count').notNull().default(0),
+    note: text('note'),
+    tags: text('tags'),
+    updatedAt: text('updated_at').notNull()
+  },
+  (t) => [index('idx_reading_wrongbook_view').on(t.mastered, t.lastWrongAt)]
+)
+
+/** 2.25 wt_review_book — 写作与翻译复盘状态（与 writing_translation_submissions 1:1） */
+export const wtReviewBook = sqliteTable(
+  'wt_review_book',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    submissionId: integer('submission_id')
+      .notNull()
+      .unique()
+      .references(() => writingTranslationSubmissions.id, { onDelete: 'cascade' }),
+    status: integer('status').notNull().default(0),
+    note: text('note'),
+    tags: text('tags'),
+    updatedAt: text('updated_at').notNull()
+  },
+  (t) => [index('idx_wt_review_book_status').on(t.status, t.updatedAt)]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -526,3 +565,7 @@ export type ReadingQuestionRecord = typeof readingQuestions.$inferSelect
 export type ReadingAttemptRecord = typeof readingAttempts.$inferSelect
 export type ReadingAttemptAnswerRecord = typeof readingAttemptAnswers.$inferSelect
 export type MockExamSessionRecord = typeof mockExamSessions.$inferSelect
+export type ReadingWrongBookEntry = typeof readingWrongBook.$inferSelect
+export type NewReadingWrongBookEntry = typeof readingWrongBook.$inferInsert
+export type WtReviewBookEntry = typeof wtReviewBook.$inferSelect
+export type NewWtReviewBookEntry = typeof wtReviewBook.$inferInsert

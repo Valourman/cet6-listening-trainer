@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WordbookWordCard } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
-import { Badge, Button, IconButton, Kbd, VolumeIcon } from '../ui'
-import { speakEnglishWord } from './speech'
+import { Badge, Button, Kbd } from '../ui'
+import { speakUSWord } from '../../lib/pronounce'
+import { USPronounceButton } from './PronounceControls'
 
 interface SpellingTrainerProps {
   card: WordbookWordCard
@@ -38,7 +39,6 @@ export default function SpellingTrainer({
     setRevealed(false)
     setShowHint(false)
     setSolved(false)
-    speakEnglishWord(target)
     const timer = window.setTimeout(() => inputRef.current?.focus(), 60)
     return () => window.clearTimeout(timer)
   }, [card.word, target])
@@ -104,13 +104,7 @@ export default function SpellingTrainer({
           {card.phonetic && (
             <span className="font-mono text-body text-ink-3">{card.phonetic}</span>
           )}
-          <IconButton
-            label="重播发音"
-            size="sm"
-            onClick={() => speakEnglishWord(target)}
-          >
-            <VolumeIcon size="sm" />
-          </IconButton>
+          <USPronounceButton word={target} shortcutHint="Alt+R" />
         </div>
 
         <p className="mx-auto max-w-xl text-heading font-semibold text-ink">{card.definition}</p>
@@ -171,6 +165,11 @@ export default function SpellingTrainer({
             value={typed}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={(e) => {
+              if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'r') {
+                e.preventDefault()
+                speakUSWord(target)
+                return
+              }
               if (e.key === 'Enter' && (isMatchedExact || revealed)) {
                 e.preventDefault()
                 handleConfirmNext()
@@ -181,7 +180,7 @@ export default function SpellingTrainer({
             autoCapitalize="none"
             spellCheck={false}
             aria-label="拼写输入框"
-            placeholder="在此盲打拼写单词（按 Enter 继续）…"
+            placeholder="在此盲打拼写单词（Alt+R 重播美音 · Enter 继续）…"
             className={cn(
               'w-full rounded-ctl border bg-surface px-4 py-2.5 text-center font-mono text-body text-ink outline-none transition-colors',
               hasMismatch

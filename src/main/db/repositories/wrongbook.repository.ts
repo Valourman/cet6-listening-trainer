@@ -1,37 +1,87 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { ipcFail } from '../../utils/errors'
+import { resolveAssetFile } from '../../utils/paths'
+import { buildAudioUrl } from '../../../shared/audio-url'
+import { lookupWord } from '../../services/vocab/dict.service'
+import { getWtSetById } from '../../services/writing-translation/dataset.service'
 import type {
   MasteredLevel,
   OptionItem,
+  ReadingParagraphItem,
+  ReadingPassageType,
+  ReadingSectionCode,
+  ReadingWordBankItem,
   SectionCode,
-  WrongBookItem,
-  WrongBookQuery
+  WrongBookQuery,
+  WtSetDetail,
+  WtTaskType
 } from '../../../shared/types/domain'
+import type {
+  ListeningWrongBookItem,
+  ReadingWrongBookFilter,
+  ReadingWrongBookItem,
+  ReadingWrongBookUpdate,
+  ReadingWrongSource,
+  WrongBookSummary,
+  WtReviewFilter,
+  WtReviewItem,
+  WtReviewUpdate
+} from '../../../shared/types/wrongbook'
+
+/** 写译薄弱低分阈值（106.5 满分制的 70% = 74.55 → 74.6） */
+const WT_LOW_SCORE_THRESHOLD = 74.6
 
 /**
- * 错题本仓储。与 questions 是 1:1，只记「错几次 / 最近何时错 / 掌握度」。
- *
- * `upsert` 由 AttemptRepository.submit 在交卷事务内调用（答错入本 / 再错累加）；
- * `list` / `update` 服务于作答后的复习场景，因此可以下发 answerLabel。
+ * 全科错题本仓储：
+ * - 听力错题：`wrong_book`（1:1 绑定 `questions`，保持 100% 向后兼容）
+ * - 阅读错题：`reading_wrong_book`（1:1 绑定 `reading_questions`）
+ * - 写译复盘：`writing_translation_submissions` LEFT JOIN `wt_review_book`
+ * - 词汇薄弱/到期摘要：聚合 `vocab` 与 `wordbook_progress`
  */
 export interface WrongBookRepository {
+  // ---- 听力错题（兼容既有接口） ----
   upsert(questionId: number, at: string): void
   addBatch(questionIds: number[], defaultTag?: string): { added: number; total: number }
-  list(q: WrongBookQuery): WrongBookItem[]
+  list(q: WrongBookQuery): ListeningWrongBookItem[]
   update(
     questionId: number,
     patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
   ): void
+
+  // ---- 全科摘要 ----
+  getSummary(): WrongBookSummary
+
+  // ---- 阅读错题 ----
+  upsertReading(
+    questionId: number,
+    selectedLabel: string | null,
+    at: string,
+    source?: ReadingWrongSource
+  ): void
+  addReadingBatch(questionIds: number[], defaultTag?: string): { added: number; total: number }
+  listReading(filter?: ReadingWrongBookFilter): ReadingWrongBookItem[]
+  updateReading(questionId: number, patch: ReadingWrongBookUpdate): void
+
+  // ---- 写作与翻译复盘 ----
+  listWtReviews(filter?: WtReviewFilter): WtReviewItem[]
+  updateWtReview(submissionId: number, patch: WtReviewUpdate): void
 }
 
 interface WrongBookRow {
   question_id: number
+  paper_id: number
+  paper_level: string
   q_no: number
   paper_title: string
   section: string
   stem: string | null
   answer_label: string
+  explanation: string | null
+  audio_start_ms: number | null
+  audio_end_ms: number | null
+  audio_file_path: string | null
+  last_selected_label: string | null
   wrong_count: number
   last_wrong_at: string
   mastered: number
@@ -45,14 +95,82 @@ interface OptionRow {
   content: string
 }
 
+interface ReadingWrongRow {
+  question_id: number
+  paper_id: number
+  passage_id: number
+  level: string
+  year: number
+  month: number
+  set_no: number
+  paper_title: string
+  section_code: string
+  passage_type: string
+  passage_title: string | null
+  paragraphs_json: string
+  word_bank_json: string | null
+  q_no: number
+  stem: string
+  stem_zh: string | null
+  options_json: string | null
+  answer_label: string
+  locate_para: string | null
+  explanation: string | null
+  wrong_count: number
+  review_count: number
+  last_selected_label: string | null
+  last_wrong_at: string
+  source: string
+  mastered: number
+  note: string | null
+  tags: string | null
+}
+
+interface WtReviewRow {
+  submission_id: number
+  set_key: string
+  task_type: string
+  content: string
+  word_count: number
+  duration_ms: number
+  ai_feedback: string | null
+  ai_score: number | null
+  ai_model: string | null
+  created_at: string
+  updated_at: string
+  review_status: number | null
+  review_note: string | null
+  review_tags: string | null
+  mock_score: number | null
+  mock_title: string | null
+}
+
 function toSection(raw: string): SectionCode {
   if (raw === 'A' || raw === 'B' || raw === 'C') return raw
   throw new Error(`[DB] 非法 section 值：${raw}`)
 }
 
-function toMastered(raw: number): MasteredLevel {
+function toReadingSection(raw: string): ReadingSectionCode {
+  if (raw === 'A' || raw === 'B' || raw === 'C1' || raw === 'C2') return raw
+  return 'C1'
+}
+
+function toPassageType(raw: string): ReadingPassageType {
+  if (raw === 'banked_cloze' || raw === 'matching') return raw
+  return 'careful'
+}
+
+function toLevel(raw: string): 'CET4' | 'CET6' {
+  return raw === 'CET4' ? 'CET4' : 'CET6'
+}
+
+function toMastered(raw: number | null | undefined): MasteredLevel {
   if (raw === 1 || raw === 2) return raw
   return 0
+}
+
+function toReadingSource(raw: string | null | undefined): ReadingWrongSource {
+  return raw === 'mock' ? 'mock' : 'reading'
 }
 
 /** tags 列存 JSON 文本：NULL / 空串 / 坏 JSON / 非数组一律当空数组，绝不抛 */
@@ -82,11 +200,84 @@ function normalizeTags(input: string[]): string[] {
   return out
 }
 
+function parseJsonSafe<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+function extractPosBrief(definition: string | null | undefined): string | undefined {
+  if (!definition) return undefined
+  const m = definition.match(/\b(n|v|vt|vi|adj|adv|prep|conj|pron)\./i)
+  if (!m) return undefined
+  const p = m[1]!.toLowerCase()
+  return p === 'vt' || p === 'vi' ? 'v.' : `${p}.`
+}
+
 function clampPaging(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback
   const n = Math.floor(value)
   // 非正数（尤其是负数 limit）一律视为「没给」，回退默认值；offset 的默认 0 不受影响
   return n > 0 ? n : fallback
+}
+
+function safeResolveAudioUrl(filePath: string | null, level: string): string | null {
+  if (!filePath) return null
+  try {
+    const resolved = resolveAssetFile(filePath, level)
+    return resolved ? buildAudioUrl(resolved) : null
+  } catch {
+    return null
+  }
+}
+
+function safeLookupWord(word: string): { found: boolean; definition?: string | null } {
+  try {
+    return lookupWord(word)
+  } catch {
+    return { found: false }
+  }
+}
+
+function safeGetWtSet(setKey: string): WtSetDetail | null {
+  try {
+    return getWtSetById(setKey)
+  } catch {
+    return null
+  }
+}
+
+function parseSetKeyFallback(setKey: string): {
+  level: 'CET4' | 'CET6'
+  year: number
+  month: number
+  setNo: number
+  title: string
+} {
+  const isCet4 = setKey.startsWith('cet4-')
+  const clean = isCet4 ? setKey.slice(5) : setKey
+  const parts = clean.split('-').map((p) => Number(p) || 0)
+  const year = parts[0] || 0
+  const month = parts[1] || 0
+  const setNo = parts[2] || 1
+  const level: 'CET4' | 'CET6' = isCet4 ? 'CET4' : 'CET6'
+  const title =
+    year > 0 && month > 0
+      ? `${isCet4 ? 'CET-4' : 'CET-6'} ${year}年${month}月 第${setNo}套`
+      : setKey
+  return { level, year, month, setNo, title }
+}
+
+function tableExists(db: Database.Database, tableName: string): boolean {
+  const row = db
+    .prepare<[string], { name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`
+    )
+    .get(tableName)
+  return Boolean(row)
 }
 
 export function createWrongBookRepository(db: Database.Database): WrongBookRepository {
@@ -138,7 +329,7 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       return { added, total: uniqueIds.length }
     },
 
-    list(q: WrongBookQuery): WrongBookItem[] {
+    list(q: WrongBookQuery): ListeningWrongBookItem[] {
       const where: string[] = []
       const params: unknown[] = []
 
@@ -164,8 +355,35 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       params.push(limit, offset)
 
       const sql = `
-        SELECT w.question_id, q.q_no, p.title AS paper_title, q.section, q.stem,
-               q.answer_label, w.wrong_count, w.last_wrong_at, w.mastered, w.note, w.tags
+        SELECT w.question_id,
+               q.paper_id,
+               p.level AS paper_level,
+               q.q_no,
+               p.title AS paper_title,
+               q.section,
+               q.stem,
+               q.answer_label,
+               q.explanation,
+               q.audio_start_ms,
+               q.audio_end_ms,
+               (SELECT a.file_path
+                  FROM audio_assets a
+                 WHERE a.paper_id = p.id
+                 ORDER BY a.id ASC
+                 LIMIT 1) AS audio_file_path,
+               (SELECT aa.selected_label
+                  FROM attempt_answers aa
+                  JOIN attempts att ON att.id = aa.attempt_id
+                 WHERE aa.question_id = w.question_id
+                   AND aa.is_correct = 0
+                   AND aa.selected_label IS NOT NULL
+                 ORDER BY COALESCE(att.finished_at, att.started_at) DESC, aa.id DESC
+                 LIMIT 1) AS last_selected_label,
+               w.wrong_count,
+               w.last_wrong_at,
+               w.mastered,
+               w.note,
+               w.tags
           FROM wrong_book w
           JOIN questions q ON q.id = w.question_id
           JOIN papers p ON p.id = q.paper_id
@@ -196,12 +414,18 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
 
       return rows.map((r) => ({
         questionId: r.question_id,
+        paperId: r.paper_id,
         qNo: r.q_no,
         paperTitle: r.paper_title,
         section: toSection(r.section),
         stem: r.stem,
         options: optionsByQuestion.get(r.question_id) ?? [],
         answerLabel: r.answer_label,
+        lastSelectedLabel: r.last_selected_label,
+        explanation: r.explanation,
+        audioUrl: safeResolveAudioUrl(r.audio_file_path, r.paper_level),
+        audioStartMs: r.audio_start_ms,
+        audioEndMs: r.audio_end_ms,
         wrongCount: r.wrong_count,
         lastWrongAt: r.last_wrong_at,
         mastered: toMastered(r.mastered),
@@ -238,6 +462,586 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       params.push(questionId)
 
       db.prepare(`UPDATE wrong_book SET ${sets.join(', ')} WHERE question_id = ?`).run(...params)
+    },
+
+    getSummary(): WrongBookSummary {
+      const listeningRow = db
+        .prepare<
+          [],
+          { total: number; unmastered: number; vague: number; mastered: number }
+        >(
+          `SELECT COUNT(*) AS total,
+                  COALESCE(SUM(CASE WHEN mastered = 0 THEN 1 ELSE 0 END), 0) AS unmastered,
+                  COALESCE(SUM(CASE WHEN mastered = 1 THEN 1 ELSE 0 END), 0) AS vague,
+                  COALESCE(SUM(CASE WHEN mastered = 2 THEN 1 ELSE 0 END), 0) AS mastered
+             FROM wrong_book`
+        )
+        .get() ?? { total: 0, unmastered: 0, vague: 0, mastered: 0 }
+
+      let readingRow = { total: 0, unmastered: 0, vague: 0, mastered: 0 }
+      if (tableExists(db, 'reading_wrong_book')) {
+        readingRow =
+          db
+            .prepare<
+              [],
+              { total: number; unmastered: number; vague: number; mastered: number }
+            >(
+              `SELECT COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN mastered = 0 THEN 1 ELSE 0 END), 0) AS unmastered,
+                      COALESCE(SUM(CASE WHEN mastered = 1 THEN 1 ELSE 0 END), 0) AS vague,
+                      COALESCE(SUM(CASE WHEN mastered = 2 THEN 1 ELSE 0 END), 0) AS mastered
+                 FROM reading_wrong_book`
+            )
+            .get() ?? readingRow
+      }
+
+      let wtRow = { total: 0, pending: 0, reviewed: 0, low_score: 0 }
+      if (tableExists(db, 'writing_translation_submissions')) {
+        const hasWtReview = tableExists(db, 'wt_review_book')
+        const hasMockSessions = tableExists(db, 'mock_exam_sessions')
+        const scoreExpr = hasMockSessions
+          ? `COALESCE(
+               s.ai_score,
+               CASE
+                 WHEN s.task_type = 'writing' THEN (
+                   SELECT ms.writing_score FROM mock_exam_sessions ms
+                    WHERE ms.writing_submission_id = s.id LIMIT 1
+                 )
+                 ELSE (
+                   SELECT ms.translation_score FROM mock_exam_sessions ms
+                    WHERE ms.translation_submission_id = s.id LIMIT 1
+                 )
+               END
+             )`
+          : `s.ai_score`
+        const statusExpr = hasWtReview ? `COALESCE(r.status, 0)` : `0`
+        const joinReview = hasWtReview ? `LEFT JOIN wt_review_book r ON r.submission_id = s.id` : ''
+
+        wtRow =
+          db
+            .prepare<
+              [number],
+              { total: number; pending: number; reviewed: number; low_score: number }
+            >(
+              `SELECT COUNT(*) AS total,
+                      COALESCE(SUM(CASE WHEN ${statusExpr} < 2 THEN 1 ELSE 0 END), 0) AS pending,
+                      COALESCE(SUM(CASE WHEN ${statusExpr} = 2 THEN 1 ELSE 0 END), 0) AS reviewed,
+                      COALESCE(SUM(CASE WHEN ${scoreExpr} IS NOT NULL AND ${scoreExpr} < ? THEN 1 ELSE 0 END), 0) AS low_score
+                 FROM writing_translation_submissions s
+                 ${joinReview}
+                WHERE length(trim(s.content)) > 0`
+            )
+            .get(WT_LOW_SCORE_THRESHOLD) ?? wtRow
+      }
+
+      const nowIso = new Date().toISOString()
+      let vocabDueCount = 0
+      let vocabWeakCount = 0
+
+      if (tableExists(db, 'vocab')) {
+        const vRow = db
+          .prepare<[string], { due_cnt: number; weak_cnt: number }>(
+            `SELECT COALESCE(SUM(CASE WHEN srs_due_at IS NOT NULL AND srs_due_at <= ? THEN 1 ELSE 0 END), 0) AS due_cnt,
+                    COALESCE(SUM(CASE WHEN srs_ease < 2.2 THEN 1 ELSE 0 END), 0) AS weak_cnt
+               FROM vocab`
+          )
+          .get(nowIso)
+        if (vRow) {
+          vocabDueCount += vRow.due_cnt
+          vocabWeakCount += vRow.weak_cnt
+        }
+      }
+
+      if (tableExists(db, 'wordbook_progress')) {
+        const wbRow = db
+          .prepare<[string], { due_cnt: number; weak_cnt: number }>(
+            `SELECT COALESCE(SUM(CASE WHEN status <> 'familiar' AND srs_due_at IS NOT NULL AND srs_due_at <= ? THEN 1 ELSE 0 END), 0) AS due_cnt,
+                    COALESCE(SUM(CASE WHEN status = 'learning' AND (srs_ease < 2.2 OR (srs_reps = 0 AND last_reviewed_at IS NOT NULL)) THEN 1 ELSE 0 END), 0) AS weak_cnt
+               FROM wordbook_progress`
+          )
+          .get(nowIso)
+        if (wbRow) {
+          vocabDueCount += wbRow.due_cnt
+          vocabWeakCount += wbRow.weak_cnt
+        }
+      }
+
+      return {
+        listening: {
+          total: listeningRow.total,
+          unmastered: listeningRow.unmastered,
+          vague: listeningRow.vague,
+          mastered: listeningRow.mastered,
+          pending: listeningRow.unmastered + listeningRow.vague
+        },
+        reading: {
+          total: readingRow.total,
+          unmastered: readingRow.unmastered,
+          vague: readingRow.vague,
+          mastered: readingRow.mastered,
+          pending: readingRow.unmastered + readingRow.vague
+        },
+        writingTranslation: {
+          total: wtRow.total,
+          pending: wtRow.pending,
+          reviewed: wtRow.reviewed,
+          lowScore: wtRow.low_score
+        },
+        vocabDueCount,
+        vocabWeakCount
+      }
+    },
+
+    upsertReading(
+      questionId: number,
+      selectedLabel: string | null,
+      at: string,
+      source: ReadingWrongSource = 'reading'
+    ): void {
+      if (!tableExists(db, 'reading_wrong_book')) return
+      const cleanLabel = selectedLabel ? selectedLabel.trim().toUpperCase() : null
+      db.prepare(
+        `INSERT INTO reading_wrong_book
+           (question_id, wrong_count, last_selected_label, last_wrong_at, source, mastered, review_count, note, tags, updated_at)
+         VALUES (?, 1, ?, ?, ?, 0, 0, NULL, NULL, ?)
+         ON CONFLICT(question_id) DO UPDATE SET
+           wrong_count = reading_wrong_book.wrong_count + 1,
+           last_selected_label = COALESCE(excluded.last_selected_label, reading_wrong_book.last_selected_label),
+           last_wrong_at = excluded.last_wrong_at,
+           source = excluded.source,
+           updated_at = excluded.updated_at`
+      ).run(questionId, cleanLabel, at, source, at)
+    },
+
+    addReadingBatch(questionIds: number[], defaultTag?: string): { added: number; total: number } {
+      const uniqueIds = Array.from(
+        new Set(questionIds.filter((id) => Number.isInteger(id) && id > 0))
+      )
+      if (uniqueIds.length === 0) return { added: 0, total: 0 }
+      if (!tableExists(db, 'reading_wrong_book')) return { added: 0, total: uniqueIds.length }
+
+      const now = new Date().toISOString()
+      const cleanTag = defaultTag?.trim().slice(0, 20)
+      const tagsJson = cleanTag ? JSON.stringify([cleanTag]) : null
+      const qExistsStmt = db.prepare(`SELECT 1 AS ok FROM reading_questions WHERE id = ?`)
+      const rExistsStmt = db.prepare(`SELECT 1 AS ok FROM reading_wrong_book WHERE question_id = ?`)
+      const insertStmt = db.prepare(
+        `INSERT INTO reading_wrong_book
+           (question_id, wrong_count, last_selected_label, last_wrong_at, source, mastered, review_count, note, tags, updated_at)
+         VALUES (?, 1, NULL, ?, 'reading', 0, 0, NULL, ?, ?)`
+      )
+
+      let added = 0
+      const tx = db.transaction(() => {
+        for (const qId of uniqueIds) {
+          if (!qExistsStmt.get(qId)) continue
+          if (rExistsStmt.get(qId)) continue
+          insertStmt.run(qId, now, tagsJson, now)
+          added += 1
+        }
+      })
+      tx()
+
+      return { added, total: uniqueIds.length }
+    },
+
+    listReading(filter?: ReadingWrongBookFilter): ReadingWrongBookItem[] {
+      if (!tableExists(db, 'reading_wrong_book')) return []
+
+      const where: string[] = []
+      const params: unknown[] = []
+
+      if (filter?.level) {
+        where.push('p.level = ?')
+        params.push(filter.level)
+      }
+      if (filter?.section) {
+        if (filter.section === 'C') {
+          where.push(`rp.section_code IN ('C1', 'C2')`)
+        } else {
+          where.push('rp.section_code = ?')
+          params.push(filter.section)
+        }
+      }
+      if (filter?.mastered !== undefined) {
+        where.push('rw.mastered = ?')
+        params.push(filter.mastered)
+      }
+      if (filter?.year !== undefined) {
+        where.push('p.year = ?')
+        params.push(filter.year)
+      }
+      if (filter?.source) {
+        where.push('rw.source = ?')
+        params.push(filter.source)
+      }
+      if (filter?.tag !== undefined) {
+        where.push(
+          `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(rw.tags) THEN rw.tags ELSE '[]' END) je WHERE je.value = ?)`
+        )
+        params.push(filter.tag)
+      }
+
+      const limit = clampPaging(filter?.limit, 100)
+      const offset = clampPaging(filter?.offset, 0)
+      params.push(limit, offset)
+
+      const sql = `
+        SELECT rw.question_id,
+               rq.paper_id,
+               rq.passage_id,
+               p.level,
+               p.year,
+               p.month,
+               p.set_no,
+               p.title AS paper_title,
+               rp.section_code,
+               rp.passage_type,
+               rp.title AS passage_title,
+               rp.paragraphs_json,
+               rp.word_bank_json,
+               rq.q_no,
+               rq.stem,
+               rq.stem_zh,
+               rq.options_json,
+               rq.answer_label,
+               rq.locate_para,
+               rq.explanation,
+               rw.wrong_count,
+               rw.review_count,
+               rw.last_selected_label,
+               rw.last_wrong_at,
+               rw.source,
+               rw.mastered,
+               rw.note,
+               rw.tags
+          FROM reading_wrong_book rw
+          JOIN reading_questions rq ON rq.id = rw.question_id
+          JOIN reading_passages rp ON rp.id = rq.passage_id
+          JOIN reading_papers p ON p.id = rq.paper_id
+         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+         ORDER BY rw.last_wrong_at DESC, rw.id DESC
+         LIMIT ? OFFSET ?`
+
+      const rows = db.prepare(sql).all(...params) as ReadingWrongRow[]
+      if (rows.length === 0) return []
+
+      // 同一篇文章可能有多道错题，按 passage_id 缓存解析后的段落和词库，避免重复 JSON.parse 与查词
+      const passageCache = new Map<
+        number,
+        { paragraphs: ReadingParagraphItem[]; wordBank: ReadingWordBankItem[] }
+      >()
+
+      return rows.map((r) => {
+        let parsedPassage = passageCache.get(r.passage_id)
+        if (!parsedPassage) {
+          const paragraphs = parseJsonSafe<ReadingParagraphItem[]>(r.paragraphs_json, [])
+          const rawBank = parseJsonSafe<Array<{ label: string; word: string }> | null>(
+            r.word_bank_json,
+            null
+          )
+          const wordBank: ReadingWordBankItem[] = rawBank
+            ? rawBank.map((item) => {
+                const hit = safeLookupWord(item.word)
+                return {
+                  label: item.label,
+                  word: item.word,
+                  posHint: hit.found ? extractPosBrief(hit.definition) : undefined,
+                  meaningHint: hit.found ? (hit.definition ?? undefined) : undefined
+                }
+              })
+            : []
+          parsedPassage = { paragraphs, wordBank }
+          passageCache.set(r.passage_id, parsedPassage)
+        }
+
+        let locateParagraphText: string | null = null
+        let locateParagraphZh: string | null = null
+        if (r.locate_para) {
+          const targetLabel = r.locate_para.trim().toUpperCase()
+          const matched = parsedPassage.paragraphs.find(
+            (para) => para.label && para.label.trim().toUpperCase() === targetLabel
+          )
+          if (matched) {
+            locateParagraphText = matched.textEn
+            locateParagraphZh = matched.textZh ?? null
+          }
+        }
+
+        const options = r.options_json ? parseJsonSafe<OptionItem[]>(r.options_json, []) : []
+
+        return {
+          questionId: r.question_id,
+          paperId: r.paper_id,
+          passageId: r.passage_id,
+          level: toLevel(r.level),
+          year: r.year,
+          month: r.month,
+          setNo: r.set_no,
+          paperTitle: r.paper_title,
+          sectionCode: toReadingSection(r.section_code),
+          passageType: toPassageType(r.passage_type),
+          passageTitle: r.passage_title,
+          qNo: r.q_no,
+          stem: r.stem,
+          stemZh: r.stem_zh,
+          options,
+          wordBank: parsedPassage.wordBank,
+          paragraphs: parsedPassage.paragraphs,
+          locatePara: r.locate_para,
+          locateParagraphText,
+          locateParagraphZh,
+          answerLabel: r.answer_label.trim().toUpperCase(),
+          lastSelectedLabel: r.last_selected_label,
+          explanation: r.explanation,
+          wrongCount: r.wrong_count,
+          reviewCount: r.review_count,
+          lastWrongAt: r.last_wrong_at,
+          source: toReadingSource(r.source),
+          mastered: toMastered(r.mastered),
+          note: r.note,
+          tags: parseTags(r.tags)
+        }
+      })
+    },
+
+    updateReading(questionId: number, patch: ReadingWrongBookUpdate): void {
+      if (!tableExists(db, 'reading_wrong_book')) {
+        ipcFail('NOT_FOUND', `阅读错题 ${questionId} 不在错题本中`)
+      }
+      const existing = db
+        .prepare<[number], { ok: number }>(`SELECT 1 AS ok FROM reading_wrong_book WHERE question_id = ?`)
+        .get(questionId)
+      if (!existing) {
+        ipcFail('NOT_FOUND', `阅读错题 ${questionId} 不在错题本中`)
+      }
+
+      const sets: string[] = ['updated_at = ?']
+      const params: unknown[] = [new Date().toISOString()]
+
+      if (patch.mastered !== undefined) {
+        const m = patch.mastered
+        if (m !== 0 && m !== 1 && m !== 2) ipcFail('VALIDATION', 'mastered 只能是 0/1/2')
+        sets.push('mastered = ?')
+        params.push(m)
+      }
+      if (patch.note !== undefined) {
+        sets.push('note = ?')
+        params.push(patch.note === null ? null : String(patch.note).slice(0, 2000))
+      }
+      if (patch.tags !== undefined) {
+        sets.push('tags = ?')
+        params.push(JSON.stringify(normalizeTags(Array.isArray(patch.tags) ? patch.tags : [])))
+      }
+      if (patch.incrementReview) {
+        sets.push('review_count = review_count + 1')
+      }
+      params.push(questionId)
+
+      db.prepare(`UPDATE reading_wrong_book SET ${sets.join(', ')} WHERE question_id = ?`).run(
+        ...params
+      )
+    },
+
+    listWtReviews(filter?: WtReviewFilter): WtReviewItem[] {
+      if (!tableExists(db, 'writing_translation_submissions')) return []
+
+      const hasWtReview = tableExists(db, 'wt_review_book')
+      const hasMockSessions = tableExists(db, 'mock_exam_sessions')
+
+      const where: string[] = ['length(trim(s.content)) > 0']
+      const params: unknown[] = []
+
+      const mockScoreExpr = hasMockSessions
+        ? `CASE
+             WHEN s.task_type = 'writing' THEN (
+               SELECT ms.writing_score FROM mock_exam_sessions ms
+                WHERE ms.writing_submission_id = s.id LIMIT 1
+             )
+             ELSE (
+               SELECT ms.translation_score FROM mock_exam_sessions ms
+                WHERE ms.translation_submission_id = s.id LIMIT 1
+             )
+           END`
+        : `NULL`
+
+      const mockTitleExpr = hasMockSessions
+        ? `CASE
+             WHEN s.task_type = 'writing' THEN (
+               SELECT ms.title FROM mock_exam_sessions ms
+                WHERE ms.writing_submission_id = s.id LIMIT 1
+             )
+             ELSE (
+               SELECT ms.title FROM mock_exam_sessions ms
+                WHERE ms.translation_submission_id = s.id LIMIT 1
+             )
+           END`
+        : `NULL`
+
+      const effectiveScoreExpr = `COALESCE(s.ai_score, ${mockScoreExpr})`
+      const statusExpr = hasWtReview ? `COALESCE(r.status, 0)` : `0`
+
+      if (filter?.taskType) {
+        where.push('s.task_type = ?')
+        params.push(filter.taskType)
+      }
+      if (filter?.level === 'CET4') {
+        where.push(`s.set_key LIKE 'cet4-%'`)
+      } else if (filter?.level === 'CET6') {
+        where.push(`s.set_key NOT LIKE 'cet4-%'`)
+      }
+      if (filter?.status !== undefined) {
+        where.push(`${statusExpr} = ?`)
+        params.push(filter.status)
+      }
+      if (filter?.onlyLowScore) {
+        where.push(`${effectiveScoreExpr} IS NOT NULL AND ${effectiveScoreExpr} < ?`)
+        params.push(WT_LOW_SCORE_THRESHOLD)
+      }
+      if (filter?.onlyGraded) {
+        where.push(`(${effectiveScoreExpr} IS NOT NULL OR (s.ai_feedback IS NOT NULL AND length(trim(s.ai_feedback)) > 0))`)
+      }
+      if (filter?.tag !== undefined) {
+        if (!hasWtReview) return []
+        where.push(
+          `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(r.tags) THEN r.tags ELSE '[]' END) je WHERE je.value = ?)`
+        )
+        params.push(filter.tag)
+      }
+
+      const limit = clampPaging(filter?.limit, 100)
+      const offset = clampPaging(filter?.offset, 0)
+      params.push(limit, offset)
+
+      const joinReview = hasWtReview ? `LEFT JOIN wt_review_book r ON r.submission_id = s.id` : ''
+      const selectReview = hasWtReview
+        ? `r.status AS review_status, r.note AS review_note, r.tags AS review_tags`
+        : `0 AS review_status, NULL AS review_note, NULL AS review_tags`
+
+      const sql = `
+        SELECT s.id AS submission_id,
+               s.set_key,
+               s.task_type,
+               s.content,
+               s.word_count,
+               s.duration_ms,
+               s.ai_feedback,
+               s.ai_score,
+               s.ai_model,
+               s.created_at,
+               s.updated_at,
+               ${selectReview},
+               ${mockScoreExpr} AS mock_score,
+               ${mockTitleExpr} AS mock_title
+          FROM writing_translation_submissions s
+          ${joinReview}
+         WHERE ${where.join(' AND ')}
+         ORDER BY CASE WHEN ${statusExpr} < 2 THEN 0 ELSE 1 END ASC,
+                  s.updated_at DESC,
+                  s.id DESC
+         LIMIT ? OFFSET ?`
+
+      const rows = db.prepare(sql).all(...params) as WtReviewRow[]
+      if (rows.length === 0) return []
+
+      const setCache = new Map<string, WtSetDetail | null>()
+      return rows.map((r) => {
+        if (!setCache.has(r.set_key)) {
+          setCache.set(r.set_key, safeGetWtSet(r.set_key))
+        }
+        const detail = setCache.get(r.set_key) ?? null
+        const fallback = parseSetKeyFallback(r.set_key)
+        const taskType: WtTaskType = r.task_type === 'translation' ? 'translation' : 'writing'
+        const level: 'CET4' | 'CET6' = detail?.level === 'CET4' ? 'CET4' : fallback.level
+        const score = r.ai_score !== null ? r.ai_score : r.mock_score
+
+        return {
+          submissionId: r.submission_id,
+          setKey: r.set_key,
+          level,
+          year: detail?.year ?? fallback.year,
+          month: detail?.month ?? fallback.month,
+          setNo: detail?.setNo ?? fallback.setNo,
+          title: detail?.title ?? fallback.title,
+          taskType,
+          topicSummary:
+            taskType === 'writing'
+              ? (detail?.writing.topicSummary ?? '')
+              : (detail?.translation.topicSummary ?? ''),
+          category: taskType === 'translation' ? (detail?.translation.category ?? null) : null,
+          promptText:
+            taskType === 'writing'
+              ? (detail?.writing.directions ?? '')
+              : (detail?.translation.sourceCn ?? ''),
+          openingSentence:
+            taskType === 'writing' ? (detail?.writing.openingSentence || null) : null,
+          userContent: r.content,
+          wordCount: r.word_count,
+          durationMs: r.duration_ms,
+          aiScore: score,
+          aiFeedback: r.ai_feedback,
+          aiModel: r.ai_model,
+          referenceText:
+            taskType === 'writing'
+              ? (detail?.writing.essay ?? '')
+              : (detail?.translation.transEn ?? ''),
+          referenceZh: taskType === 'writing' ? (detail?.writing.essayCn || null) : null,
+          fromMock: r.mock_title !== null,
+          mockTitle: r.mock_title,
+          status: toMastered(r.review_status),
+          note: r.review_note,
+          tags: parseTags(r.review_tags),
+          createdAt: r.created_at,
+          updatedAt: r.updated_at
+        }
+      })
+    },
+
+    updateWtReview(submissionId: number, patch: WtReviewUpdate): void {
+      const subExists = db
+        .prepare<[number], { ok: number }>(
+          `SELECT 1 AS ok FROM writing_translation_submissions WHERE id = ?`
+        )
+        .get(submissionId)
+      if (!subExists) {
+        ipcFail('NOT_FOUND', `写译作答记录 ${submissionId} 不存在`)
+      }
+      if (!tableExists(db, 'wt_review_book')) {
+        ipcFail('DB', 'wt_review_book 表尚未初始化')
+      }
+
+      if (patch.status !== undefined && patch.status !== 0 && patch.status !== 1 && patch.status !== 2) {
+        ipcFail('VALIDATION', 'status 只能是 0/1/2')
+      }
+
+      const existing = db
+        .prepare<[number], { status: number; note: string | null; tags: string | null }>(
+          `SELECT status, note, tags FROM wt_review_book WHERE submission_id = ?`
+        )
+        .get(submissionId)
+
+      const nextStatus = patch.status !== undefined ? patch.status : (existing?.status ?? 0)
+      const nextNote =
+        patch.note !== undefined
+          ? patch.note === null
+            ? null
+            : String(patch.note).slice(0, 2000)
+          : (existing?.note ?? null)
+      const nextTags =
+        patch.tags !== undefined
+          ? JSON.stringify(normalizeTags(Array.isArray(patch.tags) ? patch.tags : []))
+          : (existing?.tags ?? null)
+      const now = new Date().toISOString()
+
+      db.prepare(
+        `INSERT INTO wt_review_book (submission_id, status, note, tags, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(submission_id) DO UPDATE SET
+           status = excluded.status,
+           note = excluded.note,
+           tags = excluded.tags,
+           updated_at = excluded.updated_at`
+      ).run(submissionId, nextStatus, nextNote, nextTags, now)
     }
   }
 }
@@ -254,5 +1058,13 @@ export const wrongBookRepo: WrongBookRepository = {
   upsert: (questionId, at) => repo().upsert(questionId, at),
   addBatch: (questionIds, defaultTag) => repo().addBatch(questionIds, defaultTag),
   list: (q) => repo().list(q),
-  update: (questionId, patch) => repo().update(questionId, patch)
+  update: (questionId, patch) => repo().update(questionId, patch),
+  getSummary: () => repo().getSummary(),
+  upsertReading: (questionId, selectedLabel, at, source) =>
+    repo().upsertReading(questionId, selectedLabel, at, source),
+  addReadingBatch: (questionIds, defaultTag) => repo().addReadingBatch(questionIds, defaultTag),
+  listReading: (filter) => repo().listReading(filter),
+  updateReading: (questionId, patch) => repo().updateReading(questionId, patch),
+  listWtReviews: (filter) => repo().listWtReviews(filter),
+  updateWtReview: (submissionId, patch) => repo().updateWtReview(submissionId, patch)
 }

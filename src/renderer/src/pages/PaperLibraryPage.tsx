@@ -463,7 +463,7 @@ export default function PaperLibraryPage({
     <div className="rise">
       {/* 编辑式刊头：左栏刊物标题与学习状态 + 右栏单层续练入口 */}
       <section
-        aria-label="真题库刊头与学习状态"
+        aria-label="听力真题刊头与学习状态"
         className="grid grid-cols-1 gap-4 border-b border-line pb-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)] lg:items-end"
       >
         <div className="min-w-0">
@@ -477,7 +477,7 @@ export default function PaperLibraryPage({
               tabIndex={-1}
               className="font-display text-display leading-none tracking-tight text-ink focus:outline-none"
             >
-              真题库
+              听力真题
             </h1>
             <span lang="en" className="font-display text-heading italic text-ink-3">
               Editorial Listening
@@ -608,7 +608,7 @@ export default function PaperLibraryPage({
 
       {/* 状态分支：错误态 / 声波骨架屏 / 空库指引 / 筛选空态 / 年份时间轴 */}
       <div className={cn('pt-5', !error && filteredPapers !== null && 'paper-catalog-vt')}>
-        {error && <PageErrorState title="真题库加载失败" message={error} onRetry={onReload} />}
+        {error && <PageErrorState title="听力真题加载失败" message={error} onRetry={onReload} />}
 
         {!error && filteredPapers === null && <LibrarySkeletonGrid />}
 

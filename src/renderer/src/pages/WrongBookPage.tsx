@@ -5,48 +5,66 @@ import type {
   MasteredLevel,
   QuestionType,
   SectionCode,
-  WrongBookItem,
   WrongBookQuery
 } from '@shared/types/domain'
+import type { ListeningWrongBookItem, WrongBookSummary } from '@shared/types/wrongbook'
 import { call, IpcError, toIpcError } from '../lib/ipc'
 import { runViewTransition } from '../lib/view-transition'
 import { PageHeader, PageLoadingState } from '../components/layout'
 import {
+  ArrowRightIcon,
+  Badge,
+  BookOpenIcon,
   Button,
   CheckIcon,
   EmptyState,
   InlineAlert,
   PlayIcon,
   Spinner,
-  toast
+  Surface,
+  Tabs,
+  toast,
+  type TabItem
 } from '../components/ui'
 import {
   DrillConfigModal,
   FilterBar,
+  ReadingWrongPanel,
   ReviewMode,
   WrongItemCard,
+  WtReviewPanel,
   deriveWrongItemMeta,
   extractYearFromTitle,
   type WrongBookPatchInput
 } from '../components/wrongbook'
 import DrillPage from './DrillPage'
 
+type SubjectTab = 'listening' | 'reading' | 'wt'
+export type WrongBookNavTarget = 'library' | 'reading' | 'writing-translation' | 'vocab'
+
 interface WrongBookPageProps {
   onGoLibrary: () => void
+  onNavigateTab?: (tab: WrongBookNavTarget) => void
   onOpenSettings?: () => void
 }
 
 export default function WrongBookPage({
   onGoLibrary,
+  onNavigateTab,
   onOpenSettings
 }: WrongBookPageProps): React.JSX.Element {
+  const [subjectTab, setSubjectTab] = useState<SubjectTab>('listening')
+  const [summary, setSummary] = useState<WrongBookSummary | null>(null)
+  const [readingReviewActive, setReadingReviewActive] = useState(false)
+  const [readingReviewSignal, setReadingReviewSignal] = useState(0)
+
   const [mastered, setMastered] = useState<string>('all')
   const [section, setSection] = useState<string>('all')
   const [year, setYear] = useState<string>('all')
   const [questionType, setQuestionType] = useState<string>('all')
   const [tag, setTag] = useState<string | null>(null)
 
-  const [items, setItems] = useState<WrongBookItem[]>([])
+  const [items, setItems] = useState<ListeningWrongBookItem[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [loadError, setLoadError] = useState<IpcError | null>(null)
@@ -56,18 +74,55 @@ export default function WrongBookPage({
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
   const [mode, setMode] = useState<'list' | 'review' | 'drill'>('list')
-  const [reviewQs, setReviewQs] = useState<WrongBookItem[]>([])
+  const [reviewQs, setReviewQs] = useState<ListeningWrongBookItem[]>([])
   const [isDrillModalOpen, setIsDrillModalOpen] = useState(false)
   const [quickDrilling, setQuickDrilling] = useState(false)
   const [drillResult, setDrillResult] = useState<DrillComposeResult | null>(null)
   const [lastDrillFilter, setLastDrillFilter] = useState<DrillFilter | null>(null)
 
   /** items 的同步镜像：编辑要在「上一次乐观更新之后」的基础上算 patch，不能只靠 props */
-  const itemsRef = useRef<WrongBookItem[]>([])
+  const itemsRef = useRef<ListeningWrongBookItem[]>([])
   /** 只接受最新一次 list 的响应，避免快速切筛选时旧请求后到覆盖新结果 */
   const loadSeqRef = useRef(0)
+  const summarySeqRef = useRef(0)
   /** 同一题的写入串行化，防止后发先至让旧 patch 覆盖新 patch */
   const writeQueues = useRef(new Map<number, Promise<void>>())
+  const initialTabResolvedRef = useRef(false)
+
+  const goTarget = useCallback(
+    (target: WrongBookNavTarget) => {
+      if (onNavigateTab) {
+        onNavigateTab(target)
+      } else if (target === 'library') {
+        onGoLibrary()
+      }
+    },
+    [onNavigateTab, onGoLibrary]
+  )
+
+  const loadSummary = useCallback(() => {
+    const seq = ++summarySeqRef.current
+    return call(() => window.api.wrongbook.summary())
+      .then((res) => {
+        if (seq !== summarySeqRef.current) return
+        setSummary(res)
+        // 首次进入若听力无错题但阅读或写译有待复盘内容，自动落到有数据的科目
+        if (!initialTabResolvedRef.current) {
+          initialTabResolvedRef.current = true
+          if (res.listening.total === 0) {
+            if (res.reading.total > 0) setSubjectTab('reading')
+            else if (res.writingTranslation.total > 0) setSubjectTab('wt')
+          }
+        }
+      })
+      .catch(() => {
+        // 摘要仅用于顶栏徽标增强，失败静默降级不阻塞主列表
+      })
+  }, [])
+
+  useEffect(() => {
+    void loadSummary()
+  }, [loadSummary])
 
   const query = useMemo<WrongBookQuery>(
     () => ({
@@ -106,33 +161,39 @@ export default function WrongBookPage({
   }, [query, load])
 
   /**
-   * 所有编辑的单一入口：函数式乐观更新 + 同题写入串行排队。
+   * 所有听力错题编辑的单一入口：函数式乐观更新 + 同题写入串行排队。
    */
-  const updateItem = useCallback((questionId: number, input: WrongBookPatchInput): void => {
-    const current = itemsRef.current.find((it) => it.questionId === questionId)
-    if (!current) return
+  const updateItem = useCallback(
+    (questionId: number, input: WrongBookPatchInput): void => {
+      const current = itemsRef.current.find((it) => it.questionId === questionId)
+      if (!current) return
 
-    const patch = typeof input === 'function' ? input(current) : input
-    if (patch.mastered === undefined && patch.note === undefined && patch.tags === undefined) {
-      return
-    }
-    const next: WrongBookItem = {
-      ...current,
-      ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
-      ...(patch.note !== undefined ? { note: patch.note } : {}),
-      ...(patch.tags !== undefined ? { tags: patch.tags } : {})
-    }
-    itemsRef.current = itemsRef.current.map((it) => (it.questionId === questionId ? next : it))
-    setItems(itemsRef.current)
+      const patch = typeof input === 'function' ? input(current) : input
+      if (patch.mastered === undefined && patch.note === undefined && patch.tags === undefined) {
+        return
+      }
+      const next: ListeningWrongBookItem = {
+        ...current,
+        ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
+        ...(patch.note !== undefined ? { note: patch.note } : {}),
+        ...(patch.tags !== undefined ? { tags: patch.tags } : {})
+      }
+      itemsRef.current = itemsRef.current.map((it) => (it.questionId === questionId ? next : it))
+      setItems(itemsRef.current)
 
-    const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
-    const task = prev
-      .catch(() => undefined)
-      .then(() => call(() => window.api.wrongbook.update(questionId, patch)))
-      .then(() => setEditError(null))
-      .catch((e: unknown) => setEditError(toIpcError(e).message))
-    writeQueues.current.set(questionId, task)
-  }, [])
+      const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
+      const task = prev
+        .catch(() => undefined)
+        .then(() => call(() => window.api.wrongbook.update(questionId, patch)))
+        .then(() => {
+          setEditError(null)
+          if (patch.mastered !== undefined) void loadSummary()
+        })
+        .catch((e: unknown) => setEditError(toIpcError(e).message))
+      writeQueues.current.set(questionId, task)
+    },
+    [loadSummary]
+  )
 
   const toggleExpand = useCallback((id: number) => {
     setExpandedIds((prev) => {
@@ -287,6 +348,36 @@ export default function WrongBookPage({
     setTag(null)
   }
 
+  const subjectTabItems = useMemo<TabItem<SubjectTab>[]>(
+    () => [
+      {
+        value: 'listening',
+        label: summary
+          ? summary.listening.pending > 0
+            ? `听力错题 (${summary.listening.pending}/${summary.listening.total})`
+            : `听力错题 (${summary.listening.total})`
+          : '听力错题'
+      },
+      {
+        value: 'reading',
+        label: summary
+          ? summary.reading.pending > 0
+            ? `阅读错题 (${summary.reading.pending}/${summary.reading.total})`
+            : `阅读错题 (${summary.reading.total})`
+          : '阅读错题'
+      },
+      {
+        value: 'wt',
+        label: summary
+          ? summary.writingTranslation.pending > 0
+            ? `写作翻译复盘 (${summary.writingTranslation.pending}/${summary.writingTranslation.total})`
+            : `写作翻译复盘 (${summary.writingTranslation.total})`
+          : '写作翻译复盘'
+      }
+    ],
+    [summary]
+  )
+
   if (mode === 'drill' && drillResult) {
     return (
       <DrillPage
@@ -302,6 +393,7 @@ export default function WrongBookPage({
             }
           })
           void load(query)
+          void loadSummary()
         }}
         onRestart={() => {
           if (!lastDrillFilter) {
@@ -336,194 +428,321 @@ export default function WrongBookPage({
     return (
       <ReviewMode
         questions={reviewQs}
-        onExit={() =>
+        onExit={() => {
           runViewTransition({
             kind: 'pop',
             update: () => setMode('list')
           })
-        }
+          void loadSummary()
+        }}
         onUpdate={updateItem}
         onOpenSettings={onOpenSettings}
       />
     )
   }
 
-  if (loading) {
-    return <PageLoadingState title="正在读取错题本…" />
+  if (loading && subjectTab === 'listening') {
+    return <PageLoadingState title="正在读取全科错题本…" />
   }
 
   const hasClientFilter = year !== 'all' || questionType !== 'all'
+  const vocabDue = summary?.vocabDueCount ?? 0
+  const vocabWeak = summary?.vocabWeakCount ?? 0
 
   return (
     <div>
-      <PageHeader
-        eyebrow="Wrong Book"
-        title="错题本"
-        description="按掌握度、Section、年份、题型与标签回顾，重做更新掌握度"
-        actions={
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Button
-              variant={showAll ? 'outline' : 'ghost'}
-              size="sm"
-              aria-pressed={showAll}
-              onClick={() => setShowAll((v) => !v)}
-            >
-              {showAll ? '收起已掌握' : '展开全部'}
-            </Button>
-            <Button
-              variant="subtle"
-              size="sm"
-              onClick={() => setIsDrillModalOpen(true)}
-              disabled={items.length === 0}
-            >
-              自适应组卷
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<PlayIcon size="xs" />}
-              onClick={() => void handleQuickDrill()}
-              loading={quickDrilling}
-              disabled={filteredItems.length === 0}
-            >
-              一键组卷重练
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={startReview}
-              disabled={filteredItems.length === 0}
-            >
-              快速复习
-            </Button>
-          </div>
-        }
-      />
+      {!readingReviewActive && (
+        <PageHeader
+          eyebrow="Wrong Book · All Subjects"
+          title="全科错题本"
+          description="听力原音复听与自适应重练 · 阅读定位重做与真题精解 · 写译低分与范文对照复盘"
+          actions={
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                variant={showAll ? 'outline' : 'ghost'}
+                size="sm"
+                aria-pressed={showAll}
+                onClick={() => setShowAll((v) => !v)}
+              >
+                {showAll ? '收起已掌握' : '展开全部'}
+              </Button>
 
-      <div className="space-y-5">
-        <div className="sticky top-0 z-20 -mx-2 border-b border-line bg-canvas px-2 py-2.5">
-          <FilterBar
-            mastered={mastered}
-            section={section}
-            year={year}
-            questionType={questionType}
-            tag={tag}
-            availableYears={availableYears}
-            availableTags={availableTags}
-            filteredCount={filteredItems.length}
-            totalCount={items.length}
-            refreshing={refreshing}
-            onMastered={setMastered}
-            onSection={setSection}
-            onYear={setYear}
-            onQuestionType={setQuestionType}
-            onTag={setTag}
+              {subjectTab === 'listening' && (
+                <>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => setIsDrillModalOpen(true)}
+                    disabled={items.length === 0}
+                  >
+                    自适应组卷
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    leftIcon={<PlayIcon size="xs" />}
+                    onClick={() => void handleQuickDrill()}
+                    loading={quickDrilling}
+                    disabled={filteredItems.length === 0}
+                  >
+                    一键组卷重练
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={startReview}
+                    disabled={filteredItems.length === 0}
+                  >
+                    快速复习
+                  </Button>
+                </>
+              )}
+
+              {subjectTab === 'reading' && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<PlayIcon size="xs" />}
+                  onClick={() => setReadingReviewSignal((n) => n + 1)}
+                  disabled={(summary?.reading.total ?? 0) === 0}
+                >
+                  阅读错题快速重做
+                </Button>
+              )}
+            </div>
+          }
+        />
+      )}
+
+      {/* 顶部全科概览条 + 科目分栏导航（阅读重做态隐藏以保持沉浸） */}
+      {!readingReviewActive && (
+        <div className="mb-4 space-y-3">
+          {summary && (
+            <Surface
+              elevation="flat"
+              padding="none"
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5"
+            >
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-caption">
+                <button
+                  type="button"
+                  onClick={() => setSubjectTab('listening')}
+                  className="inline-flex items-center gap-1.5 text-ink-2 transition-colors hover:text-accent"
+                >
+                  <span className="text-ink-3">听力待掌握</span>
+                  <span className="tnum font-mono text-fine font-semibold text-ink">
+                    {summary.listening.pending}
+                  </span>
+                  <span className="tnum font-mono text-ink-3">/ {summary.listening.total}</span>
+                </button>
+                <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setSubjectTab('reading')}
+                  className="inline-flex items-center gap-1.5 text-ink-2 transition-colors hover:text-accent"
+                >
+                  <span className="text-ink-3">阅读待掌握</span>
+                  <span className="tnum font-mono text-fine font-semibold text-ink">
+                    {summary.reading.pending}
+                  </span>
+                  <span className="tnum font-mono text-ink-3">/ {summary.reading.total}</span>
+                </button>
+                <div className="h-3.5 w-px bg-line" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setSubjectTab('wt')}
+                  className="inline-flex items-center gap-1.5 text-ink-2 transition-colors hover:text-accent"
+                >
+                  <span className="text-ink-3">写译待复盘</span>
+                  <span className="tnum font-mono text-fine font-semibold text-ink">
+                    {summary.writingTranslation.pending}
+                  </span>
+                  {summary.writingTranslation.lowScore > 0 && (
+                    <Badge tone="warn" className="tnum font-mono">
+                      低分 {summary.writingTranslation.lowScore}
+                    </Badge>
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => goTarget('vocab')}
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-pill border border-line-strong bg-surface-sunken px-3 py-1 text-caption font-medium text-ink-2 transition-colors hover:border-accent/50 hover:text-accent"
+              >
+                <BookOpenIcon size="xs" className="text-accent" />
+                <span>
+                  {vocabDue > 0
+                    ? `词汇待复习 (${vocabDue})`
+                    : vocabWeak > 0
+                      ? `易忘词汇 (${vocabWeak})`
+                      : '词汇中心复习'}
+                </span>
+                <ArrowRightIcon size="xs" />
+              </button>
+            </Surface>
+          )}
+
+          <Tabs<SubjectTab>
+            aria-label="全科错题本科目切换"
+            items={subjectTabItems}
+            value={subjectTab}
+            onChange={(next) => {
+              setSubjectTab(next)
+              setReadingReviewActive(false)
+            }}
           />
         </div>
+      )}
 
-        {loadError && (
-          <InlineAlert
-            tone="bad"
-            action={
-              <Button size="sm" variant="ghost" onClick={() => void load(query)}>
-                重试
-              </Button>
-            }
-          >
-            加载失败：{loadError.message}
-          </InlineAlert>
-        )}
+      {/* 科目 1：听力错题（100% 兼容原有全功能 + 原音复听/上次误选/解析补强） */}
+      {subjectTab === 'listening' && (
+        <div className="space-y-5">
+          <div className="sticky top-0 z-20 -mx-2 border-b border-line bg-canvas px-2 py-2.5">
+            <FilterBar
+              mastered={mastered}
+              section={section}
+              year={year}
+              questionType={questionType}
+              tag={tag}
+              availableYears={availableYears}
+              availableTags={availableTags}
+              filteredCount={filteredItems.length}
+              totalCount={items.length}
+              refreshing={refreshing}
+              onMastered={setMastered}
+              onSection={setSection}
+              onYear={setYear}
+              onQuestionType={setQuestionType}
+              onTag={setTag}
+            />
+          </div>
 
-        {editError && (
-          <InlineAlert tone="bad" onDismiss={() => setEditError(null)}>
-            操作失败：{editError}
-          </InlineAlert>
-        )}
+          {loadError && (
+            <InlineAlert
+              tone="bad"
+              action={
+                <Button size="sm" variant="ghost" onClick={() => void load(query)}>
+                  重试
+                </Button>
+              }
+            >
+              加载失败：{loadError.message}
+            </InlineAlert>
+          )}
 
-        {!loadError && items.length === 0 && (
-          <EmptyState
-            title="错题本还是空的"
-            hint="去做一套真题，答错的题目会自动收进这里，方便集中回顾。"
-            action={
-              <Button variant="primary" onClick={onGoLibrary}>
-                去做一套题
-              </Button>
-            }
-          />
-        )}
+          {editError && (
+            <InlineAlert tone="bad" onDismiss={() => setEditError(null)}>
+              操作失败：{editError}
+            </InlineAlert>
+          )}
 
-        {!loadError && items.length > 0 && filteredItems.length === 0 && hasClientFilter && (
-          <EmptyState
-            compact
-            title="当前年份或题型筛选下暂无错题"
-            hint="可以清空年份与题型筛选以查看全部错题。"
-            action={
-              <Button variant="outline" onClick={resetAllFilters}>
-                重置筛选条件
-              </Button>
-            }
-          />
-        )}
+          {!loadError && items.length === 0 && (
+            <EmptyState
+              title="听力错题本还是空的"
+              hint="去做一套听力真题或全真整卷模考，答错的题目会自动收进这里，支持原音复听与自适应重练。"
+              action={
+                <Button variant="primary" onClick={() => goTarget('library')}>
+                  去做一套听力题
+                </Button>
+              }
+            />
+          )}
 
-        {filteredItems.length > 0 && (
-          <>
-            {/* 轻量批量操作栏 */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-4 py-2.5">
-              <div className="flex items-center gap-3">
-                <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-fine text-ink-2">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleSelectAll}
-                    className="h-4 w-4 rounded-xs border-line-strong accent-accent"
+          {!loadError && items.length > 0 && filteredItems.length === 0 && hasClientFilter && (
+            <EmptyState
+              compact
+              title="当前年份或题型筛选下暂无错题"
+              hint="可以清空年份与题型筛选以查看全部错题。"
+              action={
+                <Button variant="outline" onClick={resetAllFilters}>
+                  重置筛选条件
+                </Button>
+              }
+            />
+          )}
+
+          {filteredItems.length > 0 && (
+            <>
+              {/* 轻量批量操作栏 */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-4 py-2.5">
+                <div className="flex items-center gap-3">
+                  <label className="inline-flex min-h-6 cursor-pointer items-center gap-2 text-fine text-ink-2">
+                    <input
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 rounded-xs border-line-strong accent-accent"
+                    />
+                    <span>全选当前列表</span>
+                  </label>
+                  <span className="tnum font-mono text-caption text-ink-3">
+                    已选 {selectedIds.size} / {filteredItems.length} 题
+                  </span>
+                  {refreshing && <Spinner size="sm" />}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    leftIcon={<CheckIcon size="xs" />}
+                    disabled={selectedIds.size === 0}
+                    onClick={handleBatchMastered}
+                  >
+                    批量标为已掌握
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    disabled={selectedIds.size === 0}
+                    onClick={handleReviewSelected}
+                  >
+                    重练选中题目
+                  </Button>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {filteredItems.map((item) => (
+                  <WrongItemCard
+                    key={item.questionId}
+                    item={item}
+                    expanded={showAll || item.mastered !== 2 || expandedIds.has(item.questionId)}
+                    collapsible={!showAll && item.mastered === 2}
+                    selected={selectedIds.has(item.questionId)}
+                    onToggleSelect={() => toggleSelect(item.questionId)}
+                    onToggle={() => toggleExpand(item.questionId)}
+                    onUpdate={updateItem}
+                    onOpenSettings={onOpenSettings}
                   />
-                  <span>全选当前列表</span>
-                </label>
-                <span className="tnum font-mono text-caption text-ink-3">
-                  已选 {selectedIds.size} / {filteredItems.length} 题
-                </span>
-                {refreshing && <Spinner size="sm" />}
+                ))}
               </div>
+            </>
+          )}
+        </div>
+      )}
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  leftIcon={<CheckIcon size="xs" />}
-                  disabled={selectedIds.size === 0}
-                  onClick={handleBatchMastered}
-                >
-                  批量标为已掌握
-                </Button>
-                <Button
-                  size="xs"
-                  variant="subtle"
-                  disabled={selectedIds.size === 0}
-                  onClick={handleReviewSelected}
-                >
-                  重练选中题目
-                </Button>
-              </div>
-            </div>
+      {/* 科目 2：阅读错题 */}
+      {subjectTab === 'reading' && (
+        <ReadingWrongPanel
+          showAll={showAll}
+          onGoReading={() => goTarget('reading')}
+          onOpenSettings={onOpenSettings}
+          onSummaryChange={() => void loadSummary()}
+          onReviewModeChange={setReadingReviewActive}
+          startReviewSignal={readingReviewSignal}
+        />
+      )}
 
-            <div className="space-y-3">
-              {filteredItems.map((item) => (
-                <WrongItemCard
-                  key={item.questionId}
-                  item={item}
-                  expanded={showAll || item.mastered !== 2 || expandedIds.has(item.questionId)}
-                  collapsible={!showAll && item.mastered === 2}
-                  selected={selectedIds.has(item.questionId)}
-                  onToggleSelect={() => toggleSelect(item.questionId)}
-                  onToggle={() => toggleExpand(item.questionId)}
-                  onUpdate={updateItem}
-                  onOpenSettings={onOpenSettings}
-                />
-              ))}
-            </div>
-          </>
-        )}
-      </div>
+      {/* 科目 3：写作翻译复盘 */}
+      {subjectTab === 'wt' && (
+        <WtReviewPanel
+          showAll={showAll}
+          onGoWt={() => goTarget('writing-translation')}
+          onSummaryChange={() => void loadSummary()}
+        />
+      )}
 
       <DrillConfigModal
         isOpen={isDrillModalOpen}

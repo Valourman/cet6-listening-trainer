@@ -59,7 +59,11 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '全局导航',
     items: [
       { keys: ['Ctrl', 'K'], label: '打开 / 关闭全局命令面板' },
-      { keys: ['Ctrl', '1–9'], label: '切换主导航页面', note: '模考进行中屏蔽' },
+      {
+        keys: ['Ctrl', '1–9'],
+        label: '切换主导航页面',
+        note: '1 听力真题 · 2 听力专项 · 3 阅读理解 · 4 写作翻译 · 5 全真模考 · 6 词汇中心 · 7 错题本 · 8 学习统计 · 9 学习资源（模考进行中屏蔽）'
+      },
       { keys: ['?'], label: '打开 / 关闭快捷键帮助' },
       { keys: ['Esc'], label: '关闭当前弹窗或面板' }
     ]
