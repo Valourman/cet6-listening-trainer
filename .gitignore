@@ -57,3 +57,15 @@ _*.cjs
 
 # 临时产物
 .tmp/
+
+# 本地 AI 助手工作与归档目录（绝不入库）
+.claude/
+.workbuddy-ai/
+
+# 宣传片工程重型产物与临时采集目录（源码、脚本与轻量化音频可入库）
+promo-video/node_modules/
+promo-video/out/
+promo-video/.tmp-userdata/
+promo-video/.capture-tools/
+promo-video/public/textures/
+
