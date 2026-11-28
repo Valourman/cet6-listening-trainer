@@ -69,3 +69,6 @@ promo-video/.tmp-userdata/
 promo-video/.capture-tools/
 promo-video/public/textures/
 
+# 开源展示媒体（保留 README 用 GIF 与 WebP 截图）
+!docs/media/**
+
