@@ -257,17 +257,21 @@ describe('写作翻译级别隔离与种子库增量同步测试', () => {
     }
 
     const realSeedPath = resolve('resources/seed.db')
-    expect(existsSync(realSeedPath)).toBe(true)
-    const sdb = new Database(realSeedPath, { readonly: true })
-    try {
-      const counts = sdb
-        .prepare(`SELECT level, COUNT(*) AS cnt FROM papers GROUP BY level`)
-        .all() as Array<{ level: string; cnt: number }>
-      const byLevel = Object.fromEntries(counts.map((c) => [c.level, c.cnt]))
-      expect(byLevel['CET4']).toBe(43)
-      expect(byLevel['CET6']).toBe(43)
-    } finally {
-      sdb.close()
+    // resources/seed.db 为 9MB+ 二进制种子库，由 .gitignore (*.db) 排除不入 Git；
+    // 本地开发与打包机强制校验，CI 环境缺少该文件时跳过只读库计数检查。
+    if (!process.env.CI || existsSync(realSeedPath)) {
+      expect(existsSync(realSeedPath)).toBe(true)
+      const sdb = new Database(realSeedPath, { readonly: true })
+      try {
+        const counts = sdb
+          .prepare(`SELECT level, COUNT(*) AS cnt FROM papers GROUP BY level`)
+          .all() as Array<{ level: string; cnt: number }>
+        const byLevel = Object.fromEntries(counts.map((c) => [c.level, c.cnt]))
+        expect(byLevel['CET4']).toBe(43)
+        expect(byLevel['CET6']).toBe(43)
+      } finally {
+        sdb.close()
+      }
     }
   })
 })
