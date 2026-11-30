@@ -4,28 +4,71 @@ import { questionRepo } from '../../db/repositories/question.repository'
 import { settingsRepo } from '../../db/repositories/settings.repository'
 import { transcriptRepo } from '../../db/repositories/transcript.repository'
 import type { SectionCode } from '../../../shared/types/domain'
-import {
-  abortAgentRequest,
-  registerAbortController,
-  releaseAbortController
-} from '../agent/agent-runtime'
+import { abortAgentRequest, bindAgentAbortSignal } from '../agent/agent-runtime'
 import { formatTranscriptLines } from '../agent/analyze.service'
-import { streamChat, type ChatMessage } from './openai.provider'
+import {
+  LISTENING_PROMPT_VERSION,
+  buildExplainQuestionMessages,
+  buildPreviewOptionsMessages
+} from '../agent/prompts/listening.prompt'
+import { isLocalEndpoint, streamChat } from './openai.provider'
 
 export const PROMPT_VERSION = {
-  explainQuestion: 'q-explain-v2',
-  analyzeTranscript: 't-analyze-v1',
-  previewOptions: 'opt-preview-v1'
+  explainQuestion: LISTENING_PROMPT_VERSION.explainQuestion,
+  previewOptions: LISTENING_PROMPT_VERSION.previewOptions
 } as const
+
+export interface CachedLookupResult {
+  content: string
+  fallbackModel?: string
+}
+
+function resolveQuestionTargetType(
+  selectedLabel: string | null | undefined,
+  answerLabel: string
+): string {
+  const norm = selectedLabel?.trim().toUpperCase() || ''
+  if (norm && norm !== answerLabel.trim().toUpperCase()) {
+    return `question:${norm}`
+  }
+  return 'question'
+}
 
 export class AiService {
   abort(requestId: string): void {
     abortAgentRequest(requestId)
   }
 
-  getCachedQuestionExplanation(questionId: number): string | null {
+  getCachedQuestionExplanation(
+    questionId: number,
+    selectedLabel?: string | null
+  ): CachedLookupResult | null {
     const { model } = settingsRepo.getAiCredentials()
-    return aiAnalysisRepo.find('question', questionId, PROMPT_VERSION.explainQuestion, model)
+    const ctx = questionRepo.findAiContextById(questionId)
+    const targetType = ctx
+      ? resolveQuestionTargetType(selectedLabel, ctx.answerLabel)
+      : 'question'
+
+    const exact = aiAnalysisRepo.find(
+      targetType,
+      questionId,
+      PROMPT_VERSION.explainQuestion,
+      model
+    )
+    if (exact) return { content: exact }
+
+    // 同模型未命中时，仅查找同 targetType 的跨模型缓存；
+    // 当考生传入具体错选（question:X）时，不再回退通用 'question' 缓存，确保生成针对性误选排雷。
+    const fallbackSameTarget = aiAnalysisRepo.findAnyModelWithMeta(
+      targetType,
+      questionId,
+      PROMPT_VERSION.explainQuestion
+    )
+    if (fallbackSameTarget) {
+      return { content: fallbackSameTarget.content, fallbackModel: fallbackSameTarget.model }
+    }
+
+    return null
   }
 
   async explainQuestion(
@@ -33,19 +76,21 @@ export class AiService {
     requestId: string,
     onDelta: (delta: string) => void,
     forceRefresh = false,
-    onReasoningDelta?: (delta: string) => void
+    onReasoningDelta?: (delta: string) => void,
+    selectedLabel?: string | null,
+    signal?: AbortSignal
   ): Promise<{ fullText: string; cached: boolean }> {
     // 1. 优先查缓存
     if (!forceRefresh) {
-      const cached = this.getCachedQuestionExplanation(questionId)
+      const cached = this.getCachedQuestionExplanation(questionId, selectedLabel)
       if (cached) {
-        return { fullText: cached, cached: true }
+        return { fullText: cached.content, cached: true }
       }
     }
 
     // 2. 检查配置
     const aiConfig = settingsRepo.getAiCredentials()
-    if (!aiConfig.apiKey) {
+    if (!aiConfig.apiKey && !isLocalEndpoint(aiConfig.baseUrl)) {
       throw new Error('[NO_API_KEY] 尚未配置 API Key，请点击右上角「设置」配置大模型凭证')
     }
 
@@ -80,52 +125,24 @@ export class AiService {
       ).slice(0, 20)
     }
 
-    // 5. 组装 Prompt
+    // 5. 组装 Prompt（含考生实际误选 selectedLabel）
     const transcriptText = transcriptLines.join('\n')
     const optionsText = ctx.options.map((o) => `${o.label}. ${o.content}`).join('\n')
     const levelLabel = ctx.level === 'CET4' ? 'CET-4 四级' : 'CET-6 六级'
-    const wrongNoteLine = ctx.wrongNote?.trim()
-      ? `\n【考生备注】${ctx.wrongNote.trim()}`
-      : ''
+    const messages = buildExplainQuestionMessages({
+      levelLabel,
+      paperTitle: ctx.paperTitle,
+      qNo: ctx.qNo,
+      section: ctx.section,
+      stem: ctx.stem,
+      optionsText,
+      answerLabel: ctx.answerLabel,
+      selectedLabel,
+      wrongNote: ctx.wrongNote,
+      transcriptText
+    })
 
-    const systemPrompt = `你是一位精通大学英语${levelLabel}听力教学的权威名师。
-请针对给定的听力题目、选项、听力原文背景和标准答案，输出一份对词汇薄弱学生极其友好的高质量 Markdown 解析。
-
-格式规范如下：
-### 1. 【选项精准中译与关键词】
-逐一给出 A/B/C/D 四个选项的准确中文意译，**加粗**各选项的核心差异实词，并对选项中的重难点词/短语标注音标与释义：
-- **A.** 中文意译（关键词：...）
-- **B.** 中文意译（关键词：...）
-- **C.** 中文意译（关键词：...）
-- **D.** 中文意译（关键词：...）
-
-### 2. 【考点定位与同义替换】
-- 说明本题考察的核心信息点（如事实细节、因果推断、主旨意图、态度观点等）。
-- 精准摘录听力原文线索句并附中文翻译，明确列出 **「原文表述 ↔ 正确选项」** 的同义替换或推论逻辑。
-
-### 3. 【干扰项剖析】
-逐一剖析其他未被选中的 3 个干扰项，指出其设错陷阱（如：原词干扰、张冠李戴、未提及、概念偷换、反向矛盾等）。
-
-### 4. 【精听与发音难点】
-- 提取线索句中 1~2 个关键听力词汇/短语（音标 + 语境释义）。
-- 若存在连读（Liaison）、弱读（Weak form）、失爆或同化现象，做出简要发音提醒。`
-
-    const userPrompt = `【试卷】${ctx.paperTitle}（${levelLabel}）
-【题目编号】第 ${ctx.qNo} 题（Section ${ctx.section}）
-【题干】${ctx.stem || '（无印制题干，题干随音频提问）'}
-【选项】
-${optionsText}
-【标准答案】${ctx.answerLabel}${wrongNoteLine}
-
-【关联听力原文片段】
-${transcriptText || '（暂无对应听力文本）'}`
-
-    const messages: ChatMessage[] = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt }
-    ]
-
-    const controller = registerAbortController(requestId)
+    const { signal: boundSignal, release } = bindAgentAbortSignal(requestId, signal)
 
     try {
       const fullText = await streamChat({
@@ -134,15 +151,16 @@ ${transcriptText || '（暂无对应听力文本）'}`
         model: aiConfig.model,
         temperature: aiConfig.temperature,
         messages,
-        signal: controller.signal,
+        signal: boundSignal,
         onChunk: onDelta,
         onReasoningChunk: onReasoningDelta
       })
 
       // 仅在流返回有效内容时保存到数据库缓存，避免缓存空串
       if (fullText.trim()) {
+        const targetType = resolveQuestionTargetType(selectedLabel, ctx.answerLabel)
         aiAnalysisRepo.save(
-          'question',
+          targetType,
           questionId,
           PROMPT_VERSION.explainQuestion,
           aiConfig.model,
@@ -151,17 +169,26 @@ ${transcriptText || '（暂无对应听力文本）'}`
       }
       return { fullText, cached: false }
     } finally {
-      releaseAbortController(requestId, controller)
+      release()
     }
   }
 
-  getCachedOptionsPreview(paperId: number, section: SectionCode): string | null {
+  getCachedOptionsPreview(paperId: number, section: SectionCode): CachedLookupResult | null {
     const targetId = paperId * 100 + (section.charCodeAt(0) - 64)
     const { model } = settingsRepo.getAiCredentials()
-    return (
-      aiAnalysisRepo.find('section_option_guide', targetId, PROMPT_VERSION.previewOptions, model) ??
-      aiAnalysisRepo.findAnyModel('section_option_guide', targetId, PROMPT_VERSION.previewOptions)
+    const exact = aiAnalysisRepo.find(
+      'section_option_guide',
+      targetId,
+      PROMPT_VERSION.previewOptions,
+      model
     )
+    if (exact) return { content: exact }
+    const anyHit = aiAnalysisRepo.findAnyModelWithMeta(
+      'section_option_guide',
+      targetId,
+      PROMPT_VERSION.previewOptions
+    )
+    return anyHit ? { content: anyHit.content, fallbackModel: anyHit.model } : null
   }
 
   /**
@@ -173,18 +200,19 @@ ${transcriptText || '（暂无对应听力文本）'}`
     requestId: string,
     onDelta: (delta: string) => void,
     forceRefresh = false,
-    onReasoningDelta?: (delta: string) => void
+    onReasoningDelta?: (delta: string) => void,
+    signal?: AbortSignal
   ): Promise<{ fullText: string; cached: boolean }> {
     const targetId = paperId * 100 + (section.charCodeAt(0) - 64)
     if (!forceRefresh) {
       const cached = this.getCachedOptionsPreview(paperId, section)
       if (cached) {
-        return { fullText: cached, cached: true }
+        return { fullText: cached.content, cached: true }
       }
     }
 
     const aiConfig = settingsRepo.getAiCredentials()
-    if (!aiConfig.apiKey) {
+    if (!aiConfig.apiKey && !isLocalEndpoint(aiConfig.baseUrl)) {
       throw new Error('[NO_API_KEY] 尚未配置 API Key，请点击右上角「设置」配置大模型凭证')
     }
 
@@ -203,33 +231,15 @@ ${transcriptText || '（暂无对应听力文本）'}`
       return `第 ${q.qNo} 题（题型：${q.type}${q.stem ? ` | 题干：${q.stem}` : ''}）\n${optLines}`
     })
 
-    const systemPrompt = `你是一位精通大学英语${levelLabel}听力的名师。
-现在有一位英语基础薄弱的考生即将听这段音频，他连选项都看不懂。请你**仅根据给出的 A/B/C/D 选项**做「听前选项速通导读」。
+    const messages = buildPreviewOptionsMessages({
+      levelLabel,
+      paperTitle: paper.title,
+      levelCode: paper.level || 'CET6',
+      section,
+      blocks
+    })
 
-严格约束：
-1. 你没有音频原文也没有标准答案，**严禁猜测、推断或暗示哪个选项是正确答案**（零剧透）。
-2. 语言简洁紧凑，重点帮助考生在听音前快速看懂每个选项的意思和差异。
-
-请严格按以下 Markdown 结构输出：
-### 1. 【本节话题与场景预判】
-用 2~3 句话概括这一节可能围绕什么主题展开、常见对话/讲座角色关系。
-
-### 2. 【逐题选项速懂】
-按题号逐题列出，每题包含：
-- **第 X 题**（一句话预判可能怎么问，如“询问原因/建议/观点”）
-  - **A.** 简洁中文意译（**加粗差异核心词**）
-  - **B.** 简洁中文意译（**加粗差异核心词**）
-  - **C.** 简洁中文意译（**加粗差异核心词**）
-  - **D.** 简洁中文意译（**加粗差异核心词**）
-
-### 3. 【本节必背高频词与短语】
-提取本节选项中最影响理解的 8~12 个核心单词或短语：\`word\` /音标/ 词性. 中文释义。`
-
-    const userPrompt = `【试卷】${paper.title}（${paper.level || 'CET6'}）· Section ${section}
-【题目选项列表】
-${blocks.join('\n\n')}`
-
-    const controller = registerAbortController(requestId)
+    const { signal: boundSignal, release } = bindAgentAbortSignal(requestId, signal)
 
     try {
       const fullText = await streamChat({
@@ -237,11 +247,8 @@ ${blocks.join('\n\n')}`
         apiKey: aiConfig.apiKey,
         model: aiConfig.model,
         temperature: aiConfig.temperature,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt }
-        ],
-        signal: controller.signal,
+        messages,
+        signal: boundSignal,
         onChunk: onDelta,
         onReasoningChunk: onReasoningDelta
       })
@@ -257,7 +264,7 @@ ${blocks.join('\n\n')}`
       }
       return { fullText, cached: false }
     } finally {
-      releaseAbortController(requestId, controller)
+      release()
     }
   }
 }

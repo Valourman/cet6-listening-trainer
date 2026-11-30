@@ -1,5 +1,4 @@
-import * as echarts from 'echarts'
-import type { EChartsOption } from 'echarts'
+import { echarts, type EChartsOption } from '../../lib/echarts-setup'
 import type {
   MockExamStatsSummary,
   OverallStatsSummary,
@@ -719,8 +718,20 @@ export function mockScoreTrendOption(
         const r = item.readingScore !== null ? item.readingScore.toFixed(1) : '—'
         const w = item.writingScore !== null ? item.writingScore.toFixed(1) : '—'
         const t = item.translationScore !== null ? item.translationScore.toFixed(1) : '—'
+        const esc = (s: string): string =>
+          s.replace(/[&<>"']/g, (ch) =>
+            ch === '&'
+              ? '&amp;'
+              : ch === '<'
+                ? '&lt;'
+                : ch === '>'
+                  ? '&gt;'
+                  : ch === '"'
+                    ? '&quot;'
+                    : '&#39;'
+          )
         return [
-          `<b>${item.title}</b> (${item.date})`,
+          `<b>${esc(item.title)}</b> (${esc(item.date)})`,
           `总分：<b style="font-family:${p.fontMono}">${item.totalScore?.toFixed(1) ?? '—'}</b> / 710`,
           `听 ${l} · 读 ${r} · 写 ${w} · 译 ${t}`
         ].join('<br/>')

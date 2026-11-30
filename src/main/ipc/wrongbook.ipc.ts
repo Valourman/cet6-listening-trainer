@@ -1,8 +1,11 @@
 import { ipcMain } from 'electron'
 import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
+import { paperRepo } from '../db/repositories/paper.repository'
 import { wrongBookRepo } from '../db/repositories/wrongbook.repository'
-import { guard, ipcFail } from '../utils/errors'
+import { hydrateWrongBookAudio } from '../services/media/audio-resolver.service'
+import { guard } from '../utils/errors'
+import { parseOrFail } from './helpers'
 
 /**
  * 全科错题本通道。三段式：① Zod 校验入参 → ② 调仓储 → ③ 结构化错误。
@@ -14,12 +17,13 @@ const mastered = z.union([z.literal(0), z.literal(1), z.literal(2)])
 const listInput = z
   .object({
     mastered: mastered.optional(),
-    tag: z.string().optional(),
+    tag: z.string().max(32).optional(),
     section: z.enum(['A', 'B', 'C']).optional(),
-    limit: z.number().int().nonnegative().optional(),
+    limit: z.number().int().nonnegative().max(500).optional(),
     offset: z.number().int().nonnegative().optional()
   })
   .strict()
+  .optional()
 
 const patchInput = z
   .object({
@@ -112,22 +116,26 @@ const updateWtInput = z
   })
   .strict()
 
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
+const recordReviewInput = z
+  .object({
+    subject: z.enum(['listening', 'reading']),
+    count: z.number().int().nonnegative().max(500),
+    correctCount: z.number().int().nonnegative().max(500),
+    durationMs: z.number().finite().min(0).max(7_200_000).optional()
+  })
+  .strict()
+  .refine((d) => d.correctCount <= d.count, {
+    message: 'correctCount 不能大于 count',
+    path: ['correctCount']
+  })
 
 export function registerWrongBookIpc(): void {
-  ipcMain.handle(IPC.WRONGBOOK_LIST, (_event, raw: unknown) =>
+  ipcMain.handle(IPC.WRONGBOOK_LIST, (_event, raw?: unknown) =>
     guard(() => {
-      const q = parseOrFail(listInput, raw, 'WrongBookQuery 不合法')
-      return wrongBookRepo.list(q)
+      const q = parseOrFail(listInput, raw, 'WrongBookQuery 不合法') ?? {}
+      const items = wrongBookRepo.list(q)
+      const paperIds = items.map((it) => it.paperId).filter((id): id is number => id !== undefined)
+      return hydrateWrongBookAudio(items, paperRepo.getAudioSourceMap(paperIds))
     })
   )
 
@@ -195,6 +203,13 @@ export function registerWrongBookIpc(): void {
         '写译复盘 submissionId 与 patch 不合法'
       )
       wrongBookRepo.updateWtReview(submissionId, patch)
+    })
+  )
+
+  ipcMain.handle(IPC.WRONGBOOK_RECORD_REVIEW, (_event, raw: unknown) =>
+    guard(() => {
+      const input = parseOrFail(recordReviewInput, raw, '错题复习记录参数不合法')
+      wrongBookRepo.recordReview(input)
     })
   )
 }

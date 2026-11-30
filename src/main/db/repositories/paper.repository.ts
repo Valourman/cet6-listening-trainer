@@ -1,6 +1,7 @@
+import { basename } from 'node:path'
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import { resolveAssetFile } from '../../utils/paths'
+import { toQuestionType, toSection } from './common'
 import {
   CET4_SECTION_TITLES,
   CET6_SECTION_TITLES,
@@ -10,7 +11,6 @@ import {
   type PaperUpsertInput,
   type PeaksPayload,
   type QuestionDetail,
-  type QuestionType,
   type SectionCode,
   type SectionGroup,
   type StemSource,
@@ -50,14 +50,36 @@ export interface PaperMeta {
   level: 'CET4' | 'CET6'
 }
 
+export interface PaperAudioSource {
+  filePath: string
+  level: string
+}
+
 export interface PaperRepository {
+  count(): number
   list(): PaperSummary[]
   findMetaById(paperId: number): PaperMeta | null
   findDetail(paperId: number): PaperDetail | null
+  getAudioSourceMap(paperIds: number[]): Map<number, PaperAudioSource>
   getOptionsScanSource(paperId: number): OptionsScanSource | null
   getSectionPreviewSource(paperId: number, section: SectionCode): SectionPreviewSource | null
   upsert(input: PaperUpsertInput): number
   remove(paperId: number): void
+}
+
+interface PaperMetaRow {
+  id: number
+  title: string
+  level: string | null
+}
+
+type QuestionUpsertRow = PaperUpsertInput['questions'][number] & {
+  topic?: string | null
+  topicSource?: string | null
+}
+
+type TranscriptUpsertRow = PaperUpsertInput['transcripts'][number] & {
+  aligned?: 0 | 1 | boolean | null
 }
 
 interface PaperListRow {
@@ -125,16 +147,6 @@ const PAPER_SELECT = `
     FROM papers p`
 
 const PAPER_ORDER = ' ORDER BY p.year DESC, p.month DESC, p.set_no ASC'
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') return raw
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
 
 function toStemSource(raw: string | null): StemSource | null {
   if (raw === 'printed' || raw === 'asr') return raw
@@ -237,15 +249,18 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
   )
 
   return {
+    count(): number {
+      const row = db.prepare<[], { count: number }>(`SELECT COUNT(*) AS count FROM papers`).get()
+      return row?.count ?? 0
+    },
+
     list(): PaperSummary[] {
       const rows = listStmt.all() as PaperListRow[]
       return rows.map(toSummary)
     },
 
     findMetaById(paperId: number): PaperMeta | null {
-      const row = findMetaStmt.get(paperId) as
-        | { id: number; title: string; level: string | null }
-        | undefined
+      const row = findMetaStmt.get(paperId) as PaperMetaRow | undefined
       if (!row) return null
       const isCet4 =
         (row.level ?? '').toUpperCase() === 'CET4' ||
@@ -263,19 +278,15 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
       if (!paperRow) return null
 
       const audioRow = audioStmt.get(paperId) as AudioRow | undefined
-      // 音频可能落在用户目录，也可能打在 app.asar 里，按试卷级别逐根目录探测。
-      // 探测不到就是 null —— 绝不拼一个「看起来能用」的路径出来，
-      // 否则播放器会静默 404 或串到另一级别的同名文件。
-      const resolved = audioRow ? resolveAssetFile(audioRow.file_path, paperRow.level) : null
-      const audio: AudioAssetInfo | null =
-        audioRow && resolved
-          ? {
-              id: audioRow.id,
-              absolutePath: resolved,
-              durationMs: audioRow.duration_ms,
-              peaks: parsePeaks(audioRow.peaks)
-            }
-          : null
+      const audio: AudioAssetInfo | null = audioRow
+        ? {
+            id: audioRow.id,
+            audioUrl: null,
+            fileName: basename(audioRow.file_path),
+            durationMs: audioRow.duration_ms,
+            peaks: parsePeaks(audioRow.peaks)
+          }
+        : null
 
       const optionsByQuestion = new Map<number, OptionRow[]>()
       for (const row of optionsStmt.all(paperId) as OptionRow[]) {
@@ -318,8 +329,35 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
       return { paper: toSummary(paperRow), audio, sections }
     },
 
+    getAudioSourceMap(paperIds: number[]): Map<number, PaperAudioSource> {
+      const uniqueIds = Array.from(new Set(paperIds.filter((id) => Number.isInteger(id) && id > 0)))
+      const map = new Map<number, PaperAudioSource>()
+      if (uniqueIds.length === 0) return map
+
+      const placeholders = uniqueIds.map(() => '?').join(',')
+      const rows = db
+        .prepare<
+          number[],
+          { paper_id: number; level: string; file_path: string | null }
+        >(
+          `SELECT p.id AS paper_id,
+                  p.level,
+                  (SELECT a.file_path FROM audio_assets a WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1) AS file_path
+             FROM papers p
+            WHERE p.id IN (${placeholders})`
+        )
+        .all(...uniqueIds)
+
+      for (const r of rows) {
+        if (r.file_path) {
+          map.set(r.paper_id, { filePath: r.file_path, level: r.level })
+        }
+      }
+      return map
+    },
+
     getOptionsScanSource(paperId: number): OptionsScanSource | null {
-      const paperRow = findStmt.get(paperId) as PaperListRow | undefined
+      const paperRow = findMetaStmt.get(paperId) as PaperMetaRow | undefined
       if (!paperRow) return null
 
       const questions = (questionsStmt.all(paperId) as QuestionRow[]).map((q) => ({
@@ -339,7 +377,7 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
     },
 
     getSectionPreviewSource(paperId: number, section: SectionCode): SectionPreviewSource | null {
-      const paperRow = findStmt.get(paperId) as PaperListRow | undefined
+      const paperRow = findMetaStmt.get(paperId) as PaperMetaRow | undefined
       if (!paperRow) return null
 
       const optionsByQuestion = new Map<number, Array<{ label: string; content: string }>>()
@@ -435,15 +473,16 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
         }
 
         const insertQuestion = db.prepare(
-          `INSERT INTO questions (paper_id, section, q_no, type, stem, stem_source, audio_start_ms, audio_end_ms, answer_label, explanation, difficulty)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO questions (paper_id, section, q_no, type, stem, stem_source, audio_start_ms, audio_end_ms, answer_label, explanation, difficulty, topic, topic_source)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         const insertOption = db.prepare(
           `INSERT INTO options (question_id, label, content) VALUES (?, ?, ?)`
         )
         const idByQNo = new Map<number, number>()
 
-        for (const q of input.questions) {
+        for (const rawQ of input.questions) {
+          const q = rawQ as QuestionUpsertRow
           const info = insertQuestion.run(
             paperId,
             q.section,
@@ -455,7 +494,9 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
             q.audioEndMs ?? null,
             q.answerLabel,
             q.explanation ?? null,
-            q.difficulty ?? null
+            q.difficulty ?? null,
+            q.topic ?? null,
+            q.topicSource ?? null
           )
           const questionId = Number(info.lastInsertRowid)
           idByQNo.set(q.qNo, questionId)
@@ -465,10 +506,12 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
         }
 
         const insertTranscript = db.prepare(
-          `INSERT INTO transcripts (paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, question_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO transcripts (paper_id, section, seq, speaker, text_en, text_zh, start_ms, end_ms, aligned, question_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        for (const t of input.transcripts) {
+        for (const rawT of input.transcripts) {
+          const t = rawT as TranscriptUpsertRow
+          const aligned = t.aligned === 0 || t.aligned === false ? 0 : 1
           insertTranscript.run(
             paperId,
             t.section,
@@ -478,6 +521,7 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
             t.textZh ?? null,
             t.startMs,
             t.endMs,
+            aligned,
             t.qNo == null ? null : (idByQNo.get(t.qNo) ?? null)
           )
         }
@@ -494,18 +538,25 @@ export function createPaperRepository(db: Database.Database): PaperRepository {
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: PaperRepository | null = null
 
-/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行。 */
+/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行；数据库重建时自动刷新。 */
 function repo(): PaperRepository {
-  singleton ??= createPaperRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createPaperRepository(currentDb)
+  }
   return singleton
 }
 
 export const paperRepo: PaperRepository = {
+  count: () => repo().count(),
   list: () => repo().list(),
   findMetaById: (paperId) => repo().findMetaById(paperId),
   findDetail: (paperId) => repo().findDetail(paperId),
+  getAudioSourceMap: (paperIds) => repo().getAudioSourceMap(paperIds),
   getOptionsScanSource: (paperId) => repo().getOptionsScanSource(paperId),
   getSectionPreviewSource: (paperId, section) => repo().getSectionPreviewSource(paperId, section),
   upsert: (input) => repo().upsert(input),

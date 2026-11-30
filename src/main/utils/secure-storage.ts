@@ -26,10 +26,16 @@ export function decryptSecret(cipherText: string): string {
   if (!cipherText) return ''
   try {
     if (cipherText.startsWith('enc:')) {
-      const buf = Buffer.from(cipherText.slice(4), 'base64')
-      if (typeof safeStorage !== 'undefined' && safeStorage.decryptString) {
-        return safeStorage.decryptString(buf)
+      if (
+        typeof safeStorage === 'undefined' ||
+        !safeStorage.isEncryptionAvailable?.() ||
+        !safeStorage.decryptString
+      ) {
+        console.warn('[secure-storage] 当前环境 safeStorage 不可用，无法解密 enc: 密文，按空值处理')
+        return ''
       }
+      const buf = Buffer.from(cipherText.slice(4), 'base64')
+      return safeStorage.decryptString(buf)
     } else if (cipherText.startsWith('b64:')) {
       return Buffer.from(cipherText.slice(4), 'base64').toString('utf8')
     }
@@ -41,6 +47,15 @@ export function decryptSecret(cipherText: string): string {
   // safeStorage 密文）。一律按「解不出来」处理，绝不原样回传给调用方当密钥用。
   console.warn('[secure-storage] 密文缺少 enc:/b64: 前缀，按空值处理')
   return ''
+}
+
+export type SecretStorageMode = 'safeStorage' | 'fallback_base64' | 'none'
+
+export function getSecretStorageMode(cipherText: string | null | undefined): SecretStorageMode {
+  if (!cipherText) return 'none'
+  if (cipherText.startsWith('enc:')) return 'safeStorage'
+  if (cipherText.startsWith('b64:')) return 'fallback_base64'
+  return 'none'
 }
 
 export function maskApiKey(apiKey: string): string {

@@ -31,6 +31,8 @@ import DrillPage from './DrillPage'
 
 interface TopicDrillPageProps {
   onOpenSettings?: () => void
+  initialDrill?: DrillComposeResult | null
+  onConsumeInitialDrill?: () => void
 }
 
 const COUNT_OPTIONS: SegmentedOption<number>[] = [
@@ -61,7 +63,9 @@ interface ActiveTopicConfig {
 }
 
 export default function TopicDrillPage({
-  onOpenSettings
+  onOpenSettings,
+  initialDrill = null,
+  onConsumeInitialDrill
 }: TopicDrillPageProps): React.JSX.Element {
   const [stats, setStats] = useState<TopicStat[] | null>(null)
   const [loading, setLoading] = useState(true)
@@ -105,6 +109,13 @@ export default function TopicDrillPage({
   useEffect(() => {
     loadTopics()
   }, [loadTopics])
+
+  useEffect(() => {
+    if (initialDrill && initialDrill.items.length > 0) {
+      setDrillResult(initialDrill)
+      onConsumeInitialDrill?.()
+    }
+  }, [initialDrill, onConsumeInitialDrill])
 
   const topicCards = useMemo<TopicStat[]>(() => {
     const map = new Map<TopicCode, TopicStat>()

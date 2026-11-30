@@ -6,6 +6,7 @@ interface ErrorBoundaryProps {
   children: ReactNode
   onGoHome?: () => void
   homeLabel?: string
+  isRoot?: boolean
 }
 
 interface ErrorBoundaryState {
@@ -46,7 +47,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   render(): ReactNode {
     if (this.state.error) {
-      const { onGoHome, homeLabel = '返回听力真题' } = this.props
+      const { onGoHome, homeLabel = '返回听力真题', isRoot = false } = this.props
       return (
         <Surface elevation="raised" padding="lg" className="mx-auto my-6 max-w-2xl border-bad/35">
           <div className="flex items-start gap-3">
@@ -55,11 +56,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-mono text-micro tracking-wider text-bad uppercase">
-                RENDER ERROR
+                {isRoot ? 'APPLICATION ERROR' : 'RENDER ERROR'}
               </p>
-              <h2 className="mt-0.5 text-heading font-semibold text-ink">该视图渲染遇到意外错误</h2>
+              <h2 className="mt-0.5 text-heading font-semibold text-ink">
+                {isRoot ? '应用界面遇到意外错误' : '该视图渲染遇到意外错误'}
+              </h2>
               <p className="mt-1 text-fine leading-relaxed text-ink-3">
-                已隔离当前页面，您的音频、作答进度与其余导航区仍可正常使用。
+                {isRoot
+                  ? '本地学习数据已安全保存在 SQLite 数据库中，你可以尝试重置视图或重载应用恢复。'
+                  : '已隔离当前页面，您的音频、作答进度与其余导航区仍可正常使用。'}
               </p>
             </div>
           </div>
@@ -77,6 +82,16 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             >
               重试加载
             </Button>
+            {isRoot && (
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<RefreshIcon size="sm" />}
+                onClick={() => window.location.reload()}
+              >
+                重载应用
+              </Button>
+            )}
             <Button
               variant="outline"
               size="sm"

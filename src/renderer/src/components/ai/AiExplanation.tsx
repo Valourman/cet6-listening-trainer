@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import { nextAiRequestId } from '../../lib/ai-request-id'
 import AiReasoningBlock from './AiReasoningBlock'
 import {
   Badge,
@@ -17,6 +18,7 @@ import {
 
 interface AiExplanationProps {
   questionId: number
+  selectedLabel?: string | null
   onOpenSettings?: () => void
 }
 
@@ -24,6 +26,7 @@ type Status = 'idle' | 'streaming' | 'done' | 'error'
 
 export default function AiExplanation({
   questionId,
+  selectedLabel,
   onOpenSettings
 }: AiExplanationProps): React.JSX.Element {
   const [status, setStatus] = useState<Status>('idle')
@@ -31,12 +34,15 @@ export default function AiExplanation({
   const [reasoning, setReasoning] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [cached, setCached] = useState(false)
+  const [fallbackModel, setFallbackModel] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
   const activeReqIdRef = useRef<string | null>(null)
   const unsubStreamRef = useRef<(() => void) | null>(null)
   const copyTimerRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
+  const lastForceRefreshRef = useRef(false)
+  const contentRef = useRef('')
 
   const cleanupStream = useCallback(() => {
     unsubStreamRef.current?.()
@@ -50,13 +56,16 @@ export default function AiExplanation({
     }
   }, [])
 
-  // questionId 变更或卸载时，清理进行中流订阅与定时器并复位组件状态
+  // questionId 或 selectedLabel 变更或卸载时，清理进行中流订阅与定时器并复位组件状态
   useEffect(() => {
+    lastForceRefreshRef.current = false
+    contentRef.current = ''
     setStatus('idle')
     setContent('')
     setReasoning('')
     setErrorMsg(null)
     setCached(false)
+    setFallbackModel(null)
     setCopied(false)
 
     return () => {
@@ -71,7 +80,7 @@ export default function AiExplanation({
         void window.api.ai.abort(reqId).catch(() => {})
       }
     }
-  }, [questionId, cleanupStream])
+  }, [questionId, selectedLabel, cleanupStream])
 
   const startAnalysis = async (forceRefresh = false): Promise<void> => {
     cleanupStream()
@@ -81,19 +90,23 @@ export default function AiExplanation({
       void window.api.ai.abort(prevId).catch(() => {})
     }
 
-    const reqId = `q_${questionId}_${Date.now()}`
+    lastForceRefreshRef.current = forceRefresh
+    const reqId = nextAiRequestId(`q_${questionId}`)
     activeReqIdRef.current = reqId
+    contentRef.current = ''
     setStatus('streaming')
     setContent('')
     setReasoning('')
     setErrorMsg(null)
     setCached(false)
+    setFallbackModel(null)
 
     unsubStreamRef.current = subscribeAiRequest(reqId, {
       onChunk: (delta) => {
         if (!mountedRef.current || activeReqIdRef.current !== reqId) return
+        contentRef.current += delta
         setStatus('streaming')
-        setContent((prev) => prev + delta)
+        setContent(contentRef.current)
       },
       onReasoningChunk: (delta) => {
         if (!mountedRef.current || activeReqIdRef.current !== reqId) return
@@ -115,14 +128,18 @@ export default function AiExplanation({
     })
 
     try {
-      const res = await call(() => window.api.ai.explainQuestion(questionId, reqId, forceRefresh))
+      const res = await call(() =>
+        window.api.ai.explainQuestion(questionId, reqId, forceRefresh, selectedLabel)
+      )
       if (!mountedRef.current || activeReqIdRef.current !== reqId) return
       if (res.cached && res.cachedContent) {
         activeReqIdRef.current = null
         cleanupStream()
+        contentRef.current = res.cachedContent
         setContent(res.cachedContent)
         setStatus('done')
         setCached(true)
+        setFallbackModel(res.fallbackModel ?? null)
       }
     } catch (err) {
       if (!mountedRef.current || activeReqIdRef.current !== reqId) return
@@ -139,12 +156,12 @@ export default function AiExplanation({
     if (!reqId) return
     activeReqIdRef.current = null
     cleanupStream()
-    setStatus('done')
+    setStatus(contentRef.current.trim() ? 'done' : 'idle')
     await call(() => window.api.ai.abort(reqId)).catch(() => {})
   }
 
   const handleCopy = (): void => {
-    if (!content) return
+    if (!content.trim()) return
     void navigator.clipboard
       ?.writeText(content)
       .then(() => {
@@ -182,7 +199,11 @@ export default function AiExplanation({
             <SparklesIcon size="xs" />
             AI 名师解析
           </Badge>
-          {cached && <Badge tone="neutral">命中本地缓存</Badge>}
+          {cached && (
+            <Badge tone={fallbackModel ? 'warn' : 'neutral'}>
+              {fallbackModel ? `沿用 ${fallbackModel} 缓存` : '命中本地缓存'}
+            </Badge>
+          )}
           {status === 'streaming' && (
             <span className="flex items-center gap-1.5 text-fine text-accent">
               <Spinner size="sm" />
@@ -200,14 +221,16 @@ export default function AiExplanation({
 
           {status === 'done' && (
             <>
-              <Button
-                variant="ghost"
-                size="sm"
-                leftIcon={copied ? <CheckIcon size="xs" /> : <CopyIcon size="xs" />}
-                onClick={handleCopy}
-              >
-                {copied ? '已复制' : '复制解析'}
-              </Button>
+              {content.trim() && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leftIcon={copied ? <CheckIcon size="xs" /> : <CopyIcon size="xs" />}
+                  onClick={handleCopy}
+                >
+                  {copied ? '已复制' : '复制解析'}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -230,7 +253,11 @@ export default function AiExplanation({
                 去配置 API Key
               </Button>
             ) : !isMissingApiKey(errorMsg) ? (
-              <Button variant="subtle" size="sm" onClick={() => void startAnalysis()}>
+              <Button
+                variant="subtle"
+                size="sm"
+                onClick={() => void startAnalysis(lastForceRefreshRef.current)}
+              >
                 重试
               </Button>
             ) : undefined

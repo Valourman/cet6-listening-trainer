@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type {
   DrillComposeResult,
   DrillItem,
@@ -89,6 +89,15 @@ export default function DrillPage({
   const [audioError, setAudioError] = useState<string | null>(null)
   const [confirmExitOpen, setConfirmExitOpen] = useState(false)
   const [result, setResult] = useState<DrillSubmitResult | null>(null)
+  const mountedRef = useRef(true)
+  const submittingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const playing = usePlayerStore((s) => s.playing)
   const currentItem: DrillItem | undefined = items[currentIndex]
@@ -96,8 +105,10 @@ export default function DrillPage({
   // 挂载/卸载及切题时重置播放器状态与音频报错，防止上一题状态污染
   useEffect(() => {
     setAudioError(null)
+    playerEngine.pause()
     usePlayerStore.getState().reset()
     return () => {
+      playerEngine.pause()
       usePlayerStore.getState().reset()
     }
   }, [currentItem?.questionId])
@@ -177,6 +188,8 @@ export default function DrillPage({
   }
 
   const handleSubmit = async (): Promise<void> => {
+    if (submitting || submittingRef.current) return
+    submittingRef.current = true
     setSubmitting(true)
     setSubmitError(null)
     try {
@@ -188,14 +201,19 @@ export default function DrillPage({
         }))
       }
       const res = await call(() => window.api.drill.submit(payload))
+      if (!mountedRef.current) return
       runViewTransition({
         kind: 'push',
         update: () => setResult(res)
       })
     } catch (e) {
+      if (!mountedRef.current) return
       setSubmitError(e instanceof Error ? e.message : '交卷失败，请重试')
     } finally {
-      setSubmitting(false)
+      submittingRef.current = false
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
     }
   }
 
@@ -371,7 +389,11 @@ export default function DrillPage({
                     })}
                   </ul>
 
-                  <AiExplanation questionId={item.questionId} onOpenSettings={onOpenSettings} />
+                  <AiExplanation
+                    questionId={item.questionId}
+                    selectedLabel={selectedLabel}
+                    onOpenSettings={onOpenSettings}
+                  />
                 </div>
                 </Surface>
               </div>
@@ -572,6 +594,7 @@ export default function DrillPage({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
+                        e.stopPropagation()
                         selectAnswer(option.label as OptionLabel)
                       }
                     }}

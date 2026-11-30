@@ -4,7 +4,7 @@ import RegionsPlugin from 'wavesurfer.js/plugins/regions'
 import type { PeaksPayload, TranscriptLine } from '@shared/types/domain'
 import { observeThemeScope, resolveCssToken } from '../../lib/css-color'
 import { playerEngine } from '../../lib/player-engine'
-import { usePlayerStore } from '../../stores/player.store'
+import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
 import { pickActiveSentenceId } from '../transcript/pickActiveSentence'
 import { Skeleton } from '../ui'
 import { cn } from '../../lib/cn'
@@ -119,9 +119,15 @@ export default function Waveform({
   const onFinishRef = useRef(onFinish)
   const onReadyRef = useRef(onReady)
   const onErrorRef = useRef(onError)
+  const initialPeaksRef = useRef(peaks)
+  const initialKnownDurationMsRef = useRef(knownDurationMs)
+  const initialInteractRef = useRef(interact)
   onFinishRef.current = onFinish
   onReadyRef.current = onReady
   onErrorRef.current = onError
+  initialPeaksRef.current = peaks
+  initialKnownDurationMsRef.current = knownDurationMs
+  initialInteractRef.current = interact
 
   const [phase, setPhase] = useState<Phase>('loading')
   const [percent, setPercent] = useState(0)
@@ -151,13 +157,17 @@ export default function Waveform({
     const container = containerRef.current
     if (!container) return
 
+    let destroyed = false
+
     setPhase('loading')
     setPercent(0)
 
     const initialPalette = readWaveformPalette(container)
     paletteRef.current = initialPalette
 
-    const peakSeries = pickPeakSeries(peaks)
+    const peakSeries = pickPeakSeries(initialPeaksRef.current)
+    const initialKnownDurationMs = initialKnownDurationMsRef.current
+    const initialInteract = initialInteractRef.current
     const regions = RegionsPlugin.create()
     regionsRef.current = regions
 
@@ -175,19 +185,25 @@ export default function Waveform({
       barRadius: 1.5,
       // 关掉自动归一化，安静段就该看起来安静
       normalize: false,
-      interact,
+      interact: initialInteract,
       // 有缓存就先把图渲出来，省掉整段解码的等待
       ...(peakSeries ? { peaks: [peakSeries] } : {}),
-      ...(peakSeries && knownDurationMs > 0 ? { duration: knownDurationMs / 1000 } : {}),
+      ...(peakSeries && initialKnownDurationMs > 0
+        ? { duration: initialKnownDurationMs / 1000 }
+        : {}),
       plugins: [regions]
     })
 
     wsRef.current = ws
     playerEngine.attach(ws)
 
-    const offLoading = ws.on('loading', (value) => setPercent(Math.round(value)))
+    const offLoading = ws.on('loading', (value) => {
+      if (destroyed) return
+      setPercent(Math.round(value))
+    })
 
     const offReady = ws.on('ready', (duration) => {
+      if (destroyed) return
       setPhase('ready')
       setPercent(100)
       usePlayerStore.getState().setDurationMs(duration * 1000)
@@ -195,10 +211,17 @@ export default function Waveform({
       onReadyRef.current?.()
     })
 
-    const offPlay = ws.on('play', () => usePlayerStore.getState().setPlaying(true))
-    const offPause = ws.on('pause', () => usePlayerStore.getState().setPlaying(false))
+    const offPlay = ws.on('play', () => {
+      if (destroyed) return
+      usePlayerStore.getState().setPlaying(true)
+    })
+    const offPause = ws.on('pause', () => {
+      if (destroyed) return
+      usePlayerStore.getState().setPlaying(false)
+    })
 
     const offFinish = ws.on('finish', () => {
+      if (destroyed) return
       usePlayerStore.getState().setPlaying(false)
       const loop = usePlayerStore.getState().loopRegion
       if (loop) {
@@ -213,6 +236,7 @@ export default function Waveform({
 
     let lastTick = 0
     const syncTime = (seconds: number): void => {
+      if (destroyed) return
       const now = performance.now()
       if (now - lastTick < TICK_INTERVAL_MS) return
       lastTick = now
@@ -220,11 +244,11 @@ export default function Waveform({
     }
     const offTime = ws.on('timeupdate', syncTime)
     const offSeek = ws.on('seeking', (seconds) => {
+      if (destroyed) return
       lastTick = 0
       usePlayerStore.getState().setCurrentTimeMs(seconds * 1000)
     })
 
-    let destroyed = false
     let pendingLoopSeek = false
     let loopReentering = false
 
@@ -264,15 +288,29 @@ export default function Waveform({
     })
 
     const offRegionUpdated = regions.on('region-updated', (region) => {
-      if (region.id !== LOOP_REGION_ID) return
+      if (destroyed || region.id !== LOOP_REGION_ID) return
+      const minSec = MIN_LOOP_MS / 1000
+      let startMs = Math.round(region.start * 1000)
+      let endMs = Math.round(region.end * 1000)
+      if (endMs - startMs < MIN_LOOP_MS) {
+        const durationSec = ws.getDuration()
+        let clampedStart = region.start
+        let clampedEnd = clampedStart + minSec
+        if (durationSec > minSec && clampedEnd > durationSec) {
+          clampedEnd = durationSec
+          clampedStart = Math.max(0, clampedEnd - minSec)
+        }
+        region.setOptions({ start: clampedStart, end: clampedEnd })
+        startMs = Math.round(clampedStart * 1000)
+        endMs = Math.max(startMs + MIN_LOOP_MS, Math.round(clampedEnd * 1000))
+      }
       const store = usePlayerStore.getState()
-      const startMs = Math.round(region.start * 1000)
-      const endMs = Math.round(region.end * 1000)
       if (store.loopRegion?.startMs === startMs && store.loopRegion?.endMs === endMs) return
       store.setLoop(startMs, endMs)
     })
 
     const offError = ws.on('error', (error) => {
+      if (destroyed) return
       setPhase('error')
       onErrorRef.current(error.message || '音频加载失败')
     })

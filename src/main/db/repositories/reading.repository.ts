@@ -22,6 +22,10 @@ import {
   sectionCodeFromQNo
 } from '../../services/reading/reading-scoring.service'
 import { ipcFail } from '../../utils/errors'
+import { clampInt } from '../../utils/numbers'
+
+/** 单次阅读作答耗时封顶 24 小时，防 NaN 与休眠跨天污染统计 */
+const MAX_DURATION_MS = 86_400_000
 
 interface ReadingPaperRow {
   id: number
@@ -158,9 +162,14 @@ export function createReadingRepository(
   }
 
   function buildPaperSummaries(papers: ReadingPaperRow[]): ReadingPaperSummary[] {
+    if (papers.length === 0) return []
+
+    const paperIds = papers.map((p) => p.id)
+    const placeholders = paperIds.map(() => '?').join(',')
+
     const attemptRows = db
       .prepare<
-        [],
+        number[],
         {
           id: number
           paper_id: number
@@ -172,9 +181,10 @@ export function createReadingRepository(
       >(
         `SELECT id, paper_id, scope, scaled_score, correct_count, finished_at
            FROM reading_attempts
+          WHERE paper_id IN (${placeholders})
           ORDER BY finished_at DESC, id DESC`
       )
-      .all()
+      .all(...paperIds)
 
     const countByPaper = new Map<number, number>()
     const latestFullByPaper = new Map<number, (typeof attemptRows)[number]>()
@@ -190,7 +200,7 @@ export function createReadingRepository(
 
     const secStatsRows = db
       .prepare<
-        [],
+        number[],
         { paper_id: number; section_code: string; total: number; correct: number }
       >(
         `SELECT rq.paper_id,
@@ -200,9 +210,10 @@ export function createReadingRepository(
            FROM reading_attempt_answers raa
            JOIN reading_questions rq ON rq.id = raa.question_id
            JOIN reading_passages rp ON rp.id = rq.passage_id
+          WHERE rq.paper_id IN (${placeholders})
           GROUP BY rq.paper_id, rp.section_code`
       )
-      .all()
+      .all(...paperIds)
 
     const secByPaper = new Map<number, Map<ReadingSectionCode, { correct: number; total: number }>>()
     for (const r of secStatsRows) {
@@ -404,10 +415,16 @@ export function createReadingRepository(
         items.map((it) => ({ sectionCode: it.sectionCode, isCorrect: it.isCorrect }))
       )
 
-      const nowIso = nowFn().toISOString()
-      const durationMs = Math.max(0, Math.round(input.durationMs))
-      const startedAt =
-        input.startedAt || new Date(nowFn().getTime() - durationMs).toISOString()
+      const now = nowFn()
+      const nowIso = now.toISOString()
+      const durationMs = clampInt(input.durationMs, 0, MAX_DURATION_MS, 0)
+      let startedAt: string
+      if (typeof input.startedAt === 'string' && input.startedAt.trim().length > 0) {
+        const parsedMs = Date.parse(input.startedAt)
+        startedAt = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : nowIso
+      } else {
+        startedAt = new Date(now.getTime() - durationMs).toISOString()
+      }
 
       const insertAttempt = db.prepare(
         `INSERT INTO reading_attempts
@@ -614,10 +631,15 @@ export function createReadingRepository(
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: ReadingRepository | null = null
 
 function repo(): ReadingRepository {
-  singleton ??= createReadingRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createReadingRepository(currentDb)
+  }
   return singleton
 }
 

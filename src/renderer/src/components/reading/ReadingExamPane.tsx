@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   OptionItem,
   ReadingPassageDetail,
@@ -7,6 +7,7 @@ import type {
   ReadingSectionCode
 } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
+import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 import { Badge, Button, Collapsible, FlagIcon, MarkdownView, Surface } from '../ui'
 
@@ -76,6 +77,14 @@ function computeOptionFocus(options: OptionItem[]): {
   return { sharedWords, focusByLabel }
 }
 
+const EMPTY_OPTION_FOCUS: {
+  sharedWords: string[]
+  focusByLabel: Record<string, string[]>
+} = {
+  sharedWords: [],
+  focusByLabel: {}
+}
+
 export default function ReadingExamPane({
   passages,
   activeSection,
@@ -95,13 +104,107 @@ export default function ReadingExamPane({
 }: ReadingExamPaneProps): React.JSX.Element {
   const currentPassage =
     passages.find((p) => p.sectionCode === activeSection) ?? passages[0] ?? null
+  const currentPassageId = currentPassage?.id ?? null
 
   const [activeBlankQNo, setActiveBlankQNo] = useState<number>(26)
+  const [focusedQuestionId, setFocusedQuestionId] = useState<number | null>(null)
   const [selectedSnippet, setSelectedSnippet] = useState<string>('')
   const [highlightedPara, setHighlightedPara] = useState<string | null>(null)
   const [expandedExplanations, setExpandedExplanations] = useState<Record<number, boolean>>({})
   const [paraHighlights, setParaHighlights] = useState<Record<string, boolean>>({})
   const leftPaneRef = useRef<HTMLDivElement | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setSelectedSnippet('')
+    setHighlightedPara(null)
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = null
+    }
+  }, [activeSection, currentPassageId])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = null
+      }
+    }
+  }, [])
+
+  const currentQuestions = useMemo(() => currentPassage?.questions ?? [], [currentPassage])
+  const effectiveFocusedQId =
+    focusedQuestionId && currentQuestions.some((q) => q.id === focusedQuestionId)
+      ? focusedQuestionId
+      : (currentQuestions[0]?.id ?? null)
+
+  // 阅读双栏键盘流：J/K 切题，A-D 直接选答（Section C 仔细阅读）
+  useEffect(() => {
+    if (readonly || currentQuestions.length === 0 || !currentPassage) return
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
+      if (isTextInputTarget(event.target)) return
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      const key = event.key
+      const upper = key.toUpperCase()
+
+      if (upper === 'J' || upper === 'K' || key === 'ArrowDown' || key === 'ArrowUp') {
+        if (currentPassage.passageType === 'banked_cloze') {
+          const idx = currentQuestions.findIndex((q) => q.qNo === activeBlankQNo)
+          const base = idx >= 0 ? idx : 0
+          const delta = upper === 'J' || key === 'ArrowDown' ? 1 : -1
+          const nextIdx = Math.max(0, Math.min(currentQuestions.length - 1, base + delta))
+          const nextQ = currentQuestions[nextIdx]
+          if (nextQ) {
+            event.preventDefault()
+            setActiveBlankQNo(nextQ.qNo)
+          }
+          return
+        }
+
+        const idx = currentQuestions.findIndex((q) => q.id === effectiveFocusedQId)
+        const base = idx >= 0 ? idx : 0
+        const delta = upper === 'J' || key === 'ArrowDown' ? 1 : -1
+        const nextIdx = Math.max(0, Math.min(currentQuestions.length - 1, base + delta))
+        const nextQ = currentQuestions[nextIdx]
+        if (nextQ) {
+          event.preventDefault()
+          setFocusedQuestionId(nextQ.id)
+          document
+            .querySelector<HTMLElement>(`[data-reading-q-id="${nextQ.id}"]`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+        }
+        return
+      }
+
+      if (
+        currentPassage.passageType === 'careful' &&
+        (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D')
+      ) {
+        const target =
+          currentQuestions.find((q) => q.id === effectiveFocusedQId) ?? currentQuestions[0]
+        if (!target) return
+        if ((target.options ?? []).some((o) => o.label.toUpperCase() === upper)) {
+          event.preventDefault()
+          onSelectAnswer(target.id, answers[target.id] === upper ? null : upper)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    readonly,
+    currentPassage,
+    currentQuestions,
+    activeBlankQNo,
+    effectiveFocusedQId,
+    answers,
+    onSelectAnswer
+  ])
 
   const resultMap = useMemo(() => {
     const m = new Map<number, ReadingResultItem>()
@@ -158,13 +261,26 @@ export default function ReadingExamPane({
     return currentPassage.paragraphs.map((p) => p.label).filter((x): x is string => Boolean(x))
   }, [currentPassage])
 
+  const optionFocusByQuestionId = useMemo(() => {
+    const m = new Map<number, { sharedWords: string[]; focusByLabel: Record<string, string[]> }>()
+    if (currentPassage?.passageType !== 'careful') return m
+    for (const q of currentPassage.questions) {
+      m.set(q.id, computeOptionFocus(q.options ?? []))
+    }
+    return m
+  }, [currentPassage])
+
   const scrollToPara = (paraLabel: string): void => {
     setHighlightedPara(paraLabel)
     const target = leftPaneRef.current?.querySelector<HTMLElement>(
       `[data-para-label="${paraLabel}"]`
     )
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    window.setTimeout(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null
       setHighlightedPara((curr) => (curr === paraLabel ? null : curr))
     }, 2200)
   }
@@ -501,9 +617,19 @@ export default function ReadingExamPane({
           const res = resultMap.get(q.id)
           const isFlagged = !!flaggedQuestions?.[q.id]
           const isExpOpen = !!expandedExplanations[q.id]
+          const isFocused = !readonly && q.id === effectiveFocusedQId
 
           return (
-            <Surface key={q.id} elevation="raised" padding="md" className="space-y-2.5">
+            <div
+              key={q.id}
+              data-reading-q-id={q.id}
+              onClick={() => setFocusedQuestionId(q.id)}
+            >
+              <Surface
+                elevation="raised"
+                padding="md"
+                className={cn('space-y-2.5', isFocused && 'ring-1 ring-accent/40')}
+              >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="tnum font-mono text-fine font-bold text-accent">
@@ -612,7 +738,8 @@ export default function ReadingExamPane({
                   </div>
                 </Collapsible>
               )}
-            </Surface>
+              </Surface>
+            </div>
           )
         })}
       </div>
@@ -682,12 +809,22 @@ export default function ReadingExamPane({
           const sel = answers[q.id] ?? null
           const res = resultMap.get(q.id)
           const opts = q.options ?? []
-          const focus = computeOptionFocus(opts)
+          const focus = optionFocusByQuestionId.get(q.id) ?? EMPTY_OPTION_FOCUS
           const isFlagged = !!flaggedQuestions?.[q.id]
           const isExpOpen = !!expandedExplanations[q.id]
 
+          const isFocused = !readonly && q.id === effectiveFocusedQId
           return (
-            <Surface key={q.id} elevation="raised" padding="md" className="space-y-3">
+            <div
+              key={q.id}
+              data-reading-q-id={q.id}
+              onClick={() => setFocusedQuestionId(q.id)}
+            >
+              <Surface
+                elevation="raised"
+                padding="md"
+                className={cn('space-y-3', isFocused && 'ring-1 ring-accent/40')}
+              >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="tnum font-mono text-fine font-bold text-accent">
@@ -808,7 +945,8 @@ export default function ReadingExamPane({
                   </div>
                 </Collapsible>
               )}
-            </Surface>
+              </Surface>
+            </div>
           )
         })}
       </div>

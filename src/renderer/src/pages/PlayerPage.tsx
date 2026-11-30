@@ -9,7 +9,6 @@ import type {
   SectionCode,
   TranscriptLine
 } from '@shared/types/domain'
-import { buildAudioUrl } from '@shared/audio-url'
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { playerEngine } from '../lib/player-engine'
@@ -96,6 +95,7 @@ export default function PlayerPage({
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<AttemptResult | null>(null)
+  const [confirmExitMockOpen, setConfirmExitMockOpen] = useState(false)
 
   /** 选项扫描与听前辅助弹窗状态 */
   const [optionScan, setOptionScan] = useState<PaperOptionScanResult | null>(null)
@@ -154,6 +154,7 @@ export default function PlayerPage({
     setAnswering(false)
     setSubmitError(null)
     setStartError(null)
+    setConfirmExitMockOpen(false)
     setNarrowTab(mode === 'mock' ? 'questions' : 'transcript')
     attemptIdRef.current = null
     submittedRef.current = false
@@ -212,7 +213,7 @@ export default function PlayerPage({
     return toSentenceStarts(allSentences)
   }, [allSentences])
 
-  const audioUrl = detail?.audio ? buildAudioUrl(detail.audio.absolutePath) : null
+  const audioUrl = detail?.audio?.audioUrl ?? null
   const currentQuestion = questions[currentIndex] ?? null
 
   const loadOptionScan = useCallback(async () => {
@@ -258,7 +259,9 @@ export default function PlayerPage({
     setIsAudioEnded(false)
     setAutoConfirmSubmit(false)
     try {
-      const { attemptId } = await call(() => window.api.attempt.start({ paperId, mode }))
+      const { attemptId } = await call(() =>
+        window.api.attempt.start({ paperId, mode: effectiveMode })
+      )
       if (!mountedRef.current || paperIdRef.current !== paperId) {
         void call(() => window.api.attempt.abandon(attemptId)).catch(() => {})
         return
@@ -272,7 +275,7 @@ export default function PlayerPage({
       )
       setAnswering(true)
       setNarrowTab('questions')
-      if (mode === 'mock') {
+      if (effectiveMode === 'mock') {
         playerEngine.setRate(1)
         playerEngine.seekMs(0)
         playerEngine.play()
@@ -286,11 +289,11 @@ export default function PlayerPage({
         setStarting(false)
       }
     }
-  }, [paperId, mode, questions])
+  }, [paperId, effectiveMode, questions])
 
   useEffect(() => {
     if (
-      mode === 'mock' &&
+      effectiveMode === 'mock' &&
       state.status === 'ready' &&
       !autoStartedMockRef.current &&
       !answering &&
@@ -301,25 +304,25 @@ export default function PlayerPage({
       autoStartedMockRef.current = true
       void startAttempt()
     }
-  }, [mode, state.status, answering, starting, questions.length, startAttempt])
+  }, [effectiveMode, state.status, answering, starting, questions.length, startAttempt])
 
   const handleAudioFinish = useCallback(() => {
-    if (mode === 'mock') {
+    if (rules.isMock) {
       setIsAudioEnded(true)
       playerEngine.pause()
       setAutoConfirmSubmit(true)
     }
-  }, [mode])
+  }, [rules.isMock])
 
   const handleAudioReady = useCallback(() => {
-    if (mode === 'mock') {
+    if (rules.isMock) {
       playerEngine.setRate(1)
       playerEngine.seekMs(0)
       if (answering) {
         playerEngine.play()
       }
     }
-  }, [mode, answering])
+  }, [rules.isMock, answering])
 
   const submitAttempt = useCallback(async () => {
     const id = attemptIdRef.current ?? useAttemptStore.getState().attemptId
@@ -335,6 +338,7 @@ export default function PlayerPage({
       const submitted = await call(() =>
         window.api.attempt.submit({ attemptId: id, answers: payload })
       )
+      if (!mountedRef.current) return
       submittedRef.current = true
       runViewTransition({
         kind: 'leave-paper',
@@ -347,11 +351,14 @@ export default function PlayerPage({
       })
       toast.success('已交卷，成绩单已生成')
     } catch (error) {
+      if (!mountedRef.current) return
       const message = error instanceof Error ? error.message : String(error)
       const conflict = (error as { code?: string }).code === 'CONFLICT'
       setSubmitError(conflict ? `交卷被拦截：${message}` : `交卷失败：${message}`)
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
     }
   }, [submitting, onSubmitted])
 
@@ -531,7 +538,9 @@ export default function PlayerPage({
         {audioError && (
           <InlineAlert tone="bad" className="mx-4 mt-3">
             音频加载失败：{audioError}
-            <span className="ml-1 break-all text-bad/80">（{detail.audio?.absolutePath}）</span>
+            <span className="ml-1 break-all text-bad/80">
+              （{detail.audio?.fileName ?? '音频资源'}）
+            </span>
           </InlineAlert>
         )}
 
@@ -584,7 +593,15 @@ export default function PlayerPage({
             variant="ghost"
             size="sm"
             leftIcon={<ChevronLeftIcon size="sm" />}
-            onClick={answering ? exitAnswering : onBack}
+            onClick={() => {
+              if (answering && rules.isMock) {
+                setConfirmExitMockOpen(true)
+              } else if (answering) {
+                exitAnswering()
+              } else {
+                onBack()
+              }
+            }}
             className="app-no-drag -ml-2 shrink-0"
           >
             {answering ? (rules.isMock ? '退出模考' : '退出答题') : '返回'}
@@ -858,6 +875,42 @@ export default function PlayerPage({
           </Dialog>
         </>
       )}
+      <Dialog
+        open={confirmExitMockOpen}
+        onClose={() => setConfirmExitMockOpen(false)}
+        size="sm"
+        title="确认退出全真听力模考？"
+        description="退出后将放弃本场模考作答进度，不会生成成绩单。"
+        footer={
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setConfirmExitMockOpen(false)}
+              autoFocus
+            >
+              继续模考
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                setConfirmExitMockOpen(false)
+                abandonIfNeeded()
+                playerEngine.pause()
+                useAttemptStore.getState().reset()
+                onBack()
+              }}
+            >
+              确认退出模考
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          当前全真听力模考尚未交卷，确认退出将直接作废本场会话并返回真题库。
+        </p>
+      </Dialog>
     </div>
   )
 }

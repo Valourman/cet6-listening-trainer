@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { EChartsOption } from 'echarts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { EChartsOption } from '../../lib/echarts-setup'
 import type { MockScoreReportData } from '@shared/types/domain'
+import { stripGradingMetaBlock } from '@shared/grading-meta-strip'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { useThemeScopeVersion } from '../../lib/css-color'
 import { PageHeader } from '../layout'
@@ -24,6 +25,8 @@ interface MockScoreReportProps {
   onOpenSettings?: () => void
   onReviewListening?: (paperId: number, attemptId: number) => void
   onReviewReading?: (paperId: number, attemptId: number) => void
+  onGoWrongBook?: () => void
+  onGoWritingTranslation?: () => void
 }
 
 const RUBRIC_TIERS = [
@@ -40,10 +43,18 @@ export default function MockScoreReport({
   onBackToLobby,
   onOpenSettings,
   onReviewListening,
-  onReviewReading
+  onReviewReading,
+  onGoWrongBook,
+  onGoWritingTranslation
 }: MockScoreReportProps): React.JSX.Element {
   const [aiGrading, setAiGrading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
+  const [aiProgress, setAiProgress] = useState<string | null>(null)
+  const aiReqIdRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
+  const offProgressRef = useRef<(() => void) | null>(null)
+  const sessionIdRef = useRef(report.sessionId)
+  sessionIdRef.current = report.sessionId
   const [showRubric, setShowRubric] = useState(
     report.writingScore === null || report.translationScore === null
   )
@@ -54,6 +65,15 @@ export default function MockScoreReport({
   const [savingSelf, setSavingSelf] = useState(false)
 
   useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      offProgressRef.current?.()
+      offProgressRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     if (report.writingScore !== null) setSelfWriting(report.writingScore)
   }, [report.writingScore])
 
@@ -62,7 +82,10 @@ export default function MockScoreReport({
   }, [report.translationScore])
 
   const themeVersion = useThemeScopeVersion()
-  const palette = useMemo(() => chartPalette(), [themeVersion])
+  const palette = useMemo(() => {
+    void themeVersion
+    return chartPalette()
+  }, [themeVersion])
 
   const objectiveTotal = Math.round((report.listeningScore + report.readingScore) * 10) / 10
   const hasFullScore = report.totalScore !== null
@@ -104,18 +127,32 @@ export default function MockScoreReport({
   }, [report, palette])
 
   const handleAiGrade = async (): Promise<void> => {
+    if (aiGrading) return
+    const targetSessionId = report.sessionId
     setAiGrading(true)
     setAiError(null)
+    setAiProgress(null)
+    const reqId = `mock_grade_${targetSessionId}_${Date.now()}`
+    aiReqIdRef.current = reqId
+    offProgressRef.current?.()
+    const offProgress = window.api.mock.onGradeProgress((p) => {
+      if (!mountedRef.current) return
+      if (p.sessionId === targetSessionId) setAiProgress(p.label)
+    })
+    offProgressRef.current = offProgress
     try {
-      const updated = await call(() => window.api.mock.gradeSubjective(report.sessionId))
+      const updated = await call(() => window.api.mock.gradeSubjective(targetSessionId, reqId))
+      if (!mountedRef.current || sessionIdRef.current !== targetSessionId) return
       onUpdateReport(updated)
       setShowWtFeedback(true)
       toast.success('AI 写译精批与 710 总分合成完成！')
     } catch (e) {
+      if (!mountedRef.current || sessionIdRef.current !== targetSessionId) return
       setAiError(e instanceof Error ? e.message : String(e))
       // 若写作或翻译其中一项失败而另一项已落库，尝试拉取最新成绩单以展示已落库的局部批改结果
       try {
-        const partial = await call(() => window.api.mock.getResult(report.sessionId))
+        const partial = await call(() => window.api.mock.getResult(targetSessionId))
+        if (!mountedRef.current || sessionIdRef.current !== targetSessionId) return
         onUpdateReport(partial)
         if (partial.writingFeedback || partial.translationFeedback) {
           setShowWtFeedback(true)
@@ -124,26 +161,53 @@ export default function MockScoreReport({
         // 忽略兜底拉取失败
       }
     } finally {
-      setAiGrading(false)
+      offProgress()
+      if (offProgressRef.current === offProgress) {
+        offProgressRef.current = null
+      }
+      if (aiReqIdRef.current === reqId) {
+        aiReqIdRef.current = null
+      }
+      if (mountedRef.current) {
+        setAiProgress(null)
+        setAiGrading(false)
+      }
+    }
+  }
+
+  const handleCancelAiGrade = async (): Promise<void> => {
+    const reqId = aiReqIdRef.current
+    if (!reqId) return
+    try {
+      await window.api.ai.abort(reqId)
+      toast.info('已请求取消 AI 批改，正在进行中的上游请求将尽快终止')
+    } catch {
+      // 取消是尽力而为
     }
   }
 
   const handleSaveSelfScore = async (): Promise<void> => {
+    if (savingSelf) return
+    const targetSessionId = report.sessionId
     setSavingSelf(true)
     try {
       const updated = await call(() =>
         window.api.mock.setSelfScore({
-          sessionId: report.sessionId,
+          sessionId: targetSessionId,
           writingScore: selfWriting,
           translationScore: selfTranslation
         })
       )
+      if (!mountedRef.current || sessionIdRef.current !== targetSessionId) return
       onUpdateReport(updated)
       toast.success('已保存写译离线自评并合成 710 估算总分')
     } catch (e) {
+      if (!mountedRef.current) return
       toast.error(`保存自评失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
-      setSavingSelf(false)
+      if (mountedRef.current) {
+        setSavingSelf(false)
+      }
     }
   }
 
@@ -272,6 +336,16 @@ export default function MockScoreReport({
             >
               {showWtFeedback ? '收起写译作答与参考范文' : '查看写译作答、精批与范文'}
             </Button>
+            {onGoWrongBook && (
+              <Button size="sm" variant="outline" onClick={onGoWrongBook}>
+                前往错题本复盘
+              </Button>
+            )}
+            {onGoWritingTranslation && (
+              <Button size="sm" variant="ghost" onClick={onGoWritingTranslation}>
+                去写译工作台精修
+              </Button>
+            )}
           </div>
         </Surface>
 
@@ -303,8 +377,15 @@ export default function MockScoreReport({
               leftIcon={<SparklesIcon size="xs" />}
               onClick={() => void handleAiGrade()}
             >
-              {aiGrading ? '正在并行 AI 精批写作与翻译…' : '一键 AI 批改写译并生成 710 总分'}
+              {aiGrading
+                ? aiProgress ?? '正在并行 AI 精批写作与翻译…'
+                : '一键 AI 批改写译并生成 710 总分'}
             </Button>
+            {aiGrading && (
+              <Button size="sm" variant="ghost" onClick={() => void handleCancelAiGrade()}>
+                取消批改
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -433,7 +514,7 @@ export default function MockScoreReport({
               {report.writingFeedback && (
                 <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                   <span className="mb-1 block font-semibold text-ok">AI 批改详情：</span>
-                  <MarkdownView text={report.writingFeedback} />
+                  <MarkdownView text={stripGradingMetaBlock(report.writingFeedback)} />
                 </div>
               )}
             </div>
@@ -456,7 +537,7 @@ export default function MockScoreReport({
               {report.translationFeedback && (
                 <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                   <span className="mb-1 block font-semibold text-ok">AI 批改详情：</span>
-                  <MarkdownView text={report.translationFeedback} />
+                  <MarkdownView text={stripGradingMetaBlock(report.translationFeedback)} />
                 </div>
               )}
             </div>

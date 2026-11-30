@@ -28,7 +28,9 @@ interface ReadingWorkspaceProps {
   mode: 'mock' | 'practice'
   initialAttemptId?: number
   onBack: () => void
+  onSubmittedChange?: (submitted: boolean) => void
   onOpenSettings?: () => void
+  onGoWrongBook?: () => void
 }
 
 const MOCK_FULL_SEC = 40 * 60
@@ -63,11 +65,13 @@ function ReadingSessionTimer({
   ref?: Ref<ReadingTimerHandle>
 }): React.JSX.Element {
   const [elapsedSec, setElapsedSec] = useState(0)
+  const elapsedSecRef = useRef(0)
   const timeoutFiredRef = useRef(false)
   const onTimeoutRef = useRef(onTimeout)
   onTimeoutRef.current = onTimeout
 
   useEffect(() => {
+    elapsedSecRef.current = 0
     setElapsedSec(0)
     timeoutFiredRef.current = false
   }, [mode])
@@ -75,14 +79,13 @@ function ReadingSessionTimer({
   useEffect(() => {
     if (paused) return
     const timer = window.setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + 1
-        if (mode === 'mock' && next >= MOCK_FULL_SEC && !timeoutFiredRef.current) {
-          timeoutFiredRef.current = true
-          queueMicrotask(() => onTimeoutRef.current?.())
-        }
-        return next
-      })
+      const next = elapsedSecRef.current + 1
+      elapsedSecRef.current = next
+      setElapsedSec(next)
+      if (mode === 'mock' && next >= MOCK_FULL_SEC && !timeoutFiredRef.current) {
+        timeoutFiredRef.current = true
+        onTimeoutRef.current?.()
+      }
     }, 1000)
     return () => window.clearInterval(timer)
   }, [mode, paused])
@@ -90,9 +93,9 @@ function ReadingSessionTimer({
   useImperativeHandle(
     ref,
     () => ({
-      getElapsedMs: () => elapsedSec * 1000
+      getElapsedMs: () => elapsedSecRef.current * 1000
     }),
-    [elapsedSec]
+    []
   )
 
   const remainingSec = Math.max(0, MOCK_FULL_SEC - elapsedSec)
@@ -126,7 +129,9 @@ export default function ReadingWorkspace({
   mode,
   initialAttemptId,
   onBack,
-  onOpenSettings
+  onSubmittedChange,
+  onOpenSettings,
+  onGoWrongBook
 }: ReadingWorkspaceProps): React.JSX.Element {
   const [detail, setDetail] = useState<ReadingPaperDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -139,22 +144,44 @@ export default function ReadingWorkspace({
   const [highlightFocus, setHighlightFocus] = useState(mode === 'practice')
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<ReadingAttemptResult | null>(null)
+  const [addingUnanswered, setAddingUnanswered] = useState(false)
+  const [unansweredAdded, setUnansweredAdded] = useState(false)
 
   const [aiTrigger, setAiTrigger] = useState<ReadingAiTrigger | null>(null)
   const aiSeqRef = useRef(0)
   const timerRef = useRef<ReadingTimerHandle | null>(null)
   const startedAtRef = useRef<string>(new Date().toISOString())
+  const mountedRef = useRef(true)
+  const loadSeqRef = useRef(0)
+  const onSubmittedChangeRef = useRef(onSubmittedChange)
+  onSubmittedChangeRef.current = onSubmittedChange
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      loadSeqRef.current += 1
+    }
+  }, [])
+
+  const isSubmitted = Boolean(result)
+  useEffect(() => {
+    onSubmittedChangeRef.current?.(isSubmitted)
+  }, [isSubmitted])
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setError(null)
     try {
       const paperDetail = await call(() => window.api.reading.getPaper(paperId, scope))
+      if (!mountedRef.current || loadSeqRef.current !== seq) return
       setDetail(paperDetail)
       const firstSec = paperDetail.passages[0]?.sectionCode ?? (scope === 'full' ? 'A' : scope)
       setActiveSection(firstSec)
 
       if (initialAttemptId !== undefined) {
         const res = await call(() => window.api.reading.result(initialAttemptId))
+        if (!mountedRef.current || loadSeqRef.current !== seq) return
         setResult(res)
         const prefilled: Record<number, string | null> = {}
         for (const it of res.items) prefilled[it.questionId] = it.selectedLabel
@@ -165,12 +192,16 @@ export default function ReadingWorkspace({
         startedAtRef.current = new Date().toISOString()
       }
     } catch (e) {
+      if (!mountedRef.current || loadSeqRef.current !== seq) return
       setError(e instanceof Error ? e.message : String(e))
     }
   }, [paperId, scope, initialAttemptId])
 
   useEffect(() => {
     void load()
+    return () => {
+      loadSeqRef.current += 1
+    }
   }, [load])
 
   const allQuestions = useMemo(
@@ -200,14 +231,18 @@ export default function ReadingWorkspace({
           }))
         })
       )
+      if (!mountedRef.current) return
       setResult(submitted)
       toast.success(
         `交卷完成！答对 ${submitted.correctCount}/${submitted.totalCount} 题 · 估算 ${submitted.scaledScore.toFixed(1)} / ${submitted.maxScaledScore.toFixed(1)} 分`
       )
     } catch (e) {
+      if (!mountedRef.current) return
       toast.error(`交卷失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) {
+        setSubmitting(false)
+      }
     }
   }, [detail, submitting, result, scope, mode, allQuestions, answers])
 
@@ -220,7 +255,8 @@ export default function ReadingWorkspace({
       passageId: passage.id,
       questionId: question.id,
       mode: 'question',
-      title: `第 ${question.qNo} 题 AI 同义替换与选项解析`
+      title: `第 ${question.qNo} 题 AI 同义替换与选项解析`,
+      selectedLabel: answers[question.id] ?? null
     })
   }
 
@@ -233,7 +269,8 @@ export default function ReadingWorkspace({
       passageId: passage.id,
       questionId: question.id,
       mode: 'cloze_grammar',
-      title: `第 ${question.qNo} 空 AI 语法槽位与词性竞争分析`
+      title: `第 ${question.qNo} 空 AI 语法槽位与词性竞争分析`,
+      selectedLabel: answers[question.id] ?? null
     })
   }
 
@@ -379,6 +416,49 @@ export default function ReadingWorkspace({
               ))}
             </div>
           </div>
+
+          {(() => {
+            const unansweredIds = result.items
+              .filter((it) => it.selectedLabel === null)
+              .map((it) => it.questionId)
+            const hasWrong = result.items.some((it) => !it.isCorrect)
+            if (unansweredIds.length === 0 && !onGoWrongBook) return null
+            return (
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+                {unansweredIds.length > 0 && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    loading={addingUnanswered}
+                    disabled={unansweredAdded}
+                    onClick={async () => {
+                      setAddingUnanswered(true)
+                      try {
+                        const res = await call(() =>
+                          window.api.wrongbook.addReadingBatch(unansweredIds, '未作答')
+                        )
+                        setUnansweredAdded(true)
+                        toast.success(`已将 ${res.added} 道未作答题加入阅读错题本`)
+                      } catch (e) {
+                        toast.error(`加入错题本失败：${e instanceof Error ? e.message : String(e)}`)
+                      } finally {
+                        setAddingUnanswered(false)
+                      }
+                    }}
+                  >
+                    {unansweredAdded
+                      ? '未作答题已加入错题本'
+                      : `将 ${unansweredIds.length} 道未作答题加入错题本`}
+                  </Button>
+                )}
+                {onGoWrongBook && (
+                  <Button size="xs" variant={hasWrong ? 'primary' : 'subtle'} onClick={onGoWrongBook}>
+                    去阅读错题本
+                  </Button>
+                )}
+              </div>
+            )
+          })()}
         </Surface>
       )}
 

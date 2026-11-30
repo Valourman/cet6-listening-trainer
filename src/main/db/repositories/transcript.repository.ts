@@ -75,10 +75,15 @@ export function createTranscriptRepository(db: Database.Database): TranscriptRep
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: TranscriptRepository | null = null
 
 function repo(): TranscriptRepository {
-  singleton ??= createTranscriptRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createTranscriptRepository(currentDb)
+  }
   return singleton
 }
 

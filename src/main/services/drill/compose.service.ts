@@ -119,6 +119,11 @@ export function composeDrill(
   filter: DrillFilter,
   sessionId: string
 ): CandidateItem[] {
+  if (!Number.isFinite(filter.count) || filter.count <= 0) {
+    return []
+  }
+  const targetCount = Math.floor(filter.count)
+
   // 1. 基础过滤：匹配 tags、sections、types
   const basePool = allCandidates.filter((item) => matchesBaseFilters(item, filter))
 
@@ -126,7 +131,7 @@ export function composeDrill(
   let pool: CandidateItem[]
   if (filter.mastered && filter.mastered.length > 0) {
     const strictPool = basePool.filter((item) => filter.mastered!.includes(item.mastered))
-    if (strictPool.length >= filter.count) {
+    if (strictPool.length >= targetCount) {
       pool = strictPool
     } else {
       // 候选不足 count 时自动放宽 mastered 条件
@@ -155,7 +160,7 @@ export function composeDrill(
   const composed = [...head, ...tail]
 
   // 5. 截取期望数量
-  return composed.slice(0, filter.count)
+  return composed.slice(0, targetCount)
 }
 
 function compareBankCandidates(a: BankCandidateItem, b: BankCandidateItem): number {
@@ -181,7 +186,8 @@ export function composeBankDrill(
   filter: DrillFilter,
   sessionId: string
 ): BankCandidateItem[] {
-  if (filter.count <= 0) return []
+  if (!Number.isFinite(filter.count) || filter.count <= 0) return []
+  const targetCount = Math.floor(filter.count)
 
   const pool = allCandidates.filter((item) => {
     if (filter.topic && item.topic !== filter.topic) return false
@@ -207,5 +213,5 @@ export function composeBankDrill(
     shuffleInPlace(tail, random)
   }
 
-  return [...head, ...tail].slice(0, filter.count)
+  return [...head, ...tail].slice(0, targetCount)
 }

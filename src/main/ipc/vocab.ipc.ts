@@ -3,9 +3,10 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { vocabRepo } from '../db/repositories/vocab.repository'
 import { wordbookRepo } from '../db/repositories/wordbook.repository'
-import { lookupWord } from '../services/vocab/dict.service'
+import { lookupWordEnriched } from '../services/vocab/vocab-lookup.service'
 import { scanPaperOptions } from '../services/vocab/option-scan.service'
-import { guard, ipcFail } from '../utils/errors'
+import { guard } from '../utils/errors'
+import { parseOrFail } from './helpers'
 import type { WordbookId } from '../../shared/types/domain'
 
 const addInputSchema = z.object({
@@ -32,12 +33,13 @@ const listInputSchema = z
   .optional()
 
 const lookupInputSchema = z.object({
-  word: z.string().max(100)
+  word: z.string().trim().min(1).max(120)
 })
 
 const reviewInputSchema = z.object({
   id: z.number().int().positive(),
-  rating: z.number().finite().min(0).max(5)
+  rating: z.number().int().min(0).max(5),
+  durationMs: z.number().finite().min(0).max(600000).optional()
 })
 
 const deleteInputSchema = z.object({
@@ -56,7 +58,7 @@ const startBookSessionSchema = z.object({
 const submitBookReviewSchema = z.object({
   bookId: bookIdEnum,
   word: z.string().trim().min(1).max(100),
-  rating: z.number().finite().min(0).max(5),
+  rating: z.number().int().min(0).max(5),
   durationMs: z.number().finite().min(0).max(600000).optional()
 })
 
@@ -64,17 +66,6 @@ const markFamiliarSchema = z.object({
   bookId: bookIdEnum,
   word: z.string().trim().min(1).max(100)
 })
-
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
 
 export function registerVocabIpc(): void {
   ipcMain.handle(IPC.VOCAB_ADD, (_e, raw: unknown) =>
@@ -90,7 +81,7 @@ export function registerVocabIpc(): void {
   )
 
   ipcMain.handle(IPC.VOCAB_LOOKUP, (_e, raw: unknown) =>
-    guard(() => lookupWord(parseOrFail(lookupInputSchema, raw, '查词参数不合法').word))
+    guard(() => lookupWordEnriched(parseOrFail(lookupInputSchema, raw, '查词参数不合法').word))
   )
 
   ipcMain.handle(IPC.VOCAB_SCAN_OPTIONS, (_e, raw: unknown) =>

@@ -15,17 +15,15 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CloseIcon,
   Dialog,
   IconButton,
   MarkdownView,
-  PenLineIcon,
-  PlusIcon,
   SparklesIcon,
   Surface
 } from '../ui'
 import LookupableText from '../vocab/LookupableText'
 import { Segmented, type SegmentedOption } from './Segmented'
+import { WrongCardMetaEditor, formatWrongShortDate } from './WrongCardMetaEditor'
 
 export type ReadingWrongPatchInput =
   | ReadingWrongBookUpdate
@@ -46,15 +44,7 @@ const SECTION_LABELS: Record<ReadingSectionCode, string> = {
   C2: 'Section C2 · 仔细阅读'
 }
 
-function shortDate(iso: string): string {
-  const t = Date.parse(iso)
-  if (Number.isNaN(t)) return iso.slice(5, 10) || iso
-  const diff = Date.now() - t
-  const day = 86_400_000
-  if (diff >= 0 && diff < day) return '今天'
-  if (diff >= day && diff < 7 * day) return `${Math.floor(diff / day)} 天前`
-  return new Date(t).toISOString().slice(5, 10)
-}
+const shortDate = formatWrongShortDate
 
 export function ReadingWrongItemCard({
   item,
@@ -81,14 +71,9 @@ export function ReadingWrongItemCard({
   const [showLocateZh, setShowLocateZh] = useState(false)
   const [passageModalOpen, setPassageModalOpen] = useState(false)
   const [passageShowZh, setPassageShowZh] = useState(false)
-  const [editingNote, setEditingNote] = useState(false)
-  const [noteDraft, setNoteDraft] = useState('')
-  const [addingTag, setAddingTag] = useState(false)
-  const [tagDraft, setTagDraft] = useState('')
 
   const revealed = showAnswer || tryPick !== null
   const tryCorrect = tryPick !== null && tryPick === item.answerLabel
-  const customTags = item.tags.filter((t) => !PRESET_TAGS.includes(t))
   const sectionTone =
     item.sectionCode === 'A'
       ? 'sectionA'
@@ -135,36 +120,6 @@ export function ReadingWrongItemCard({
   const resetTry = (): void => {
     setTryPick(null)
     setShowAnswer(false)
-  }
-
-  const toggleTag = (tag: string): void => {
-    update((cur) => ({
-      tags: cur.tags.includes(tag) ? cur.tags.filter((t) => t !== tag) : [...cur.tags, tag]
-    }))
-  }
-
-  const removeTag = (tag: string): void => {
-    update((cur) => ({ tags: cur.tags.filter((t) => t !== tag) }))
-  }
-
-  const commitTag = (): void => {
-    const tag = tagDraft.trim()
-    if (tag) {
-      update((cur) => (cur.tags.includes(tag) ? {} : { tags: [...cur.tags, tag] }))
-    }
-    setTagDraft('')
-    setAddingTag(false)
-  }
-
-  const startNote = (): void => {
-    setNoteDraft(item.note ?? '')
-    setEditingNote(true)
-  }
-
-  const commitNote = (): void => {
-    setEditingNote(false)
-    const next = noteDraft.trim()
-    if (next !== (item.note ?? '')) update({ note: next === '' ? null : next })
   }
 
   // 已掌握且未就地作答时默认折叠
@@ -562,114 +517,37 @@ export function ReadingWrongItemCard({
         </div>
 
         {/* 第 4 层：标签、笔记与 AI 按钮 */}
-        <div className="space-y-3 px-4 py-3.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {PRESET_TAGS.map((t) => {
-              const on = item.tags.includes(t)
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggleTag(t)}
-                  className={cn(
-                    'inline-flex min-h-6 items-center rounded-pill border px-2.5 text-caption transition-colors',
-                    on
-                      ? 'border-accent/35 bg-accent-soft font-medium text-accent'
-                      : 'border-line bg-surface-sunken text-ink-3 hover:border-line-strong hover:text-ink-2'
-                  )}
+        <div className="px-4 py-3.5">
+          <WrongCardMetaEditor
+            tags={item.tags}
+            presetTags={PRESET_TAGS}
+            note={item.note}
+            notePlaceholder="记录同义替换链路、定位技巧或长难句拆解…"
+            emptyNoteText="添加阅读复盘笔记…"
+            tagInputAriaLabel="自定义阅读错因标签"
+            noteInputAriaLabel="阅读错题笔记"
+            onToggleTag={(t) =>
+              update((cur) => ({
+                tags: cur.tags.includes(t) ? cur.tags.filter((x) => x !== t) : [...cur.tags, t]
+              }))
+            }
+            onRemoveTag={(t) => update((cur) => ({ tags: cur.tags.filter((x) => x !== t) }))}
+            onAddTag={(t) => update((cur) => (cur.tags.includes(t) ? {} : { tags: [...cur.tags, t] }))}
+            onCommitNote={(nextNote) => update({ note: nextNote })}
+            tagBarRight={
+              revealed && onRequestAi ? (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  leftIcon={<SparklesIcon size="xs" />}
+                  onClick={() => onRequestAi(item)}
+                  className="ml-auto"
                 >
-                  {t}
-                </button>
-              )
-            })}
-
-            {customTags.map((t) => (
-              <span
-                key={t}
-                className="inline-flex min-h-6 items-center gap-1 rounded-pill border border-accent/35 bg-accent-soft pl-2.5 pr-1 text-caption font-medium text-accent"
-              >
-                <span>{t}</span>
-                <button
-                  type="button"
-                  onClick={() => removeTag(t)}
-                  aria-label={`移除标签 ${t}`}
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-pill text-accent hover:bg-accent/15 hover:text-accent-hover"
-                >
-                  <CloseIcon size="xs" />
-                </button>
-              </span>
-            ))}
-
-            {addingTag ? (
-              <input
-                autoFocus
-                value={tagDraft}
-                onChange={(e) => setTagDraft(e.target.value)}
-                onBlur={commitTag}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
-                  if (e.key === 'Escape') {
-                    setTagDraft('')
-                    setAddingTag(false)
-                  }
-                }}
-                placeholder="输入标签名"
-                aria-label="自定义阅读错因标签"
-                className="h-6 w-28 rounded-ctl border border-line-strong bg-surface-sunken px-2 text-caption text-ink outline-none focus:border-focus"
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={() => setAddingTag(true)}
-                className="inline-flex min-h-6 items-center gap-1 rounded-pill border border-dashed border-line-strong px-2.5 text-caption text-ink-3 transition-colors hover:border-accent/50 hover:text-ink-2"
-              >
-                <PlusIcon size="xs" />
-                <span>自定义</span>
-              </button>
-            )}
-
-            {revealed && onRequestAi && (
-              <Button
-                size="xs"
-                variant="subtle"
-                leftIcon={<SparklesIcon size="xs" />}
-                onClick={() => onRequestAi(item)}
-                className="ml-auto"
-              >
-                AI 深度精讲
-              </Button>
-            )}
-          </div>
-
-          <div>
-            {editingNote ? (
-              <textarea
-                autoFocus
-                value={noteDraft}
-                onChange={(e) => setNoteDraft(e.target.value)}
-                onBlur={commitNote}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') e.currentTarget.blur()
-                }}
-                rows={2}
-                placeholder="记录同义替换链路、定位技巧或长难句拆解…"
-                aria-label="阅读错题笔记"
-                className="selectable w-full resize-none rounded-ctl border border-line-strong bg-surface-sunken p-2.5 text-fine leading-relaxed text-ink outline-none focus:border-focus"
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={startNote}
-                className="flex min-h-8 w-full items-center gap-2 rounded-ctl border border-line bg-surface-sunken/70 px-3 py-1.5 text-left text-fine transition-colors hover:border-line-strong"
-              >
-                <PenLineIcon size="sm" className="shrink-0 text-ink-3" />
-                <span className={cn('truncate', item.note ? 'selectable text-ink-2' : 'text-ink-3')}>
-                  {item.note || '添加阅读复盘笔记…'}
-                </span>
-              </button>
-            )}
-          </div>
+                  AI 深度精讲
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
       </Surface>
 

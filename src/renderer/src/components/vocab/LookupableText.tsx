@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { cn } from '../../lib/cn'
 import WordLookupPopover, { type AnchorRect } from './WordLookupPopover'
 
@@ -57,7 +57,7 @@ function splitSegments(text: string): TextSegment[] {
   return segments
 }
 
-export default function LookupableText({
+function LookupableText({
   text,
   questionId = null,
   disabled = false,
@@ -167,13 +167,16 @@ export default function LookupableText({
 
       {lookupTarget && (
         <WordLookupPopover
+          key={`${lookupTarget.word}-${Math.round(lookupTarget.anchorRect.left)}-${Math.round(lookupTarget.anchorRect.top)}`}
           word={lookupTarget.word}
           anchorRect={lookupTarget.anchorRect}
           sourceQuestionId={questionId}
           sourceContext={text}
-          onClose={() => setLookupTarget(null)}
+          onClose={() => setLookupTarget((curr) => (curr === lookupTarget ? null : curr))}
         />
       )}
     </>
   )
 }
+
+export default memo(LookupableText)

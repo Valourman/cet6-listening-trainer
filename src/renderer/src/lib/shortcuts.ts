@@ -48,7 +48,7 @@ export interface ShortcutEntry {
 }
 
 export interface ShortcutGroup {
-  id: 'global' | 'player' | 'answering' | 'dictation'
+  id: 'global' | 'player' | 'answering' | 'reading' | 'vocab' | 'dictation'
   title: string
   items: readonly ShortcutEntry[]
 }
@@ -85,6 +85,26 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: ['←', 'J'], label: '切换至上一题' },
       { keys: ['→', 'K'], label: '切换至下一题' },
       { keys: ['A', 'B', 'C', 'D'], label: '直接选择对应选项' }
+    ]
+  },
+  {
+    id: 'reading',
+    title: '阅读双栏作答',
+    items: [
+      { keys: ['J', '↓'], label: '切换至下一题卡', note: '左文右题作答区' },
+      { keys: ['K', '↑'], label: '切换至上一题卡' },
+      { keys: ['A', 'B', 'C', 'D'], label: '为当前高亮题直接选答', note: 'Section C 仔细阅读' }
+    ]
+  },
+  {
+    id: 'vocab',
+    title: '词汇背诵与错题复习',
+    items: [
+      { keys: ['Space', 'Enter'], label: '翻面查看释义 / 揭示后进入下一题' },
+      { keys: ['1', '2', '3', '4'], label: '词书四选一快捷作答' },
+      { keys: ['0–5'], label: '生词本 SM-2 记忆熟练度评分' },
+      { keys: ['R'], label: '重播单词美式发音' },
+      { keys: ['F'], label: '词书背诵直接标熟跳过' }
     ]
   },
   {

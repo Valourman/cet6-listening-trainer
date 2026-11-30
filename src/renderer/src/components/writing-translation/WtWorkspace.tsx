@@ -24,7 +24,7 @@ import {
 } from '../ui'
 import HandwritingUploadModal from './HandwritingUploadModal'
 import WtAiCoachPanel, { type WtExternalAiTrigger } from './WtAiCoachPanel'
-import WtGuidedEditor from './WtGuidedEditor'
+import WtGuidedEditor, { type WtGuidedEditorHandle } from './WtGuidedEditor'
 import WtReferencePanel from './WtReferencePanel'
 import WtVocabGuidePanel from './WtVocabGuidePanel'
 
@@ -209,13 +209,46 @@ export default function WtWorkspace({
   const [aiTrigger, setAiTrigger] = useState<WtExternalAiTrigger | null>(null)
   const triggerSeqRef = useRef(0)
   const timerRef = useRef<WtCountdownTimerHandle | null>(null)
+  const guidedEditorRef = useRef<WtGuidedEditorHandle | null>(null)
+  const mountedRef = useRef(true)
+  const activeContextRef = useRef({ setKey, taskType })
+  activeContextRef.current = { setKey, taskType }
+  const detailSeqRef = useRef(0)
+  const historySeqRef = useRef(0)
+  const saveSeqRef = useRef(0)
+  const saveTipTimerRef = useRef<number | null>(null)
+
+  const clearSaveTipTimer = useCallback(() => {
+    if (saveTipTimerRef.current !== null) {
+      window.clearTimeout(saveTipTimerRef.current)
+      saveTipTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearSaveTipTimer()
+    }
+  }, [clearSaveTipTimer])
 
   const loadSetDetail = useCallback(() => {
+    const reqSeq = ++detailSeqRef.current
+    const reqSetKey = setKey
     setLoadError(null)
     setSetDetail(null)
-    call(() => window.api.writingTranslation.getSet(setKey))
-      .then(setSetDetail)
-      .catch((e: unknown) => setLoadError(e instanceof Error ? e.message : String(e)))
+    call(() => window.api.writingTranslation.getSet(reqSetKey))
+      .then((detail) => {
+        if (!mountedRef.current || detailSeqRef.current !== reqSeq) return
+        if (activeContextRef.current.setKey !== reqSetKey) return
+        setSetDetail(detail)
+      })
+      .catch((e: unknown) => {
+        if (!mountedRef.current || detailSeqRef.current !== reqSeq) return
+        if (activeContextRef.current.setKey !== reqSetKey) return
+        setLoadError(e instanceof Error ? e.message : String(e))
+      })
   }, [setKey])
 
   useEffect(() => {
@@ -223,8 +256,20 @@ export default function WtWorkspace({
   }, [loadSetDetail])
 
   const loadHistory = useCallback(async () => {
+    const reqSeq = ++historySeqRef.current
+    const reqSetKey = setKey
+    const reqTaskType = taskType
     try {
-      const list = await call(() => window.api.writingTranslation.listSubmissions(setKey, taskType))
+      const list = await call(() =>
+        window.api.writingTranslation.listSubmissions(reqSetKey, reqTaskType)
+      )
+      if (!mountedRef.current || historySeqRef.current !== reqSeq) return
+      if (
+        activeContextRef.current.setKey !== reqSetKey ||
+        activeContextRef.current.taskType !== reqTaskType
+      ) {
+        return
+      }
       setSubmissions(list)
     } catch {
       // ignore
@@ -233,15 +278,20 @@ export default function WtWorkspace({
 
   // 切换任务或套卷时重置编辑器状态并拉取该题型历史
   useEffect(() => {
+    saveSeqRef.current += 1
+    clearSaveTipTimer()
+    setSaving(false)
     setDraft('')
     setCurrentSubId(undefined)
+    setSubmissions([])
     setLoadedFeedback(null)
     setLoadedScore(null)
     setHandwritingDiagnosis(null)
     setSaveTip(null)
+    setAiTrigger(null)
     setSyncRevision((v) => v + 1)
     void loadHistory()
-  }, [setKey, taskType, loadHistory])
+  }, [setKey, taskType, loadHistory, clearSaveTipTimer])
 
   const wordCount = useMemo(() => countEnglishWords(draft), [draft])
   const sentenceCount = useMemo(() => countSentences(draft), [draft])
@@ -274,35 +324,71 @@ export default function WtWorkspace({
 
   const persistSubmission = async (): Promise<WtSubmissionRecord | null> => {
     if (!draft.trim()) return null
+    const reqSeq = ++saveSeqRef.current
+    const reqSetKey = setKey
+    const reqTaskType = taskType
+    const reqSubId = currentSubId
+    const reqDraft = draft
+    const reqWordCount = wordCount
     setSaving(true)
     try {
       const elapsedMs = timerRef.current?.getElapsedMs() ?? 0
       const saved = await call(() =>
         window.api.writingTranslation.saveSubmission({
-          id: currentSubId,
-          setKey,
-          taskType,
-          content: draft,
-          wordCount,
+          id: reqSubId,
+          setKey: reqSetKey,
+          taskType: reqTaskType,
+          content: reqDraft,
+          wordCount: reqWordCount,
           durationMs: elapsedMs
         })
       )
+      if (
+        !mountedRef.current ||
+        saveSeqRef.current !== reqSeq ||
+        activeContextRef.current.setKey !== reqSetKey ||
+        activeContextRef.current.taskType !== reqTaskType
+      ) {
+        return null
+      }
       setCurrentSubId(saved.id)
       setSaveTip('已保存')
       toast.success('作答草稿已保存')
-      window.setTimeout(() => setSaveTip((t) => (t === '已保存' ? null : t)), 2000)
+      clearSaveTipTimer()
+      saveTipTimerRef.current = window.setTimeout(() => {
+        saveTipTimerRef.current = null
+        setSaveTip((t) => (t === '已保存' ? null : t))
+      }, 2000)
       await loadHistory()
       return saved
     } catch (e: unknown) {
-      toast.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+      if (
+        mountedRef.current &&
+        saveSeqRef.current === reqSeq &&
+        activeContextRef.current.setKey === reqSetKey &&
+        activeContextRef.current.taskType === reqTaskType
+      ) {
+        toast.error(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+      }
       return null
     } finally {
-      setSaving(false)
+      if (mountedRef.current && saveSeqRef.current === reqSeq) {
+        setSaving(false)
+      }
     }
   }
 
   const handleSaveAndGrade = async (): Promise<void> => {
+    const reqSetKey = setKey
+    const reqTaskType = taskType
     const saved = await persistSubmission()
+    if (
+      !mountedRef.current ||
+      activeContextRef.current.setKey !== reqSetKey ||
+      activeContextRef.current.taskType !== reqTaskType
+    ) {
+      return
+    }
     setRightTab('ai')
     triggerSeqRef.current += 1
     setAiTrigger({
@@ -332,6 +418,10 @@ export default function WtWorkspace({
     })
   }
 
+  const handleAiTriggerConsumed = useCallback(() => {
+    setAiTrigger(null)
+  }, [])
+
   const handleInsertOpening = (): void => {
     if (!setDetail?.writing.openingSentence) return
     const opening = setDetail.writing.openingSentence.trim()
@@ -344,6 +434,10 @@ export default function WtWorkspace({
   }
 
   const handleInsertVocab = (snippet: string): void => {
+    if (editorMode === 'guided' && guidedEditorRef.current) {
+      guidedEditorRef.current.insertSnippet(snippet)
+      return
+    }
     setDraft((prev) => {
       if (!prev) return `${snippet} `
       const spacer = /[\s\n]$/.test(prev) ? '' : ' '
@@ -364,7 +458,16 @@ export default function WtWorkspace({
   }
 
   const handleDeleteRecord = async (id: number): Promise<void> => {
+    const reqSetKey = setKey
+    const reqTaskType = taskType
     await call(() => window.api.writingTranslation.deleteSubmission(id)).catch(() => {})
+    if (
+      !mountedRef.current ||
+      activeContextRef.current.setKey !== reqSetKey ||
+      activeContextRef.current.taskType !== reqTaskType
+    ) {
+      return
+    }
     if (currentSubId === id) {
       setCurrentSubId(undefined)
     }
@@ -514,6 +617,7 @@ export default function WtWorkspace({
 
             {editorMode === 'guided' ? (
               <WtGuidedEditor
+                ref={guidedEditorRef}
                 setDetail={setDetail}
                 taskType={taskType}
                 draft={draft}
@@ -712,6 +816,7 @@ export default function WtWorkspace({
                 loadedGradeFeedback={loadedFeedback}
                 loadedGradeScore={loadedScore}
                 externalTrigger={aiTrigger}
+                onTriggerConsumed={handleAiTriggerConsumed}
                 onGradeCompleted={() => {
                   void loadHistory()
                 }}

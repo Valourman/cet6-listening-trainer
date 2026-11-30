@@ -396,18 +396,20 @@ export default function ResourcesPage(): React.JSX.Element {
             const isCopied = copiedId === item.id
             const PlatformIcon = PLATFORM_ICON[item.platform]
             return (
-              <a
+              <article
                 key={item.id}
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
                 style={{ '--stagger-i': idx } as CSSProperties}
                 className={cn(
-                  'rise-stagger group flex h-full flex-col justify-between rounded-card border border-line bg-surface p-5 text-left shadow-card transition-colors duration-150',
+                  'rise-stagger group relative flex h-full flex-col justify-between rounded-card border border-line bg-surface p-5 text-left shadow-card transition-colors duration-150',
                   'motion-safe:transition-[transform,border-color,box-shadow] motion-safe:hover:-translate-y-0.5 hover:border-accent hover:shadow-md'
                 )}
               >
-                <div>
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block flex-1 focus-visible:outline-none"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={cn(
@@ -430,7 +432,7 @@ export default function ResourcesPage(): React.JSX.Element {
                   <p className="mt-1.5 line-clamp-2 text-fine leading-relaxed text-ink-3">
                     {item.description}
                   </p>
-                </div>
+                </a>
 
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-line pt-3">
                   <div className="flex flex-wrap gap-1.5">
@@ -454,7 +456,7 @@ export default function ResourcesPage(): React.JSX.Element {
                     {isCopied ? '已复制' : '复制链接'}
                   </Button>
                 </div>
-              </a>
+              </article>
             )
           })}
         </div>

@@ -8,6 +8,14 @@ export const READING_SECTION_WEIGHTS: Record<ReadingSectionCode, number> = {
   C2: 14.2
 }
 
+/** 整型百分分值（单位：0.01 分），避免 3.55 * 3 = 10.649999999999999 浮点舍入偏差 */
+const READING_SECTION_WEIGHT_CENTIS: Record<ReadingSectionCode, number> = {
+  A: 355,
+  B: 710,
+  C1: 1420,
+  C2: 1420
+}
+
 export function getReadingQuestionWeight(sectionCode: ReadingSectionCode): number {
   return READING_SECTION_WEIGHTS[sectionCode]
 }
@@ -38,38 +46,39 @@ export interface ReadingScoreBreakdown {
   }[]
 }
 
-function round1(val: number): number {
-  return Math.round(val * 10) / 10
+/** 将整型百分分值（0.01 分）精确四舍五入到 1 位小数（例：1065 -> 10.7，24850 -> 248.5） */
+function centisToRound1(centis: number): number {
+  return Math.floor((centis + 5) / 10) / 10
 }
 
 export function calculateReadingScore(items: ReadingScoreItemInput[]): ReadingScoreBreakdown {
   const buckets: Record<
     ReadingSectionCode,
-    { total: number; correct: number; earned: number; max: number }
+    { total: number; correct: number; earnedCentis: number; maxCentis: number }
   > = {
-    A: { total: 0, correct: 0, earned: 0, max: 0 },
-    B: { total: 0, correct: 0, earned: 0, max: 0 },
-    C1: { total: 0, correct: 0, earned: 0, max: 0 },
-    C2: { total: 0, correct: 0, earned: 0, max: 0 }
+    A: { total: 0, correct: 0, earnedCentis: 0, maxCentis: 0 },
+    B: { total: 0, correct: 0, earnedCentis: 0, maxCentis: 0 },
+    C1: { total: 0, correct: 0, earnedCentis: 0, maxCentis: 0 },
+    C2: { total: 0, correct: 0, earnedCentis: 0, maxCentis: 0 }
   }
 
   let totalCount = 0
   let correctCount = 0
-  let totalEarned = 0
-  let totalMax = 0
+  let totalEarnedCentis = 0
+  let totalMaxCentis = 0
 
   for (const item of items) {
-    const w = READING_SECTION_WEIGHTS[item.sectionCode]
+    const wCentis = READING_SECTION_WEIGHT_CENTIS[item.sectionCode]
     const b = buckets[item.sectionCode]
     b.total += 1
-    b.max += w
+    b.maxCentis += wCentis
     totalCount += 1
-    totalMax += w
+    totalMaxCentis += wCentis
     if (item.isCorrect) {
       b.correct += 1
-      b.earned += w
+      b.earnedCentis += wCentis
       correctCount += 1
-      totalEarned += w
+      totalEarnedCentis += wCentis
     }
   }
 
@@ -80,15 +89,15 @@ export function calculateReadingScore(items: ReadingScoreItemInput[]): ReadingSc
       code,
       total: buckets[code].total,
       correct: buckets[code].correct,
-      earnedScore: round1(buckets[code].earned),
-      maxScore: round1(buckets[code].max)
+      earnedScore: centisToRound1(buckets[code].earnedCentis),
+      maxScore: centisToRound1(buckets[code].maxCentis)
     }))
 
   return {
     totalCount,
     correctCount,
-    scaledScore: round1(totalEarned),
-    maxScaledScore: round1(totalMax),
+    scaledScore: centisToRound1(totalEarnedCentis),
+    maxScaledScore: centisToRound1(totalMaxCentis),
     sectionStats
   }
 }

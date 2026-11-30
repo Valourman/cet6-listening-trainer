@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { ipcFail } from '../../utils/errors'
-import { resolveAssetFile } from '../../utils/paths'
-import { buildAudioUrl } from '../../../shared/audio-url'
+import { clampInt } from '../../utils/numbers'
 import { lookupWord } from '../../services/vocab/dict.service'
 import { getWtSetById } from '../../services/writing-translation/dataset.service'
+import { parseTags, toMastered, toSection } from './common'
 import type {
   MasteredLevel,
   OptionItem,
@@ -12,7 +12,6 @@ import type {
   ReadingPassageType,
   ReadingSectionCode,
   ReadingWordBankItem,
-  SectionCode,
   WrongBookQuery,
   WtSetDetail,
   WtTaskType
@@ -66,12 +65,19 @@ export interface WrongBookRepository {
   // ---- 写作与翻译复盘 ----
   listWtReviews(filter?: WtReviewFilter): WtReviewItem[]
   updateWtReview(submissionId: number, patch: WtReviewUpdate): void
+
+  // ---- 错题复习活动打卡 ----
+  recordReview(input: {
+    subject: 'listening' | 'reading'
+    count: number
+    correctCount: number
+    durationMs?: number
+  }): void
 }
 
 interface WrongBookRow {
   question_id: number
   paper_id: number
-  paper_level: string
   q_no: number
   paper_title: string
   section: string
@@ -80,7 +86,6 @@ interface WrongBookRow {
   explanation: string | null
   audio_start_ms: number | null
   audio_end_ms: number | null
-  audio_file_path: string | null
   last_selected_label: string | null
   wrong_count: number
   last_wrong_at: string
@@ -145,11 +150,6 @@ interface WtReviewRow {
   mock_title: string | null
 }
 
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
 function toReadingSection(raw: string): ReadingSectionCode {
   if (raw === 'A' || raw === 'B' || raw === 'C1' || raw === 'C2') return raw
   return 'C1'
@@ -164,25 +164,8 @@ function toLevel(raw: string): 'CET4' | 'CET6' {
   return raw === 'CET4' ? 'CET4' : 'CET6'
 }
 
-function toMastered(raw: number | null | undefined): MasteredLevel {
-  if (raw === 1 || raw === 2) return raw
-  return 0
-}
-
 function toReadingSource(raw: string | null | undefined): ReadingWrongSource {
   return raw === 'mock' ? 'mock' : 'reading'
-}
-
-/** tags 列存 JSON 文本：NULL / 空串 / 坏 JSON / 非数组一律当空数组，绝不抛 */
-function parseTags(raw: string | null): string[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((t): t is string => typeof t === 'string' && t.length > 0)
-  } catch {
-    return []
-  }
 }
 
 /** 写库前规范化标签：trim、去空、去重、单项 ≤ 20 字符、最多 10 个 */
@@ -222,16 +205,6 @@ function clampPaging(value: number | undefined, fallback: number): number {
   const n = Math.floor(value)
   // 非正数（尤其是负数 limit）一律视为「没给」，回退默认值；offset 的默认 0 不受影响
   return n > 0 ? n : fallback
-}
-
-function safeResolveAudioUrl(filePath: string | null, level: string): string | null {
-  if (!filePath) return null
-  try {
-    const resolved = resolveAssetFile(filePath, level)
-    return resolved ? buildAudioUrl(resolved) : null
-  } catch {
-    return null
-  }
 }
 
 function safeLookupWord(word: string): { found: boolean; definition?: string | null } {
@@ -357,7 +330,6 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       const sql = `
         SELECT w.question_id,
                q.paper_id,
-               p.level AS paper_level,
                q.q_no,
                p.title AS paper_title,
                q.section,
@@ -366,11 +338,6 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
                q.explanation,
                q.audio_start_ms,
                q.audio_end_ms,
-               (SELECT a.file_path
-                  FROM audio_assets a
-                 WHERE a.paper_id = p.id
-                 ORDER BY a.id ASC
-                 LIMIT 1) AS audio_file_path,
                (SELECT aa.selected_label
                   FROM attempt_answers aa
                   JOIN attempts att ON att.id = aa.attempt_id
@@ -423,7 +390,7 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
         answerLabel: r.answer_label,
         lastSelectedLabel: r.last_selected_label,
         explanation: r.explanation,
-        audioUrl: safeResolveAudioUrl(r.audio_file_path, r.paper_level),
+        audioUrl: null,
         audioStartMs: r.audio_start_ms,
         audioEndMs: r.audio_end_ms,
         wrongCount: r.wrong_count,
@@ -535,35 +502,51 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       }
 
       const nowIso = new Date().toISOString()
+      const hasVocab = tableExists(db, 'vocab')
+      const hasWordbook = tableExists(db, 'wordbook_progress')
+
+      // 跨个人生词本与多本词书按 LOWER(word) 去重，避免共有词被重复计数
+      const dueSelects: string[] = []
+      const dueParams: string[] = []
+      const weakSelects: string[] = []
+
+      if (hasVocab) {
+        dueSelects.push(
+          `SELECT LOWER(word) AS w FROM vocab WHERE srs_due_at IS NOT NULL AND srs_due_at <= ?`
+        )
+        dueParams.push(nowIso)
+        weakSelects.push(`SELECT LOWER(word) AS w FROM vocab WHERE srs_ease < 2.2`)
+      }
+
+      if (hasWordbook) {
+        dueSelects.push(
+          `SELECT LOWER(word) AS w FROM wordbook_progress WHERE status <> 'familiar' AND srs_due_at IS NOT NULL AND srs_due_at <= ?`
+        )
+        dueParams.push(nowIso)
+        weakSelects.push(
+          `SELECT LOWER(word) AS w FROM wordbook_progress WHERE status = 'learning' AND (srs_ease < 2.2 OR (srs_reps = 0 AND last_reviewed_at IS NOT NULL))`
+        )
+      }
+
       let vocabDueCount = 0
       let vocabWeakCount = 0
 
-      if (tableExists(db, 'vocab')) {
-        const vRow = db
-          .prepare<[string], { due_cnt: number; weak_cnt: number }>(
-            `SELECT COALESCE(SUM(CASE WHEN srs_due_at IS NOT NULL AND srs_due_at <= ? THEN 1 ELSE 0 END), 0) AS due_cnt,
-                    COALESCE(SUM(CASE WHEN srs_ease < 2.2 THEN 1 ELSE 0 END), 0) AS weak_cnt
-               FROM vocab`
+      if (dueSelects.length > 0) {
+        const dueRow = db
+          .prepare<string[], { cnt: number }>(
+            `SELECT COUNT(DISTINCT w) AS cnt FROM (${dueSelects.join(' UNION ALL ')})`
           )
-          .get(nowIso)
-        if (vRow) {
-          vocabDueCount += vRow.due_cnt
-          vocabWeakCount += vRow.weak_cnt
-        }
+          .get(...dueParams)
+        vocabDueCount = dueRow?.cnt ?? 0
       }
 
-      if (tableExists(db, 'wordbook_progress')) {
-        const wbRow = db
-          .prepare<[string], { due_cnt: number; weak_cnt: number }>(
-            `SELECT COALESCE(SUM(CASE WHEN status <> 'familiar' AND srs_due_at IS NOT NULL AND srs_due_at <= ? THEN 1 ELSE 0 END), 0) AS due_cnt,
-                    COALESCE(SUM(CASE WHEN status = 'learning' AND (srs_ease < 2.2 OR (srs_reps = 0 AND last_reviewed_at IS NOT NULL)) THEN 1 ELSE 0 END), 0) AS weak_cnt
-               FROM wordbook_progress`
+      if (weakSelects.length > 0) {
+        const weakRow = db
+          .prepare<[], { cnt: number }>(
+            `SELECT COUNT(DISTINCT w) AS cnt FROM (${weakSelects.join(' UNION ALL ')})`
           )
-          .get(nowIso)
-        if (wbRow) {
-          vocabDueCount += wbRow.due_cnt
-          vocabWeakCount += wbRow.weak_cnt
-        }
+          .get()
+        vocabWeakCount = weakRow?.cnt ?? 0
       }
 
       return {
@@ -1042,15 +1025,33 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
            tags = excluded.tags,
            updated_at = excluded.updated_at`
       ).run(submissionId, nextStatus, nextNote, nextTags, now)
+    },
+
+    recordReview(input): void {
+      const count = clampInt(input.count, 0, 10_000, 0)
+      if (count === 0) return
+      const correctCount = clampInt(input.correctCount, 0, count, 0)
+      void correctCount
+      const durationMs = clampInt(input.durationMs ?? 0, 0, 7_200_000, 0)
+      const nowIso = new Date().toISOString()
+      db.prepare(
+        `INSERT INTO activity_log (kind, paper_id, started_at, duration_ms)
+         VALUES ('wrongbook_review', NULL, ?, ?)`
+      ).run(nowIso, durationMs)
     }
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: WrongBookRepository | null = null
 
-/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行。 */
+/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行；数据库重建时自动刷新。 */
 function repo(): WrongBookRepository {
-  singleton ??= createWrongBookRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createWrongBookRepository(currentDb)
+  }
   return singleton
 }
 
@@ -1066,5 +1067,6 @@ export const wrongBookRepo: WrongBookRepository = {
   listReading: (filter) => repo().listReading(filter),
   updateReading: (questionId, patch) => repo().updateReading(questionId, patch),
   listWtReviews: (filter) => repo().listWtReviews(filter),
-  updateWtReview: (submissionId, patch) => repo().updateWtReview(submissionId, patch)
+  updateWtReview: (submissionId, patch) => repo().updateWtReview(submissionId, patch),
+  recordReview: (input) => repo().recordReview(input)
 }

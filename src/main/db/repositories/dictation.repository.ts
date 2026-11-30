@@ -133,10 +133,15 @@ export function createDictationRepository(customDb?: Database.Database): Dictati
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: DictationRepository | null = null
 
 function repo(): DictationRepository {
-  singleton ??= createDictationRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createDictationRepository(currentDb)
+  }
   return singleton
 }
 

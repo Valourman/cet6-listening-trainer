@@ -15,7 +15,6 @@ import type {
   MockScoreReportData,
   ReadingSectionCode
 } from '@shared/types/domain'
-import { buildAudioUrl } from '../../../../shared/audio-url'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
 import ReadingExamPane from '../reading/ReadingExamPane'
@@ -71,6 +70,8 @@ function MockExamTimer({
   stage,
   isStrict,
   initialStageElapsedMs,
+  initialListeningBufferSec,
+  initialAudioTimeSec,
   audioEnded,
   audioDurationSec,
   audioRef,
@@ -83,6 +84,8 @@ function MockExamTimer({
   stage: MockExamStage
   isStrict: boolean
   initialStageElapsedMs: MockDraftPayload['stageElapsedMs']
+  initialListeningBufferSec?: number
+  initialAudioTimeSec: number
   audioEnded: boolean
   audioDurationSec: number
   audioRef: RefObject<HTMLAudioElement | null>
@@ -92,12 +95,20 @@ function MockExamTimer({
   onCard2Timeout: () => void
   ref?: Ref<MockExamTimerHandle>
 }): React.JSX.Element {
+  const restoredBufferSec =
+    initialListeningBufferSec !== undefined &&
+    initialListeningBufferSec > 0 &&
+    initialListeningBufferSec <= STRICT_CARD1_COLLECT_SEC
+      ? Math.floor(initialListeningBufferSec)
+      : STRICT_CARD1_COLLECT_SEC
+
   const [elapsedMs, setElapsedMs] = useState(initialStageElapsedMs)
-  const [collectRemainingSec, setCollectRemainingSec] = useState(STRICT_CARD1_COLLECT_SEC)
-  const [audioSec, setAudioSec] = useState(0)
+  const [collectRemainingSec, setCollectRemainingSec] = useState(restoredBufferSec)
+  const [audioSec, setAudioSec] = useState(() => Math.floor(initialAudioTimeSec))
 
   const elapsedMsRef = useRef(initialStageElapsedMs)
-  const collectRemainingRef = useRef(STRICT_CARD1_COLLECT_SEC)
+  const collectRemainingRef = useRef(restoredBufferSec)
+  const prevAudioEndedRef = useRef(audioEnded)
   const firedRef = useRef({
     writing: false,
     collectCard1: false,
@@ -116,14 +127,17 @@ function MockExamTimer({
     () => ({
       getSnapshot: () => ({
         stageElapsedMs: { ...elapsedMsRef.current },
-        listeningBufferRemainingSec: 0
+        listeningBufferRemainingSec:
+          stage === 'listening' && isStrict && audioEnded ? collectRemainingRef.current : 0
       })
     }),
-    []
+    [stage, isStrict, audioEnded]
   )
 
   useEffect(() => {
-    if (stage === 'listening' && isStrict && audioEnded) {
+    const justEnded = !prevAudioEndedRef.current && audioEnded
+    prevAudioEndedRef.current = audioEnded
+    if (stage === 'listening' && isStrict && justEnded) {
       collectRemainingRef.current = STRICT_CARD1_COLLECT_SEC
       setCollectRemainingSec(STRICT_CARD1_COLLECT_SEC)
       firedRef.current.collectCard1 = false
@@ -160,8 +174,10 @@ function MockExamTimer({
             }
           }
         } else {
-          const cur = Math.floor(audioRef.current?.currentTime ?? 0)
-          setAudioSec(cur)
+          const el = audioRef.current
+          if (el && el.readyState >= 1) {
+            setAudioSec(Math.floor(el.currentTime || 0))
+          }
         }
       } else if (stage === 'reading_translation') {
         const nextRt = elapsedMsRef.current.reading_translation + 1000
@@ -183,7 +199,7 @@ function MockExamTimer({
 
   let label: string
   let clock: string
-  let urgent = false
+  let urgent: boolean
 
   if (stage === 'writing') {
     const elapsedSec = Math.floor(elapsedMs.writing / 1000)
@@ -343,13 +359,22 @@ export default function MockExamArena({
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'to-listening' | 'to-card2' | 'submit' | 'exit' | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [card2TimedOut, setCard2TimedOut] = useState(
+    () =>
+      isStrict &&
+      payload.draft.currentStage === 'reading_translation' &&
+      payload.draft.stageElapsedMs.reading_translation >= STAGE3_CARD2_SEC * 1000
+  )
   const [exiting, setExiting] = useState(false)
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null)
   const [handwritingTarget, setHandwritingTarget] = useState<'writing' | 'translation' | null>(null)
 
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const timerRef = useRef<MockExamTimerHandle | null>(null)
-  const dirtyRef = useRef(false)
+  const draftVersionRef = useRef(0)
+  const syncedVersionRef = useRef(0)
+  const draftEffectMountedRef = useRef(false)
   const submittingRef = useRef(false)
   const exitedRef = useRef(false)
   const maxReachedAudioTimeRef = useRef(initialAudioTimeSec)
@@ -368,7 +393,7 @@ export default function MockExamArena({
       return {
         currentStage: overrideStage ?? stage,
         stageElapsedMs: snap.stageElapsedMs,
-        listeningBufferRemainingSec: 0,
+        listeningBufferRemainingSec: snap.listeningBufferRemainingSec,
         listeningAudioTimeSec: Math.floor(maxReachedAudioTimeRef.current),
         listeningAudioEnded: audioEnded,
         writingText,
@@ -394,38 +419,49 @@ export default function MockExamArena({
   getCurrentDraftRef.current = getCurrentDraft
 
   useEffect(() => {
-    dirtyRef.current = true
+    if (!draftEffectMountedRef.current) {
+      draftEffectMountedRef.current = true
+      return
+    }
+    draftVersionRef.current += 1
   }, [stage, audioEnded, writingText, translationText, listeningAnswers, readingAnswers, flagged])
 
   const buildTimingKey = (draft: MockDraftPayload): string =>
     `${draft.stageElapsedMs.writing}:${draft.stageElapsedMs.listening}:${draft.stageElapsedMs.reading_translation}:${draft.listeningAudioEnded ? 1 : 0}:${draft.listeningAudioTimeSec ?? 0}`
 
   const hasUnsavedChanges = useCallback((): boolean => {
-    if (dirtyRef.current) return true
+    if (draftVersionRef.current > syncedVersionRef.current) return true
     const current = getCurrentDraftRef.current()
     return buildTimingKey(current) !== lastPersistedTimingKeyRef.current
   }, [])
 
   const persistCheckpoint = useCallback(
-    async (overrideStage?: MockExamStage) => {
+    async (overrideStage?: MockExamStage): Promise<boolean> => {
+      const versionAtStart = draftVersionRef.current
       try {
         const snapshot = getCurrentDraftRef.current(overrideStage)
         await call(() => window.api.mock.saveCheckpoint(payload.sessionId, snapshot))
-        dirtyRef.current = false
+        if (draftVersionRef.current === versionAtStart) {
+          syncedVersionRef.current = versionAtStart
+        }
         lastPersistedTimingKeyRef.current = buildTimingKey(snapshot)
         if (mountedRef.current) {
           setLastSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
         }
+        return true
       } catch {
-        // 断点保存静默重试，不打断作答
+        return false
       }
     },
     [payload.sessionId]
   )
 
-  // 每 15 秒自动断点防丢保存（覆盖作答变更、计时推进与音频进度）+ beforeunload/unmount 兜底
+  // 每 15 秒自动断点防丢保存（覆盖作答变更、计时推进与音频进度）+ 主进程关窗拦截落盘
   useEffect(() => {
     mountedRef.current = true
+    const audioEl = audioRef.current
+    void window.api.mock.setCloseGuard(true).catch(() => {})
+
     const timer = window.setInterval(() => {
       if (!submittingRef.current && !exitedRef.current && hasUnsavedChanges()) {
         void persistCheckpoint()
@@ -439,11 +475,28 @@ export default function MockExamArena({
     }
     window.addEventListener('beforeunload', onBeforeUnload)
 
+    const unsubFlush = window.api.mock.onFlushBeforeClose(() => {
+      void (async () => {
+        if (!submittingRef.current && !exitedRef.current) {
+          let saved = await persistCheckpoint()
+          if (!saved) {
+            saved = await persistCheckpoint()
+          }
+          if (!saved && mountedRef.current) {
+            toast.error('关闭前保存模考进度失败，请稍后重试或检查本地存储权限')
+          }
+        }
+        await window.api.mock.notifyFlushDone().catch(() => {})
+      })()
+    })
+
     return () => {
       mountedRef.current = false
       window.clearInterval(timer)
       window.removeEventListener('beforeunload', onBeforeUnload)
-      audioRef.current?.pause()
+      unsubFlush()
+      void window.api.mock.setCloseGuard(false).catch(() => {})
+      audioEl?.pause()
       if (!submittingRef.current && !exitedRef.current && hasUnsavedChanges()) {
         void persistCheckpoint()
       }
@@ -454,7 +507,10 @@ export default function MockExamArena({
     if (submittingRef.current) return
     submittingRef.current = true
     setSubmitting(true)
+    setSubmitError(null)
     setConfirmAction(null)
+    setHandwritingTarget(null)
+    setDrawerOpen(false)
     audioRef.current?.pause()
     try {
       const report = await call(() =>
@@ -463,12 +519,15 @@ export default function MockExamArena({
           draft: getCurrentDraftRef.current()
         })
       )
-      dirtyRef.current = false
+      syncedVersionRef.current = draftVersionRef.current
+      void window.api.mock.setCloseGuard(false).catch(() => {})
       toast.success('全真模考交卷成功！已生成 710 分成绩单与四维诊断')
       onSubmitted(report)
     } catch (e) {
       submittingRef.current = false
-      toast.error(`交卷失败：${e instanceof Error ? e.message : String(e)}`)
+      const msg = e instanceof Error ? e.message : String(e)
+      if (mountedRef.current) setSubmitError(msg)
+      toast.error(`交卷失败：${msg}`)
     } finally {
       if (mountedRef.current) setSubmitting(false)
     }
@@ -480,18 +539,19 @@ export default function MockExamArena({
         audioRef.current?.pause()
       }
       setConfirmAction(null)
+      setHandwritingTarget(null)
+      setDrawerOpen(false)
       setStage(nextStage)
       void persistCheckpoint(nextStage)
     },
     [persistCheckpoint]
   )
 
-  const audioUrl = payload.listening.audio
-    ? buildAudioUrl(payload.listening.audio.absolutePath)
-    : null
+  const audioUrl = payload.listening.audio?.audioUrl ?? null
   const audioUnavailable = !audioUrl || Boolean(audioError)
   const canCollectCard1 = !isStrict || audioEnded || audioUnavailable
   const listeningLocked = isStrict && audioEnded
+  const card2Locked = card2TimedOut || submitting
 
   // Stage 2 自动播放官方音频并锁定 1.0x（已播完或音频异常则不再重播）
   useEffect(() => {
@@ -503,6 +563,9 @@ export default function MockExamArena({
       () => setAudioPlaying(true),
       () => setAudioPlaying(false)
     )
+    return () => {
+      el.pause()
+    }
   }, [stage, audioEnded, audioUnavailable])
 
   const allListeningQuestions = useMemo(
@@ -570,6 +633,8 @@ export default function MockExamArena({
             stage={stage}
             isStrict={isStrict}
             initialStageElapsedMs={payload.draft.stageElapsedMs}
+            initialListeningBufferSec={payload.draft.listeningBufferRemainingSec}
+            initialAudioTimeSec={initialAudioTimeSec}
             audioEnded={audioEnded}
             audioDurationSec={audioDurationSec}
             audioRef={audioRef}
@@ -583,7 +648,11 @@ export default function MockExamArena({
               transitionToStage('reading_translation')
             }}
             onCard2Timeout={() => {
-              toast.info('答题卡 2（70 分钟）时间到，系统正在自动收卷…')
+              setCard2TimedOut(true)
+              setHandwritingTarget(null)
+              setDrawerOpen(false)
+              setConfirmAction(null)
+              toast.info('答题卡 2（70 分钟）时间到，已锁定答卷并正在自动收卷…')
               void handleFinalSubmit()
             }}
           />
@@ -628,9 +697,15 @@ export default function MockExamArena({
               size="sm"
               variant="primary"
               loading={submitting}
-              onClick={() => setConfirmAction('submit')}
+              onClick={() => {
+                if (card2TimedOut) {
+                  void handleFinalSubmit()
+                } else {
+                  setConfirmAction('submit')
+                }
+              }}
             >
-              整卷交卷
+              {card2TimedOut && submitError ? '重新交卷' : '整卷交卷'}
             </Button>
           )}
         </div>
@@ -845,6 +920,7 @@ export default function MockExamArena({
                       onPause={(e) => {
                         if (
                           isStrict &&
+                          mountedRef.current &&
                           !e.currentTarget.ended &&
                           stage === 'listening' &&
                           !audioEnded &&
@@ -979,6 +1055,28 @@ export default function MockExamArena({
           {/* Stage 3: 答题卡 2（阅读 + 翻译，70 分钟） */}
           {stage === 'reading_translation' && (
             <div className="space-y-4">
+              {(submitError || card2TimedOut) && (
+                <InlineAlert
+                  tone={submitError ? 'bad' : 'warn'}
+                  action={
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      loading={submitting}
+                      onClick={() => void handleFinalSubmit()}
+                    >
+                      {submitError ? '重新交卷' : '立即交卷'}
+                    </Button>
+                  }
+                >
+                  {submitError
+                    ? card2TimedOut
+                      ? `答题卡 2 已超时锁定，自动交卷失败（${submitError}）。你的作答已保留在当前页面，请点击右侧「重新交卷」完成提交。`
+                      : `整卷交卷失败（${submitError}），请点击右侧「重新交卷」重试。`
+                    : '答题卡 2（70 分钟）时间已到并锁定编辑，正在等待提交答卷。'}
+                </InlineAlert>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
@@ -1006,8 +1104,9 @@ export default function MockExamArena({
                   ))}
                 </div>
 
-                <Badge tone="neutral" className="gap-1">
-                  <LockIcon size="xs" /> 答题卡 1（写作+听力）已锁定收缴
+                <Badge tone={card2TimedOut ? 'bad' : 'neutral'} className="gap-1">
+                  <LockIcon size="xs" />{' '}
+                  {card2TimedOut ? '答题卡 2 已超时锁定，请提交答卷' : '答题卡 1（写作+听力）已锁定收缴'}
                 </Badge>
               </div>
 
@@ -1033,7 +1132,10 @@ export default function MockExamArena({
                         <Button
                           size="xs"
                           variant="outline"
-                          onClick={() => setHandwritingTarget('translation')}
+                          disabled={card2Locked}
+                          onClick={() => {
+                            if (!card2Locked) setHandwritingTarget('translation')
+                          }}
                         >
                           拍照/粘贴手写卷
                         </Button>
@@ -1042,8 +1144,11 @@ export default function MockExamArena({
                     <Textarea
                       aria-label="模考翻译输入区"
                       rows={15}
+                      disabled={card2Locked}
                       value={translationText}
-                      onChange={(e) => setTranslationText(e.target.value)}
+                      onChange={(e) => {
+                        if (!card2Locked) setTranslationText(e.target.value)
+                      }}
                       placeholder="请在此输入完整英语译文..."
                       className="resize-y border-line bg-canvas p-4 font-sans text-reading leading-[1.7] text-ink"
                     />
@@ -1054,16 +1159,19 @@ export default function MockExamArena({
                   passages={payload.reading.passages}
                   activeSection={card2Tab}
                   answers={readingAnswers}
-                  onSelectAnswer={(qId, lbl) =>
+                  readonly={card2Locked}
+                  onSelectAnswer={(qId, lbl) => {
+                    if (card2Locked) return
                     setReadingAnswers((prev) => ({ ...prev, [qId]: lbl }))
-                  }
+                  }}
                   examStrictMode={isStrict}
                   showPosHints={!isStrict}
                   highlightOptionFocus={!isStrict}
                   flaggedQuestions={readingFlaggedMap}
-                  onToggleFlag={(qId) =>
+                  onToggleFlag={(qId) => {
+                    if (card2Locked) return
                     setFlagged((prev) => ({ ...prev, [`R-${qId}`]: !prev[`R-${qId}`] }))
-                  }
+                  }}
                 />
               )}
             </div>
@@ -1201,8 +1309,17 @@ export default function MockExamArena({
                   exitedRef.current = true
                   setExiting(true)
                   setConfirmAction(null)
+                  setHandwritingTarget(null)
+                  setDrawerOpen(false)
                   audioRef.current?.pause()
-                  void persistCheckpoint().finally(onExitArena)
+                  void (async () => {
+                    let saved = await persistCheckpoint()
+                    if (!saved) saved = await persistCheckpoint()
+                    if (!saved) {
+                      toast.error('断点进度保存失败，请检查本地存储权限')
+                    }
+                    onExitArena()
+                  })()
                 }
               }}
             >
@@ -1236,9 +1353,21 @@ export default function MockExamArena({
         onOpenSettings={onOpenSettings}
         onApplyTranscript={(text, mode) => {
           if (handwritingTarget === 'writing') {
+            if (stage !== 'writing') {
+              setHandwritingTarget(null)
+              toast.warn('答题卡 1（写作）已收缴锁定，无法再写入内容')
+              return
+            }
             setWritingText((prev) => (mode === 'append' && prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text))
-          } else {
+          } else if (handwritingTarget === 'translation') {
+            if (stage !== 'reading_translation' || card2Locked) {
+              setHandwritingTarget(null)
+              toast.warn('答题卡 2（翻译）已锁定，无法再写入内容')
+              return
+            }
             setTranslationText((prev) => (mode === 'append' && prev.trim() ? `${prev.trimEnd()}\n\n${text}` : text))
+          } else {
+            return
           }
           toast.success('已将手写答题纸转录填入答卷')
         }}

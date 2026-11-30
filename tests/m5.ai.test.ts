@@ -9,11 +9,7 @@ import { runMigrations } from '../src/main/db/migrator'
 import { createSettingsRepository } from '../src/main/db/repositories/settings.repository'
 import { createAiAnalysisRepository } from '../src/main/db/repositories/ai-analysis.repository'
 import { encryptSecret, decryptSecret, maskApiKey } from '../src/main/utils/secure-storage'
-import {
-  normalizeBaseUrl,
-  streamChat,
-  testConnection
-} from '../src/main/services/llm/openai.provider'
+import { normalizeBaseUrl, streamChat } from '../src/main/services/llm/openai.provider'
 import { cleanApiKey, inspectApiKey, formatApiErrorMessage } from '../src/shared/key-sanitizer'
 
 describe('M5 AI 助手单元测试', () => {

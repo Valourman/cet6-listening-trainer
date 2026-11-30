@@ -2,19 +2,22 @@ import { aiAnalysisRepo } from '../../db/repositories/ai-analysis.repository'
 import { paperRepo } from '../../db/repositories/paper.repository'
 import { settingsRepo } from '../../db/repositories/settings.repository'
 import { transcriptRepo } from '../../db/repositories/transcript.repository'
-import { streamChat } from '../llm/openai.provider'
+import { isLocalEndpoint, streamChat } from '../llm/openai.provider'
 import {
   abortAgentRequest,
-  registerAbortController,
-  releaseAbortController,
+  bindAgentAbortSignal,
   type AiStreamEvent
 } from './agent-runtime'
+import {
+  LISTENING_PROMPT_VERSION,
+  buildAnalyzeTranscriptMessages
+} from './prompts/listening.prompt'
 import type { SectionCode, TranscriptLine } from '../../../shared/types/domain'
 
 export type { AiStreamEvent } from './agent-runtime'
 
 export const PROMPT_VERSION = {
-  analyzeTranscript: 't-analyze-v2'
+  analyzeTranscript: LISTENING_PROMPT_VERSION.analyzeTranscript
 } as const
 
 export const abortAiRequest = abortAgentRequest
@@ -73,10 +76,25 @@ export const analyzeService = {
     abortAgentRequest(requestId)
   },
 
-  getCachedTranscriptAnalysis(paperId: number, section: SectionCode): string | null {
+  getCachedTranscriptAnalysis(
+    paperId: number,
+    section: SectionCode
+  ): { content: string; fallbackModel?: string } | null {
     const targetId = paperId * 100 + (section.charCodeAt(0) - 64)
     const { model } = settingsRepo.getAiCredentials()
-    return aiAnalysisRepo.find('transcript', targetId, PROMPT_VERSION.analyzeTranscript, model)
+    const exact = aiAnalysisRepo.find(
+      'transcript',
+      targetId,
+      PROMPT_VERSION.analyzeTranscript,
+      model
+    )
+    if (exact) return { content: exact }
+    const anyHit = aiAnalysisRepo.findAnyModelWithMeta(
+      'transcript',
+      targetId,
+      PROMPT_VERSION.analyzeTranscript
+    )
+    return anyHit ? { content: anyHit.content, fallbackModel: anyHit.model } : null
   },
 
   async analyzeTranscript(
@@ -84,7 +102,8 @@ export const analyzeService = {
     section: SectionCode,
     requestId: string,
     push: (event: AiStreamEvent) => void,
-    forceRefresh = false
+    forceRefresh = false,
+    signal?: AbortSignal
   ): Promise<{ cached: boolean; content?: string }> {
     const credentials = settingsRepo.getAiCredentials()
     const { model, baseUrl, apiKey, temperature } = credentials
@@ -92,18 +111,13 @@ export const analyzeService = {
 
     // 1. 检查缓存（forceRefresh 时跳过）
     if (!forceRefresh) {
-      const cached = aiAnalysisRepo.find(
-        'transcript',
-        targetId,
-        PROMPT_VERSION.analyzeTranscript,
-        model
-      )
+      const cached = this.getCachedTranscriptAnalysis(paperId, section)
       if (cached) {
-        return { cached: true, content: cached }
+        return { cached: true, content: cached.content }
       }
     }
 
-    if (!apiKey) {
+    if (!apiKey && !isLocalEndpoint(baseUrl)) {
       throw new Error('[NOT_CONFIGURED] 未配置 API Key，请先点击右上角设置进行配置')
     }
 
@@ -120,18 +134,14 @@ export const analyzeService = {
     }
 
     const levelLabel = paperMeta.level === 'CET4' ? 'CET-4 四级' : 'CET-6 六级'
-    const systemPrompt = `你是一位大学英语（${levelLabel}）听力语音与语言学专家。
-请对给定的听力原文进行语言学与听力技巧分析：
-1. **【核心高频考点词与短语】**：提取 5-8 个核心词汇/习语及其在文中的具体含义。
-2. **【重点长难句语法剖析】**：选取 2-3 个对听力理解有挑战的句子，拆解句子结构。
-3. **【听力语音障碍突破】**：重点标注连读（Linking）、失爆（Incomplete plosion）、弱读（Weak forms）或同化现象。
-格式规范、清晰易读，使用 Markdown 格式输出。`
+    const messages = buildAnalyzeTranscriptMessages({
+      levelLabel,
+      paperTitle: paperMeta.title,
+      section,
+      script
+    })
 
-    const userPrompt = `【试卷】${paperMeta.title}（${levelLabel}）· Section ${section}
-【听力原文】
-${script}`
-
-    const controller = registerAbortController(requestId)
+    const { signal: boundSignal, release } = bindAgentAbortSignal(requestId, signal)
 
     try {
       let accumulated = ''
@@ -139,12 +149,9 @@ ${script}`
         baseUrl,
         apiKey,
         model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt }
-        ],
+        messages,
         temperature,
-        signal: controller.signal,
+        signal: boundSignal,
         onChunk: (delta) => {
           accumulated += delta
           push({ type: 'chunk', requestId, delta, channel: 'content' })
@@ -163,16 +170,9 @@ ${script}`
           accumulated
         )
       }
-      push({ type: 'done', requestId, ok: true })
       return { cached: false, content: accumulated }
-    } catch (err: unknown) {
-      if (!controller.signal.aborted) {
-        const msg = err instanceof Error ? err.message : String(err)
-        push({ type: 'done', requestId, ok: false, error: msg })
-      }
-      throw err
     } finally {
-      releaseAbortController(requestId, controller)
+      release()
     }
   }
 }

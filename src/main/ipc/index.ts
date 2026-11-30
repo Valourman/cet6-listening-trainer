@@ -11,6 +11,8 @@ import { registerDrillIpc } from './drill.ipc'
 import { registerWritingTranslationIpc } from './writing-translation.ipc'
 import { registerReadingIpc } from './reading.ipc'
 import { registerMockExamIpc } from './mock-exam.ipc'
+import { registerDataIpc } from './data.ipc'
+import { registerUpdateIpc } from './update.ipc'
 
 /**
  * IPC 注册总入口。
@@ -29,4 +31,6 @@ export function registerAllIpc(): void {
   registerWritingTranslationIpc()
   registerReadingIpc()
   registerMockExamIpc()
+  registerDataIpc()
+  registerUpdateIpc()
 }

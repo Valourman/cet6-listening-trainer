@@ -83,7 +83,6 @@ export default function TranscriptPanel({
   forceHideTranscript = false
 }: TranscriptPanelProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const rowRefMap = useRef<Map<number, HTMLElement>>(new Map())
   const pauseAutoScrollUntil = useRef(0)
   const isPausedRef = useRef(false)
   const pauseTimerRef = useRef<number | null>(null)
@@ -141,7 +140,7 @@ export default function TranscriptPanel({
   const scrollRowToGoldenPosition = useCallback(
     (lineId: number, behaviorOverride?: ScrollBehavior): void => {
       const container = containerRef.current
-      const row = rowRefMap.current.get(lineId)
+      const row = container?.querySelector<HTMLElement>(`[data-line-id="${lineId}"]`)
       if (!container || !row) return
 
       const containerRect = container.getBoundingClientRect()
@@ -199,6 +198,47 @@ export default function TranscriptPanel({
     return map
   }, [sections])
 
+  const instructionCounts = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const section of sections) {
+      map.set(section.code, countLeadingInstructions(section.transcripts))
+    }
+    return map
+  }, [sections])
+
+  const visibleLines = useMemo<TranscriptLine[]>(() => {
+    const out: TranscriptLine[] = []
+    for (const section of sections) {
+      if (section.transcripts.length === 0) continue
+      const instructionCount = instructionCounts.get(section.code) ?? 0
+      const expanded = revealed.has(section.code) || autoRevealed.has(section.code)
+      const collapsed = instructionCount >= 2 && !expanded
+      const list = collapsed ? section.transcripts.slice(instructionCount) : section.transcripts
+      out.push(...list)
+    }
+    return out
+  }, [sections, instructionCounts, revealed, autoRevealed])
+
+  const ensureLineVisible = useCallback(
+    (targetLine: TranscriptLine): void => {
+      const targetSec = sections.find((s) => s.transcripts.some((l) => l.id === targetLine.id))
+      if (!targetSec) return
+      const instructionCount = instructionCounts.get(targetSec.code) ?? 0
+      if (instructionCount < 2) return
+      const isInCollapsedHead = targetSec.transcripts
+        .slice(0, instructionCount)
+        .some((l) => l.id === targetLine.id)
+      if (!isInCollapsedHead) return
+      setRevealed((prev) => {
+        if (prev.has(targetSec.code)) return prev
+        const next = new Set(prev)
+        next.add(targetSec.code)
+        return next
+      })
+    },
+    [sections, instructionCounts]
+  )
+
   const applyLineLoop = (line: TranscriptLine): void => {
     const store = usePlayerStore.getState()
     if (line.endMs - line.startMs >= MIN_LOOP_MS) {
@@ -209,12 +249,14 @@ export default function TranscriptPanel({
   }
 
   const handleSelectDictation = (line: TranscriptLine): void => {
+    ensureLineVisible(line)
     onSeek(line.startMs)
     applyLineLoop(line)
     setFocusedDictationId(line.id)
   }
 
   const handleReplayDictation = (line: TranscriptLine): void => {
+    ensureLineVisible(line)
     onSeek(line.startMs)
     applyLineLoop(line)
     playerEngine.play()
@@ -242,14 +284,59 @@ export default function TranscriptPanel({
         .catch(() => {})
     }
 
-    const currentIndex = sorted.findIndex((l) => l.id === line.id)
-    if (currentIndex >= 0 && currentIndex < sorted.length - 1) {
-      const nextLine = sorted[currentIndex + 1]
+    let nextLine: TranscriptLine | undefined
+    const visibleIndex = visibleLines.findIndex((l) => l.id === line.id)
+    if (visibleIndex >= 0) {
+      if (visibleIndex < visibleLines.length - 1) {
+        nextLine = visibleLines[visibleIndex + 1]
+      }
+    } else {
+      const sortedIndex = sorted.findIndex((l) => l.id === line.id)
+      if (sortedIndex >= 0 && sortedIndex < sorted.length - 1) {
+        nextLine = sorted[sortedIndex + 1]
+      }
+    }
+
+    if (nextLine) {
+      ensureLineVisible(nextLine)
       onSeek(nextLine.startMs)
       applyLineLoop(nextLine)
       setFocusedDictationId(nextLine.id)
     }
   }
+
+  const dictationActionsRef = useRef({
+    onSubmit: handleSubmitDictation,
+    onReplay: handleReplayDictation,
+    onSelect: handleSelectDictation
+  })
+  dictationActionsRef.current = {
+    onSubmit: handleSubmitDictation,
+    onReplay: handleReplayDictation,
+    onSelect: handleSelectDictation
+  }
+
+  const dictationRowHandlers = useMemo(() => {
+    const map = new Map<
+      number,
+      {
+        onInputChange: (val: string) => void
+        onSubmit: () => void
+        onReplay: () => void
+        onSelect: () => void
+      }
+    >()
+    for (const line of sorted) {
+      map.set(line.id, {
+        onInputChange: (val: string) =>
+          setDictationInputs((prev) => ({ ...prev, [line.id]: val })),
+        onSubmit: () => dictationActionsRef.current.onSubmit(line),
+        onReplay: () => dictationActionsRef.current.onReplay(line),
+        onSelect: () => dictationActionsRef.current.onSelect(line)
+      })
+    }
+    return map
+  }, [sorted])
 
   const toggleDictationMode = (): void => {
     if (forceHideTranscript) return
@@ -259,22 +346,16 @@ export default function TranscriptPanel({
       usePlayerStore.getState().clearLoop()
       setFocusedDictationId(null)
     } else {
-      const targetLine = sorted.find((l) => l.id === activeId) ?? sorted[0]
+      const targetLine =
+        visibleLines.find((l) => l.id === activeId) ?? visibleLines[0] ?? sorted[0]
       if (targetLine) {
+        ensureLineVisible(targetLine)
         onSeek(targetLine.startMs)
         applyLineLoop(targetLine)
         setFocusedDictationId(targetLine.id)
       }
     }
   }
-
-  const instructionCounts = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const section of sections) {
-      map.set(section.code, countLeadingInstructions(section.transcripts))
-    }
-    return map
-  }, [sections])
 
   useEffect(() => {
     if (activeId === null) return
@@ -386,18 +467,6 @@ export default function TranscriptPanel({
     if (selectedText && selectedText.length > 0) return
     onSeek(startMs)
   }
-
-  const setRowRef = useCallback(
-    (lineId: number) =>
-      (el: HTMLElement | null): void => {
-        if (el) {
-          rowRefMap.current.set(lineId, el)
-        } else {
-          rowRefMap.current.delete(lineId)
-        }
-      },
-    []
-  )
 
   return (
     <Surface elevation="raised" padding="none" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -569,21 +638,24 @@ export default function TranscriptPanel({
                       const isFocused = line.id === focusedDictationId
                       const result = dictationResults[line.id] ?? null
                       const inputText = dictationInputs[line.id] ?? ''
+                      const rowHandlers = dictationRowHandlers.get(line.id)
 
                       return (
-                        <div key={line.id} ref={setRowRef(line.id)}>
+                        <div key={line.id} data-line-id={line.id}>
                           <DictationRow
                             line={line}
                             isActive={isActive}
                             isFocused={isFocused}
                             inputText={inputText}
                             result={result}
-                            onInputChange={(val) =>
-                              setDictationInputs((prev) => ({ ...prev, [line.id]: val }))
+                            onInputChange={
+                              rowHandlers?.onInputChange ??
+                              ((val) =>
+                                setDictationInputs((prev) => ({ ...prev, [line.id]: val })))
                             }
-                            onSubmit={() => handleSubmitDictation(line)}
-                            onReplay={() => handleReplayDictation(line)}
-                            onSelect={() => handleSelectDictation(line)}
+                            onSubmit={rowHandlers?.onSubmit ?? (() => handleSubmitDictation(line))}
+                            onReplay={rowHandlers?.onReplay ?? (() => handleReplayDictation(line))}
+                            onSelect={rowHandlers?.onSelect ?? (() => handleSelectDictation(line))}
                           />
                         </div>
                       )
@@ -620,7 +692,7 @@ export default function TranscriptPanel({
                       return (
                         <li key={line.id}>
                           <div
-                            ref={setRowRef(line.id)}
+                            data-line-id={line.id}
                             role="button"
                             tabIndex={0}
                             onClick={() => handleSentenceClick(line.startMs)}

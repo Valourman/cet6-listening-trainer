@@ -13,6 +13,8 @@ data/
 *.db
 *.db-shm
 *.db-wal
+resources/*.db-shm
+resources/*.db-wal
 
 # 素材原始文件：体积大，走独立存储，不入 Git
 assets/raw/
@@ -54,6 +56,7 @@ _*.png
 _*.cjs
 *.png
 !resources/icon.png
+docs/design/screens/
 
 # 临时产物
 .tmp/

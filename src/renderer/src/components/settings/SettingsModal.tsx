@@ -1,105 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AiPublicConfig } from '@shared/types/domain'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import type { AiCacheStats, AiPublicConfig, UpdateStatus } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
 import { resolveActiveTheme } from '../../lib/theme'
 import { useSettingsStore } from '../../stores/settings.store'
-import {
-  Badge,
-  Button,
-  CheckIcon,
-  Dialog,
-  Divider,
-  EyeIcon,
-  EyeOffIcon,
-  IconButton,
-  InlineAlert,
-  Input,
-  LockIcon,
-  SectionLabel,
-  Slider,
-  Switch
-} from '../ui'
+import { Button, Dialog, InlineAlert, LockIcon, toast } from '../ui'
 import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
 import { FontSettingsSection } from './FontSettingsSection'
 import { ThemeSettingsSection } from './ThemeSettingsSection'
+import { PreferencesSection } from './PreferencesSection'
+import { AiSettingsSection } from './AiSettingsSection'
+import { DataBackupSection, type DataBackupNotice } from './DataBackupSection'
 
-export type SettingsGroup = 'preferences' | 'appearance' | 'ai'
+export type SettingsGroup = 'preferences' | 'appearance' | 'ai' | 'data'
 
 export interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
   /** 是否锁定训练偏好（如在全真模考进行期间，强制开启且不可修改） */
   lockPreferences?: boolean
-  /** 打开弹窗时默认定位的分组 */
+  /** 打开弹窗时默认定位的分组 Tab */
   initialGroup?: SettingsGroup
 }
-
-const PRESET_MODELS = [
-  {
-    label: 'DeepSeek 官方',
-    model: 'deepseek-chat',
-    url: 'https://api.deepseek.com/v1',
-    hint: '需填 DeepSeek 官方控制台申请的 sk- 密钥'
-  },
-  {
-    label: '硅基流动 (SiliconFlow)',
-    model: 'deepseek-ai/DeepSeek-V3',
-    url: 'https://api.siliconflow.cn/v1',
-    hint: '国内赠送额度的主流平台，支持 DeepSeek-V3'
-  },
-  {
-    label: '通义千问 (Qwen)',
-    model: 'qwen-plus',
-    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    hint: '阿里云百炼 DashScope 兼容接口'
-  },
-  {
-    label: '智谱 GLM-4',
-    model: 'glm-4-flash',
-    url: 'https://open.bigmodel.cn/api/paas/v4',
-    hint: '智谱开放平台，密钥格式形如 id.secret'
-  },
-  {
-    label: '月之暗面 (Kimi)',
-    model: 'moonshot-v1-8k',
-    url: 'https://api.moonshot.cn/v1',
-    hint: 'Moonshot 开放平台兼容接口'
-  },
-  {
-    label: 'OpenAI (GPT-4o)',
-    model: 'gpt-4o-mini',
-    url: 'https://api.openai.com/v1',
-    hint: 'OpenAI 官方接口（需海外网络或代理）'
-  }
-] as const
-
-const VISION_PRESET_MODELS = [
-  {
-    label: '硅基流动 Qwen2.5-VL-72B',
-    model: 'Qwen/Qwen2.5-VL-72B-Instruct',
-    url: 'https://api.siliconflow.cn/v1',
-    hint: '支持高精度英文手写识图（硅基流动免费/低价）'
-  },
-  {
-    label: '智谱 GLM-4V-Flash (免费)',
-    model: 'glm-4v-flash',
-    url: 'https://open.bigmodel.cn/api/paas/v4',
-    hint: '智谱开放平台免费多模态视觉模型'
-  },
-  {
-    label: '通义 Qwen-VL-Plus',
-    model: 'qwen-vl-plus',
-    url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    hint: '阿里云百炼视觉模型'
-  },
-  {
-    label: 'OpenAI GPT-4o-mini',
-    model: 'gpt-4o-mini',
-    url: 'https://api.openai.com/v1',
-    hint: '原生支持文本与图像输入'
-  }
-] as const
 
 export default function SettingsModal({
   isOpen,
@@ -107,21 +30,25 @@ export default function SettingsModal({
   lockPreferences = false,
   initialGroup = 'preferences'
 }: SettingsModalProps): React.JSX.Element {
+  const discardDescId = useId()
   const [config, setConfig] = useState<AiPublicConfig | null>(null)
   const {
     hideTranscript,
-    setHideTranscript,
     hideStem,
-    setHideStem,
-    highlightOptionFocus,
-    setHighlightOptionFocus,
-    clickWordLookup,
-    setClickWordLookup,
     themeMode,
     preferredLightThemeId,
     preferredDarkThemeId,
     customThemes
-  } = useSettingsStore()
+  } = useSettingsStore(
+    useShallow((s) => ({
+      hideTranscript: s.hideTranscript,
+      hideStem: s.hideStem,
+      themeMode: s.themeMode,
+      preferredLightThemeId: s.preferredLightThemeId,
+      preferredDarkThemeId: s.preferredDarkThemeId,
+      customThemes: s.customThemes
+    }))
+  )
 
   const activeTheme = useMemo(
     () =>
@@ -133,6 +60,7 @@ export default function SettingsModal({
       }),
     [themeMode, preferredLightThemeId, preferredDarkThemeId, customThemes]
   )
+
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -147,10 +75,7 @@ export default function SettingsModal({
   const [showVisionAdvanced, setShowVisionAdvanced] = useState(false)
 
   const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<{
-    ok: boolean
-    message: string
-  } | null>(null)
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [testingVision, setTestingVision] = useState(false)
   const [visionTestResult, setVisionTestResult] = useState<{
     ok: boolean
@@ -159,44 +84,43 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [aiCacheStats, setAiCacheStats] = useState<AiCacheStats | null>(null)
+  const [clearingCache, setClearingCache] = useState(false)
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null)
+  const [dataNotice, setDataNotice] = useState<DataBackupNotice | null>(null)
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [activeGroup, setActiveGroup] = useState<SettingsGroup>(initialGroup)
 
   const cleanTipTimerRef = useRef<number | null>(null)
   const saveSuccessTimerRef = useRef<number | null>(null)
-  const prefsSectionRef = useRef<HTMLElement | null>(null)
-  const appearanceSectionRef = useRef<HTMLElement | null>(null)
-  const aiSectionRef = useRef<HTMLElement | null>(null)
+  const discardBtnRef = useRef<HTMLButtonElement | null>(null)
 
-  const getSectionRef = (group: SettingsGroup): HTMLElement | null => {
-    if (group === 'preferences') return prefsSectionRef.current
-    if (group === 'appearance') return appearanceSectionRef.current
-    return aiSectionRef.current
-  }
-
-  const jumpToGroup = (group: SettingsGroup): void => {
-    setActiveGroup(group)
-    const target = getSectionRef(group)
-    if (!target) return
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    target.scrollIntoView({
-      behavior: reduceMotion ? 'auto' : 'smooth',
-      block: 'start'
-    })
-  }
+  const isAiDirty = useMemo(() => {
+    if (!config) return false
+    const hasKeyDraft = apiKey.trim().length > 0 || visionApiKey.trim().length > 0
+    const baseUrlChanged = baseUrl.trim() !== (config.baseUrl ?? '').trim()
+    const modelChanged = model.trim() !== (config.model ?? '').trim()
+    const tempChanged = Math.abs(temperature - config.temperature) > 1e-6
+    const visionModelChanged = visionModel.trim() !== (config.visionModel ?? '').trim()
+    const visionBaseUrlChanged = visionBaseUrl.trim() !== (config.visionBaseUrl ?? '').trim()
+    return (
+      hasKeyDraft ||
+      baseUrlChanged ||
+      modelChanged ||
+      tempChanged ||
+      visionModelChanged ||
+      visionBaseUrlChanged
+    )
+  }, [config, apiKey, visionApiKey, baseUrl, model, temperature, visionModel, visionBaseUrl])
 
   useEffect(() => {
-    if (!isOpen) return
-    const targetGroup = initialGroup ?? 'preferences'
-    setActiveGroup(targetGroup)
-    const raf = requestAnimationFrame(() => {
-      getSectionRef(targetGroup)?.scrollIntoView({
-        behavior: 'auto',
-        block: 'start'
-      })
-    })
-    return () => cancelAnimationFrame(raf)
+    if (!isAiDirty && confirmDiscardOpen) {
+      setConfirmDiscardOpen(false)
+    }
+  }, [isAiDirty, confirmDiscardOpen])
+
+  useEffect(() => {
+    if (isOpen) setActiveGroup(initialGroup ?? 'preferences')
   }, [isOpen, initialGroup])
 
   useEffect(() => {
@@ -208,14 +132,23 @@ export default function SettingsModal({
 
   useEffect(() => {
     if (!isOpen) return
+    return window.api.updater.onStatus((status) => setUpdateStatus(status))
+  }, [isOpen])
+
+  useEffect(() => {
+    if (!isOpen) return
     let cancelled = false
     setApiKey('')
+    setVisionApiKey('')
     setTestResult(null)
     setVisionTestResult(null)
     setSaveSuccess(false)
     setSaveError(null)
     setCleanTip(null)
     setShowKey(false)
+    setConfirmDiscardOpen(false)
+    // 保留需要重启应用的恢复提示横幅，清理其他已读的普通导出提示
+    setDataNotice((prev) => (prev?.needsRelaunch ? prev : null))
     call(() => window.api.settings.getPublicAiConfig())
       .then((cfg) => {
         if (cancelled) return
@@ -235,18 +168,15 @@ export default function SettingsModal({
           setSaveError(`获取设置失败：${err instanceof Error ? err.message : String(err)}`)
         }
       })
+    call(() => window.api.ai.cacheStats())
+      .then((stats) => {
+        if (!cancelled) setAiCacheStats(stats)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
   }, [isOpen])
-
-  // 格式与服务商启发式检测
-  const isZhipuKey = apiKey.includes('.') && !apiKey.startsWith('sk-')
-  const isDeepSeekUrl = baseUrl.includes('deepseek.com')
-  const isMismatchModel =
-    isDeepSeekUrl && model.trim().length > 0 && !model.toLowerCase().includes('deepseek')
-  const showProviderMismatchWarning =
-    isChangingKey && apiKey.length > 5 && isZhipuKey && isDeepSeekUrl
 
   const handleKeyChange = (val: string): void => {
     const inspected = inspectApiKey(val)
@@ -278,10 +208,7 @@ export default function SettingsModal({
       )
       setTestResult(res)
     } catch (e) {
-      setTestResult({
-        ok: false,
-        message: e instanceof Error ? e.message : String(e)
-      })
+      setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
     } finally {
       setTesting(false)
     }
@@ -305,16 +232,13 @@ export default function SettingsModal({
       )
       setVisionTestResult(res)
     } catch (e) {
-      setVisionTestResult({
-        ok: false,
-        message: e instanceof Error ? e.message : String(e)
-      })
+      setVisionTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
     } finally {
       setTestingVision(false)
     }
   }
 
-  const handleSave = async (): Promise<void> => {
+  const handleSave = async (): Promise<boolean> => {
     setSaving(true)
     setSaveSuccess(false)
     setSaveError(null)
@@ -333,88 +257,234 @@ export default function SettingsModal({
         })
       )
       setConfig(next)
+      setBaseUrl(next.baseUrl)
+      setModel(next.model)
+      setTemperature(next.temperature)
+      setVisionModel(next.visionModel ?? '')
+      setVisionBaseUrl(next.visionBaseUrl ?? '')
       setApiKey('')
       setVisionApiKey('')
       setIsChangingKey(!next.hasKey)
       setIsChangingVisionKey(!next.hasVisionKey)
+      setConfirmDiscardOpen(false)
       setSaveSuccess(true)
       if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
       saveSuccessTimerRef.current = window.setTimeout(() => {
         setSaveSuccess(false)
         saveSuccessTimerRef.current = null
       }, 2000)
+      return true
     } catch (e) {
       setSaveError(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+      return false
     } finally {
       setSaving(false)
     }
   }
 
+  const handleRequestClose = (): void => {
+    if (saving) return
+    if (isAiDirty) {
+      setConfirmDiscardOpen(true)
+      requestAnimationFrame(() => {
+        discardBtnRef.current?.focus({ preventScroll: true })
+      })
+      return
+    }
+    setConfirmDiscardOpen(false)
+    onClose()
+  }
+
+  const handleDiscardAndClose = (): void => {
+    setConfirmDiscardOpen(false)
+    onClose()
+  }
+
+  const handleSaveAndClose = async (): Promise<void> => {
+    const ok = await handleSave()
+    if (ok) {
+      onClose()
+    } else {
+      setConfirmDiscardOpen(false)
+      setActiveGroup('ai')
+    }
+  }
+
+  const handleClearCache = async (): Promise<void> => {
+    setClearingCache(true)
+    try {
+      const cleared = await call(() => window.api.ai.clearCache())
+      const stats = await call(() => window.api.ai.cacheStats())
+      setAiCacheStats(stats)
+      toast.success(`已清空 ${cleared} 条 AI 解析缓存`)
+    } catch (e) {
+      toast.error(`清空缓存失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setClearingCache(false)
+    }
+  }
+
+  const groups = [
+    {
+      id: 'preferences' as const,
+      index: '01',
+      label: '训练偏好',
+      meta: lockPreferences
+        ? '模考锁定中'
+        : hideTranscript || hideStem
+          ? '已开启盲听项'
+          : '标准显示'
+    },
+    {
+      id: 'appearance' as const,
+      index: '02',
+      label: '外观与主题',
+      meta:
+        themeMode === 'system'
+          ? `跟随系统 · ${activeTheme.shortName}`
+          : activeTheme.shortName
+    },
+    {
+      id: 'ai' as const,
+      index: '03',
+      label: 'AI 模型与密钥',
+      meta:
+        config?.hasKey && !isChangingKey
+          ? config.keyStorageMode === 'fallback_base64'
+            ? 'Base64 编码'
+            : 'safeStorage 加密'
+          : '待填密钥'
+    },
+    {
+      id: 'data' as const,
+      index: '04',
+      label: '数据与备份',
+      meta: dataNotice?.needsRelaunch ? '待重启生效' : '备份 · 恢复 · 导出'
+    }
+  ]
+
   return (
     <Dialog
       open={isOpen}
-      onClose={onClose}
-      title="模型与设置"
-      description="配置训练偏好、外观主题与 OpenAI 兼容协议大模型（支持 DeepSeek / 硅基流动 / 阿里通义 / 智谱等）"
+      onClose={handleRequestClose}
       size="lg"
-      bodyClassName="max-h-128 py-0"
+      title="偏好与模型设置"
+      description="训练偏好、备考计划、界面主题、大模型凭证及本地数据管理。"
+      bodyClassName="max-h-[72vh] overflow-y-auto py-0"
       footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          <Button variant="ghost" size="sm" onClick={() => void handleTest()} loading={testing}>
-            {testing ? '测试中…' : '测试连通性'}
-          </Button>
-          <div className="flex items-center gap-2">
-            <Button variant="subtle" size="sm" onClick={onClose}>
-              取消
+        activeGroup === 'ai' ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Button variant="outline" size="sm" onClick={() => void handleTest()} loading={testing}>
+              {testing ? '测试连通中…' : '测试连通性'}
             </Button>
-            <Button variant="primary" size="sm" onClick={() => void handleSave()} loading={saving}>
-              {saving ? '保存中…' : '保存设置'}
+            <div className="flex items-center gap-2">
+              <Button variant="subtle" size="sm" onClick={handleRequestClose}>
+                关闭
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => void handleSave()} loading={saving}>
+                {saving ? '保存中…' : '保存 AI 配置'}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="text-caption text-ink-3">
+              {isAiDirty
+                ? '「AI 模型与密钥」尚有未保存更改，关闭前将提示确认'
+                : '本页更改已实时自动保存生效'}
+            </span>
+            <Button variant="primary" size="sm" onClick={handleRequestClose}>
+              完成
             </Button>
           </div>
-        </div>
+        )
       }
     >
+      {/* 跨 Tab 持久保留的数据库恢复重启提示横幅 */}
+      {dataNotice?.needsRelaunch && (
+        <div className="-mx-6 border-b border-warn/35 bg-warn-soft/25 px-6 py-3">
+          <InlineAlert
+            tone={dataNotice.tone}
+            action={
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={lockPreferences}
+                title={
+                  lockPreferences
+                    ? '全真模考进行中，请先交卷或退出考场后再重启应用'
+                    : undefined
+                }
+                onClick={() => void window.api.data.relaunch()}
+              >
+                立即重启应用
+              </Button>
+            }
+          >
+            {dataNotice.message}
+          </InlineAlert>
+        </div>
+      )}
+
+      {/* AI 配置未保存关闭拦截确认条 */}
+      {confirmDiscardOpen && isAiDirty && (
+        <div className="-mx-6 border-b border-warn/35 bg-warn-soft/20 px-6 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p id={discardDescId} className="text-fine font-medium text-ink">
+              「AI 模型与密钥」中有未保存的更改，是否先保存再关闭？
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                ref={discardBtnRef}
+                size="xs"
+                variant="outline"
+                aria-describedby={discardDescId}
+                onClick={handleDiscardAndClose}
+              >
+                放弃更改并关闭
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setConfirmDiscardOpen(false)
+                  setActiveGroup('ai')
+                }}
+              >
+                返回编辑
+              </Button>
+              <Button
+                size="xs"
+                variant="primary"
+                loading={saving}
+                onClick={() => void handleSaveAndClose()}
+              >
+                保存并关闭
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-col items-start sm:flex-row">
-        {/* 左侧分组导航栏（桌面宽屏吸顶固定） */}
-        <nav
-          aria-label="设置分组导航"
+        {/* 左侧真 Tab 导航栏（桌面宽屏吸顶固定） */}
+        <div
+          role="tablist"
+          aria-label="设置分组切换"
+          aria-orientation="vertical"
           className="hidden shrink-0 flex-col gap-4 border-r border-line py-5 pr-4 sm:sticky sm:top-0 sm:flex sm:w-44"
         >
           <div className="space-y-1">
-            {[
-              {
-                id: 'preferences' as const,
-                index: '01',
-                label: '训练偏好',
-                meta: lockPreferences
-                  ? '模考锁定中'
-                  : hideTranscript || hideStem
-                    ? '已开启盲听项'
-                    : '标准显示'
-              },
-              {
-                id: 'appearance' as const,
-                index: '02',
-                label: '外观与主题',
-                meta:
-                  themeMode === 'system'
-                    ? `跟随系统 · ${activeTheme.shortName}`
-                    : activeTheme.shortName
-              },
-              {
-                id: 'ai' as const,
-                index: '03',
-                label: 'AI 模型与密钥',
-                meta: config?.hasKey && !isChangingKey ? 'safeStorage 加密' : '待填密钥'
-              }
-            ].map((group) => {
+            {groups.map((group) => {
               const selected = activeGroup === group.id
+              const showAiDirtyBadge = group.id === 'ai' && isAiDirty
               return (
                 <button
                   key={group.id}
                   type="button"
-                  aria-current={selected ? 'location' : undefined}
-                  onClick={() => jumpToGroup(group.id)}
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveGroup(group.id)}
                   className={cn(
                     'flex w-full flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors',
                     selected
@@ -422,9 +492,20 @@ export default function SettingsModal({
                       : 'border-transparent text-ink-2 hover:bg-surface-sunken hover:text-ink'
                   )}
                 >
-                  <span className="font-mono text-micro tracking-wider text-ink-3">
-                    {group.index}
-                  </span>
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span className="font-mono text-micro tracking-wider text-ink-3">
+                      {group.index}
+                    </span>
+                    {showAiDirtyBadge && (
+                      <span
+                        className="inline-flex items-center gap-1 text-micro font-medium text-warn"
+                        title="AI 配置有未保存修改"
+                      >
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-pill bg-warn" />
+                        未保存
+                      </span>
+                    )}
+                  </div>
                   <span className="text-fine font-semibold">{group.label}</span>
                   <span className="text-micro text-ink-3">{group.meta}</span>
                 </button>
@@ -437,402 +518,113 @@ export default function SettingsModal({
               <LockIcon size="xs" className="text-ok" />
               <span>本地安全存储</span>
             </div>
-            <p className="mt-1">密钥仅存主进程 safeStorage，渲染层不可读明文。</p>
+            <p className="mt-1">
+              {config?.keyStorageMode === 'fallback_base64'
+                ? '当前环境不支持系统密钥链，密钥仅以 Base64 编码存于本地库。'
+                : '密钥仅存主进程 safeStorage，渲染层不可读明文。'}
+            </p>
+            <p className="mt-1">
+              {aiCacheStats
+                ? `AI 解析缓存 ${aiCacheStats.count} 条 / ${(aiCacheStats.byteSize / 1024).toFixed(0)} KB`
+                : 'AI 解析缓存统计加载中…'}
+            </p>
           </div>
-        </nav>
-
-        {/* 窄屏顶部快速分组跳转 */}
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-b border-line py-3 sm:hidden"
-          role="navigation"
-          aria-label="设置分组快速跳转"
-        >
-          <button
-            type="button"
-            onClick={() => jumpToGroup('preferences')}
-            className={cn(
-              'min-h-7 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
-              activeGroup === 'preferences'
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-line bg-surface-sunken text-ink-2'
-            )}
-          >
-            01 训练偏好
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToGroup('appearance')}
-            className={cn(
-              'min-h-7 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
-              activeGroup === 'appearance'
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-line bg-surface-sunken text-ink-2'
-            )}
-          >
-            02 外观与主题
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToGroup('ai')}
-            className={cn(
-              'min-h-7 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
-              activeGroup === 'ai'
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-line bg-surface-sunken text-ink-2'
-            )}
-          >
-            03 AI 模型与密钥
-          </button>
         </div>
 
-        {/* 右侧表单内容区 */}
-        <div className="min-w-0 flex-1 space-y-5 py-5 sm:pl-5">
-        {/* 01 · 训练偏好 */}
-        <section ref={prefsSectionRef} id="settings-group-preferences" className="scroll-mt-4 space-y-3.5">
-          <SectionLabel
-            index="01"
-            ruled
-            aside={
-              lockPreferences ? (
-                <Badge tone="brand" className="gap-1">
-                  <LockIcon size="xs" />
-                  模考期间锁定
-                </Badge>
-              ) : undefined
-            }
-          >
-            训练偏好
-          </SectionLabel>
+        {/* 窄屏顶部真 Tab 切换条 */}
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b border-line py-3 sm:hidden"
+          role="tablist"
+          aria-label="设置分组切换"
+        >
+          {groups.map((group) => (
+            <button
+              key={group.id}
+              type="button"
+              role="tab"
+              aria-selected={activeGroup === group.id}
+              onClick={() => setActiveGroup(group.id)}
+              className={cn(
+                'inline-flex min-h-7 items-center gap-1.5 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
+                activeGroup === group.id
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line bg-surface-sunken text-ink-2'
+              )}
+            >
+              <span>
+                {group.index} {group.label}
+              </span>
+              {group.id === 'ai' && isAiDirty && (
+                <span
+                  aria-label="未保存"
+                  className="h-1.5 w-1.5 rounded-pill bg-warn"
+                />
+              )}
+            </button>
+          ))}
+        </div>
 
-          {lockPreferences && (
-            <InlineAlert tone="info">
-              全真模考模式进行中，已自动强制开启盲听与隐藏题干，模考结束前不可修改。
-            </InlineAlert>
+        {/* 右侧表单内容区（仅渲染当前激活 Tab） */}
+        <div role="tabpanel" className="min-w-0 flex-1 space-y-5 py-5 sm:pl-5">
+          {activeGroup === 'preferences' && (
+            <PreferencesSection lockPreferences={lockPreferences} />
           )}
 
-          <Switch
-            label="隐藏听力原文（盲听训练）"
-            description="播放与做题时不默认显示逐句原文，面板中仍可随时点开对照。"
-            checked={lockPreferences ? true : hideTranscript}
-            disabled={lockPreferences}
-            onCheckedChange={setHideTranscript}
-          />
+          {activeGroup === 'appearance' && (
+            <section id="settings-group-appearance" className="space-y-4">
+              <ThemeSettingsSection isModalOpen={isOpen} />
+              <FontSettingsSection />
+            </section>
+          )}
 
-          <Switch
-            label="隐藏题目题干（考场模式）"
-            description="题干在音频中念出，界面只保留 A-D 选项，还原真实考场形式。"
-            checked={lockPreferences ? true : hideStem}
-            disabled={lockPreferences}
-            onCheckedChange={setHideStem}
-          />
-
-          <Switch
-            label="选项差异焦点词高亮（自主练习）"
-            description="自主练习时淡化同题 4 个选项的共有骨架，突出各自独有核心实词，培养考场扫读习惯。"
-            checked={lockPreferences ? false : highlightOptionFocus}
-            disabled={lockPreferences}
-            onCheckedChange={setHighlightOptionFocus}
-          />
-
-          <Switch
-            label="选项点击查词（自主练习与复盘）"
-            description="点击选项中任意英文单词或划选短语即可弹出释义与发音，不会误触改选答案。"
-            checked={lockPreferences ? false : clickWordLookup}
-            disabled={lockPreferences}
-            onCheckedChange={setClickWordLookup}
-          />
-        </section>
-
-        <Divider />
-
-        {/* 02 · 外观、主题与字体（不受模考锁控制） */}
-        <section
-          ref={appearanceSectionRef}
-          id="settings-group-appearance"
-          className="scroll-mt-4 space-y-4"
-        >
-          <ThemeSettingsSection isModalOpen={isOpen} />
-          <FontSettingsSection />
-        </section>
-
-        <Divider />
-
-        {/* 03 · 大模型与密钥配置 */}
-        <section ref={aiSectionRef} id="settings-group-ai" className="scroll-mt-4 space-y-4">
-          <SectionLabel index="03" ruled>
-            AI 模型与安全密钥
-          </SectionLabel>
-
-          <Input
-            label="API 接口地址 (Base URL)"
-            type="url"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://api.deepseek.com/v1"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-
-          {/* API Key */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-fine font-medium text-ink">API 密钥 (API Key)</span>
-              {config?.hasKey && !isChangingKey && (
-                <Button size="xs" variant="ghost" onClick={() => setIsChangingKey(true)}>
-                  更换密钥
-                </Button>
-              )}
-            </div>
-
-            {config?.hasKey && !isChangingKey ? (
-              <div className="flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface-sunken px-3 py-2">
-                <span className="selectable font-mono text-fine text-ink-2">
-                  {config.maskedKey}
-                </span>
-                <Badge tone="ok" className="gap-1">
-                  <LockIcon size="xs" />
-                  已通过 safeStorage 加密
-                </Badge>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                <Input
-                  aria-label="API 密钥输入框"
-                  type={showKey ? 'text' : 'password'}
-                  value={apiKey}
-                  onChange={(e) => handleKeyChange(e.target.value)}
-                  placeholder="sk-... 或 粘贴密钥"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  className="font-mono text-fine"
-                  rightElement={
-                    <IconButton
-                      label={showKey ? '隐藏密钥' : '显示完整密钥以供核对'}
-                      size="sm"
-                      onClick={() => setShowKey((v) => !v)}
-                    >
-                      {showKey ? <EyeOffIcon size="sm" /> : <EyeIcon size="sm" />}
-                    </IconButton>
-                  }
-                />
-
-                {cleanTip && (
-                  <p className="rise flex items-center gap-1.5 text-caption text-ok">
-                    <CheckIcon size="xs" />
-                    <span>{cleanTip}</span>
-                  </p>
-                )}
-
-                {showProviderMismatchWarning && (
-                  <InlineAlert tone="warn">
-                    当前填入的密钥格式疑似为智谱 GLM（含点号），但上方地址为 DeepSeek，请确认服务商是否匹配。
-                  </InlineAlert>
-                )}
-
-                <p className="text-caption leading-relaxed text-ink-3">
-                  支持直接粘贴；将自动过滤多余的 Bearer、引号、换行与空白字符。密钥在系统本地加密存储。
-                </p>
-              </div>
-            )}
-          </div>
-
-          {/* Model */}
-          <div className="space-y-2">
-            <Input
-              label="模型名称 (Model)"
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="deepseek-chat"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
+          {activeGroup === 'ai' && (
+            <AiSettingsSection
+              config={config}
+              baseUrl={baseUrl}
+              setBaseUrl={setBaseUrl}
+              apiKey={apiKey}
+              handleKeyChange={handleKeyChange}
+              showKey={showKey}
+              setShowKey={setShowKey}
+              isChangingKey={isChangingKey}
+              setIsChangingKey={setIsChangingKey}
+              cleanTip={cleanTip}
+              model={model}
+              setModel={setModel}
+              temperature={temperature}
+              setTemperature={setTemperature}
+              visionModel={visionModel}
+              setVisionModel={setVisionModel}
+              visionBaseUrl={visionBaseUrl}
+              setVisionBaseUrl={setVisionBaseUrl}
+              visionApiKey={visionApiKey}
+              setVisionApiKey={setVisionApiKey}
+              isChangingVisionKey={isChangingVisionKey}
+              setIsChangingVisionKey={setIsChangingVisionKey}
+              showVisionAdvanced={showVisionAdvanced}
+              setShowVisionAdvanced={setShowVisionAdvanced}
+              testingVision={testingVision}
+              handleTestVision={handleTestVision}
+              visionTestResult={visionTestResult}
+              setVisionTestResult={setVisionTestResult}
+              aiCacheStats={aiCacheStats}
+              clearingCache={clearingCache}
+              handleClearCache={handleClearCache}
+              testResult={testResult}
+              saveSuccess={saveSuccess}
+              saveError={saveError}
             />
+          )}
 
-            {isMismatchModel && (
-              <InlineAlert tone="warn">
-                当前填写的模型为 <strong className="font-mono">{model}</strong>，但上方 API
-                接口地址仍为 DeepSeek 官方（api.deepseek.com）。DeepSeek
-                官方不支持该模型，请将接口地址修改为对应中转服务商地址（例如{' '}
-                <code className="font-mono">https://您的中转域名/v1</code>）。
-              </InlineAlert>
-            )}
-
-            <div>
-              <span className="mb-1.5 block text-caption text-ink-3">常见服务商快捷填入：</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {PRESET_MODELS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    title={p.hint}
-                    onClick={() => {
-                      setModel(p.model)
-                      setBaseUrl(p.url)
-                      setTestResult(null)
-                    }}
-                    className="min-h-7 rounded-pill border border-line bg-surface-sunken px-2.5 py-1 text-caption text-ink-2 transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent"
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Temperature */}
-          <div className="space-y-1">
-            <Slider
-              label="生成温度 (Temperature)"
-              min={0}
-              max={1}
-              step={0.05}
-              value={temperature}
-              onValueChange={setTemperature}
-              valueText={temperature.toFixed(2)}
+          {activeGroup === 'data' && (
+            <DataBackupSection
+              updateStatus={updateStatus}
+              setUpdateStatus={setUpdateStatus}
+              lockDangerActions={lockPreferences}
+              dataNotice={dataNotice}
+              onDataNoticeChange={setDataNotice}
             />
-            <div className="flex justify-between text-caption text-ink-3">
-              <span>0.0 (严谨专注)</span>
-              <span>1.0 (多样发散)</span>
-            </div>
-          </div>
-
-          <Divider />
-
-          {/* 手写识图视觉模型（可选） */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-fine font-semibold text-ink">手写识图视觉模型（可选）</p>
-                <p className="text-caption text-ink-3">
-                  如 <code className="font-mono">deepseek-chat</code> 不支持识图，可在此单独指定免费/低价多模态模型；留空默认复用主模型。
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  loading={testingVision}
-                  onClick={() => void handleTestVision()}
-                >
-                  {testingVision ? '视觉测试中…' : '测试视觉模型连通性'}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => setShowVisionAdvanced((v) => !v)}
-                >
-                  {showVisionAdvanced ? '收起独立接口/密钥' : '配置独立视觉接口/密钥'}
-                </Button>
-              </div>
-            </div>
-
-            <Input
-              label="视觉模型名称 (Vision Model)"
-              type="text"
-              value={visionModel}
-              onChange={(e) => setVisionModel(e.target.value)}
-              placeholder="留空复用主模型（如 Qwen/Qwen2.5-VL-72B-Instruct 或 glm-4v-flash）"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-
-            <div>
-              <span className="mb-1.5 block text-caption text-ink-3">常用免费/高性价比识图模型：</span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {VISION_PRESET_MODELS.map((p) => (
-                  <button
-                    key={p.label}
-                    type="button"
-                    title={p.hint}
-                    onClick={() => {
-                      setVisionModel(p.model)
-                      setVisionTestResult(null)
-                      if (p.url !== baseUrl.trim()) {
-                        setVisionBaseUrl(p.url)
-                        setShowVisionAdvanced(true)
-                      }
-                    }}
-                    className="min-h-7 rounded-pill border border-line bg-surface-sunken px-2.5 py-1 text-caption text-ink-2 transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent"
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {showVisionAdvanced && (
-              <div className="space-y-3 rounded-ctl border border-line bg-surface-sunken/50 p-3">
-                <Input
-                  label="视觉模型接口地址（可选，留空复用主 Base URL）"
-                  type="url"
-                  value={visionBaseUrl}
-                  onChange={(e) => setVisionBaseUrl(e.target.value)}
-                  placeholder="https://api.siliconflow.cn/v1"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-fine font-medium text-ink">
-                      视觉模型 API 密钥（可选，留空复用主密钥）
-                    </span>
-                    {config?.hasVisionKey && !isChangingVisionKey && (
-                      <Button size="xs" variant="ghost" onClick={() => setIsChangingVisionKey(true)}>
-                        更换视觉密钥
-                      </Button>
-                    )}
-                  </div>
-                  {config?.hasVisionKey && !isChangingVisionKey ? (
-                    <div className="flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface px-3 py-2">
-                      <span className="selectable font-mono text-fine text-ink-2">
-                        {config.maskedVisionKey}
-                      </span>
-                      <Badge tone="ok" className="gap-1">
-                        <LockIcon size="xs" />
-                        独立密钥已加密
-                      </Badge>
-                    </div>
-                  ) : (
-                    <Input
-                      aria-label="视觉模型 API 密钥"
-                      type="password"
-                      value={visionApiKey}
-                      onChange={(e) => setVisionApiKey(cleanApiKey(e.target.value))}
-                      placeholder="留空则复用主 API Key"
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      className="font-mono text-fine"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-
-            {visionTestResult && (
-              <InlineAlert tone={visionTestResult.ok ? 'ok' : 'bad'}>
-                <span className="whitespace-pre-line">{visionTestResult.message}</span>
-              </InlineAlert>
-            )}
-          </div>
-        </section>
-
-        {/* Test / Save Feedback Banners（InlineAlert 替代卡中卡与 alert()） */}
-        {testResult && (
-          <InlineAlert tone={testResult.ok ? 'ok' : 'bad'}>
-            <span className="whitespace-pre-line">{testResult.message}</span>
-          </InlineAlert>
-        )}
-
-        {saveSuccess && <InlineAlert tone="ok">配置已成功保存！</InlineAlert>}
-
-        {saveError && <InlineAlert tone="bad">{saveError}</InlineAlert>}
+          )}
         </div>
       </div>
     </Dialog>

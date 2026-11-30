@@ -49,6 +49,7 @@ export function nextVtSeq(): string {
 }
 
 const vtNodeTokens = new WeakMap<HTMLElement, string>()
+const vtTokenNodes = new Map<string, Set<HTMLElement>>()
 
 export function bindVtNode(
   el: HTMLElement,
@@ -56,16 +57,55 @@ export function bindVtNode(
   token: string,
   list: HTMLElement[]
 ): void {
+  const prevToken = vtNodeTokens.get(el)
+  if (prevToken && prevToken !== token) {
+    const prevBucket = vtTokenNodes.get(prevToken)
+    prevBucket?.delete(el)
+    if (prevBucket && prevBucket.size === 0) {
+      vtTokenNodes.delete(prevToken)
+    }
+  }
   el.style.viewTransitionName = vtName
   vtNodeTokens.set(el, token)
+  let bucket = vtTokenNodes.get(token)
+  if (!bucket) {
+    bucket = new Set<HTMLElement>()
+    vtTokenNodes.set(token, bucket)
+  }
+  bucket.add(el)
   list.push(el)
 }
 
 export function releaseVtNodes(list: HTMLElement[], token: string): void {
+  const bucket = vtTokenNodes.get(token)
   for (const el of list) {
     if (vtNodeTokens.get(el) === token) {
       el.style.viewTransitionName = ''
       vtNodeTokens.delete(el)
+    }
+    bucket?.delete(el)
+  }
+  if (bucket && bucket.size === 0) {
+    vtTokenNodes.delete(token)
+  }
+}
+
+function releaseVtNodesByToken(token: string): void {
+  const bucket = vtTokenNodes.get(token)
+  if (!bucket) return
+  vtTokenNodes.delete(token)
+  for (const el of bucket) {
+    if (vtNodeTokens.get(el) === token) {
+      el.style.viewTransitionName = ''
+      vtNodeTokens.delete(el)
+    }
+  }
+}
+
+function releaseStaleVtNodes(currentToken: string): void {
+  for (const token of Array.from(vtTokenNodes.keys())) {
+    if (token !== currentToken) {
+      releaseVtNodesByToken(token)
     }
   }
 }
@@ -102,6 +142,8 @@ export function runViewTransition({
 
   const token = nextVtSeq()
   const root = document.documentElement
+  // 新转场开始前清理旧转场遗留的 view-transition-name，防止并发打断造成永久泄漏或同名冲突
+  releaseStaleVtNodes(token)
   const blockedByModal = skipIfModalOpen && hasOpenModal()
   const canVt =
     !prefersReducedMotion() &&
@@ -113,13 +155,12 @@ export function runViewTransition({
     delete root.dataset.vtDir
     update()
     afterUpdate?.(token)
-    if (onFinish) {
-      queueMicrotask(() => {
-        if (root.dataset.vtSeq === token) {
-          onFinish()
-        }
-      })
-    }
+    queueMicrotask(() => {
+      releaseVtNodesByToken(token)
+      if (root.dataset.vtSeq === token) {
+        onFinish?.()
+      }
+    })
     return
   }
 
@@ -136,6 +177,8 @@ export function runViewTransition({
   }
 
   const cleanup = (): void => {
+    // 无论是否被新转场抢占，总释放当前 token 绑定的节点（已被新 token 覆写的节点不会受影响）
+    releaseVtNodesByToken(token)
     clearVtDatasetIfCurrent(token, kind)
     if (root.dataset.vtSeq === token) {
       onFinish?.()
@@ -163,16 +206,16 @@ export function runViewTransition({
     void transition.updateCallbackDone.catch(() => {})
     void transition.finished.then(cleanup, cleanup)
   } catch {
+    releaseVtNodesByToken(token)
     clearVtDatasetIfCurrent(token, kind)
     update()
     afterUpdate?.(token)
-    if (onFinish) {
-      queueMicrotask(() => {
-        if (root.dataset.vtSeq === token) {
-          onFinish()
-        }
-      })
-    }
+    queueMicrotask(() => {
+      releaseVtNodesByToken(token)
+      if (root.dataset.vtSeq === token) {
+        onFinish?.()
+      }
+    })
   }
 }
 

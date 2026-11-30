@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { WordbookChoiceOption, WordbookId } from '../../../shared/types/domain'
+import { ipcFail } from '../../utils/errors'
+import { resolveBundledResource } from '../../utils/paths'
 
 export interface WordbookRawEntry {
   word: string
@@ -30,32 +32,12 @@ export interface WordbooksDataset {
 }
 
 let cachedDataset: WordbooksDataset | null = null
-
-function resolveWordbooksCandidates(): string[] {
-  const candidates: string[] = []
-  try {
-    const mod = require('electron') as { app?: { getAppPath?: () => string } } | undefined
-    if (mod?.app?.getAppPath) {
-      candidates.push(join(mod.app.getAppPath(), 'resources', 'wordbooks.json'))
-    }
-  } catch {
-    // 非 Electron 环境跳过
-  }
-  candidates.push(join(process.cwd(), 'resources', 'wordbooks.json'))
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    candidates.push(join(process.resourcesPath, 'resources', 'wordbooks.json'))
-  }
-  candidates.push(
-    join(__dirname, '../../../../resources/wordbooks.json'),
-    join(__dirname, '../../../resources/wordbooks.json')
-  )
-  return candidates
-}
+let warmupInFlight: Promise<void> | null = null
 
 export function getWordbooksDataset(): WordbooksDataset {
   if (cachedDataset) return cachedDataset
-  for (const p of resolveWordbooksCandidates()) {
-    if (!existsSync(p)) continue
+  const p = resolveBundledResource('wordbooks.json')
+  if (p) {
     const raw = readFileSync(p, 'utf8')
     const parsed = JSON.parse(raw) as WordbooksDataset
     if (parsed && Array.isArray(parsed.books) && parsed.entries) {
@@ -63,7 +45,31 @@ export function getWordbooksDataset(): WordbooksDataset {
       return cachedDataset
     }
   }
-  throw new Error('[NOT_FOUND] 未找到考纲词书资源文件 resources/wordbooks.json')
+  ipcFail('NOT_FOUND', '未找到考纲词书资源文件 resources/wordbooks.json')
+}
+
+/** 异步后台预热考纲词书缓存 */
+export async function warmupWordbooksCache(): Promise<void> {
+  if (cachedDataset) return
+  if (warmupInFlight) return warmupInFlight
+  const p = resolveBundledResource('wordbooks.json')
+  if (!p) return
+  warmupInFlight = (async () => {
+    try {
+      const raw = await readFile(p, 'utf8')
+      if (cachedDataset) return
+      const parsed = JSON.parse(raw) as WordbooksDataset
+      if (cachedDataset) return
+      if (parsed && Array.isArray(parsed.books) && parsed.entries) {
+        cachedDataset = parsed
+      }
+    } catch {
+      // 忽略异常，回退由同步路径处理
+    } finally {
+      warmupInFlight = null
+    }
+  })()
+  return warmupInFlight
 }
 
 export function buildChoiceOptions(
@@ -85,11 +91,13 @@ export function buildChoiceOptions(
   const picked: WordbookChoiceOption[] = []
   const usedDefs = new Set<string>([target.definition])
 
-  // 使用伪随机步进保证分布均匀且无重
-  const seed = target.word.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7)
+  // 使用 32 位整型乘加哈希保证长词绝不溢出为 Infinity/NaN，且分布均匀无重
+  const seed = target.word
+    .split('')
+    .reduce((acc, ch) => (Math.imul(acc, 31) + ch.charCodeAt(0)) | 0, 7)
   const len = pool.length
   if (len > 0) {
-    const startIdx = Math.abs(seed) % len
+    const startIdx = (seed >>> 0) % len
     const step = Math.max(1, Math.floor(len / 17))
     for (let attempt = 0; attempt < len && picked.length < 3; attempt++) {
       const idx = (startIdx + attempt * step) % len

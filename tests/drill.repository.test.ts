@@ -29,15 +29,17 @@ describe('DrillRepository 集成测试', () => {
     db.prepare(
       `INSERT INTO papers (id, year, month, set_no, title, level, total_questions, imported_at)
        VALUES (1, 2026, 6, 1, '2026年6月第1套', 'CET6', 25, ?),
-              (2, 2026, 6, 2, '2026年6月第2套', 'CET6', 25, ?)`
-    ).run(now, now)
+              (2, 2026, 6, 2, '2026年6月第2套', 'CET6', 25, ?),
+              (3, 2026, 6, 1, '2026年6月第1套', 'CET4', 25, ?)`
+    ).run(now, now, now)
 
-    // 题目 101 (卷1, Sec A), 102 (卷1, Sec A), 201 (卷2, Sec B)
+    // 题目 101 (卷1, Sec A), 102 (卷1, Sec A), 201 (卷2, Sec B), 301 (卷3, CET4 Sec A 新闻题)
     db.prepare(
       `INSERT INTO questions (id, paper_id, section, q_no, type, answer_label, audio_start_ms, audio_end_ms)
        VALUES (101, 1, 'A', 1, 'long_conversation', 'A', 1000, 5000),
               (102, 1, 'A', 2, 'long_conversation', 'B', 5000, 9000),
-              (201, 2, 'B', 1, 'passage', 'C', 2000, 6000)`
+              (201, 2, 'B', 1, 'passage', 'C', 2000, 6000),
+              (301, 3, 'A', 1, 'news', 'D', 1500, 4500)`
     ).run()
 
     // 选项
@@ -45,19 +47,22 @@ describe('DrillRepository 集成测试', () => {
       `INSERT INTO options (question_id, label, content)
        VALUES (101, 'A', 'Opt A'), (101, 'B', 'Opt B'),
               (102, 'A', 'Opt A'), (102, 'B', 'Opt B'),
-              (201, 'A', 'Opt A'), (201, 'C', 'Opt C')`
+              (201, 'A', 'Opt A'), (201, 'C', 'Opt C'),
+              (301, 'A', 'Opt A'), (301, 'D', 'Opt D')`
     ).run()
 
     // 错题本初始化：
     // 101: wrong_count=2, mastered=0, tags=['长难句']
     // 102: wrong_count=1, mastered=1, tags=['转折词']
     // 201: wrong_count=3, mastered=0, tags=['长难句']
+    // 301: wrong_count=1, mastered=0, tags=['新闻报道']
     db.prepare(
       `INSERT INTO wrong_book (question_id, wrong_count, last_wrong_at, mastered, tags, updated_at)
        VALUES (101, 2, '2026-06-01T10:00:00.000Z', 0, '["长难句"]', ?),
               (102, 1, '2026-06-01T09:00:00.000Z', 1, '["转折词"]', ?),
-              (201, 3, '2026-06-01T11:00:00.000Z', 0, '["长难句"]', ?)`
-    ).run(now, now, now)
+              (201, 3, '2026-06-01T11:00:00.000Z', 0, '["长难句"]', ?),
+              (301, 1, '2026-06-01T11:30:00.000Z', 0, '["新闻报道"]', ?)`
+    ).run(now, now, now, now)
   })
 
   afterAll(() => {
@@ -86,6 +91,13 @@ describe('DrillRepository 集成测试', () => {
     // 校验包含题目跨卷信息
     expect(result.items.find((i) => i.questionId === 101)?.paperTitle).toBe('2026年6月第1套')
     expect(result.items.find((i) => i.questionId === 201)?.paperTitle).toBe('2026年6月第2套')
+  })
+
+  it('compose：支持 CET-4 news 新闻题型错题抽取', () => {
+    const result = drillRepo.compose({ types: ['news'], count: 5 })
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0].questionId).toBe(301)
+    expect(result.items[0].type).toBe('news')
   })
 
   it('submit：事务内记录答题、更新 wrong_book 掌握度与错次', () => {
@@ -123,6 +135,11 @@ describe('DrillRepository 集成测试', () => {
     expect(row102.mastered).toBe(0)
     expect(row102.wrong_count).toBe(2)
 
+    // 重复提交同一已交卷会话应报错，防止重复累加掌握度与错次
+    expect(() => drillRepo.submit(sessionId, [{ questionId: 101, selectedLabel: 'A' }])).toThrow(
+      /已提交/
+    )
+
     // 再次组卷并答对 101：mastered 从 1 升为 2
     const { sessionId: sessionId2 } = drillRepo.compose(filter)
     drillRepo.submit(sessionId2, [{ questionId: 101, selectedLabel: 'A' }])
@@ -152,7 +169,7 @@ describe('DrillRepository 集成测试', () => {
     const result = drillRepo.compose({ count: 10 })
     const qIds = result.items.map((i) => i.questionId)
 
-    expect(qIds).toHaveLength(3)
+    expect(qIds).toHaveLength(4)
     expect(new Set(qIds).size).toBe(qIds.length)
   })
 })

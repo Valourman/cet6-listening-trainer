@@ -59,6 +59,18 @@ export default function WordLookupPopover({
   const anchorRef = useRef<HTMLSpanElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const mountedRef = useRef(true)
+  const currentWordRef = useRef(word)
+  currentWordRef.current = word
+  const addSeqRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      addSeqRef.current += 1
+    }
+  }, [])
 
   const [loading, setLoading] = useState(true)
   const [result, setResult] = useState<VocabLookupResult | null>(null)
@@ -131,7 +143,9 @@ export default function WordLookupPopover({
 
   useEffect(() => {
     let active = true
+    addSeqRef.current += 1
     setLoading(true)
+    setAdding(false)
     setAdded(false)
     call(() => window.api.vocab.lookup(word))
       .then((res) => {
@@ -171,6 +185,8 @@ export default function WordLookupPopover({
   const handleAddToVocab = async (): Promise<void> => {
     const targetWord = result?.found ? result.word : word
     if (!targetWord) return
+    const reqWord = word
+    const reqSeq = ++addSeqRef.current
     setAdding(true)
     try {
       await call(() =>
@@ -182,12 +198,20 @@ export default function WordLookupPopover({
           sourceContext
         })
       )
+      if (!mountedRef.current || currentWordRef.current !== reqWord || addSeqRef.current !== reqSeq) {
+        return
+      }
       setAdded(true)
       toast.success(`已将 "${targetWord}" 加入生词本`)
     } catch (err) {
+      if (!mountedRef.current || currentWordRef.current !== reqWord || addSeqRef.current !== reqSeq) {
+        return
+      }
       toast.error(`加入生词本失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
-      setAdding(false)
+      if (mountedRef.current && currentWordRef.current === reqWord && addSeqRef.current === reqSeq) {
+        setAdding(false)
+      }
     }
   }
 
@@ -253,6 +277,21 @@ export default function WordLookupPopover({
               <p className="mt-0.5 text-micro text-ink-3">
                 原形匹配：{result.matchedFrom} → {result.word}
               </p>
+            )}
+            {(result?.personal || (result?.wordbooks?.length ?? 0) > 0) && (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {result?.personal && (
+                  <Badge tone={result.personal.mastered ? 'ok' : 'brand'} className="text-micro">
+                    生词本 · {result.personal.mastered ? '已掌握' : `复习 ${result.personal.srsReps} 次`}
+                  </Badge>
+                )}
+                {result?.wordbooks?.map((wb) => (
+                  <Badge key={wb.bookId} tone="neutral" className="text-micro">
+                    {wb.title} ·{' '}
+                    {wb.status === 'mastered' ? '已掌握' : wb.status === 'familiar' ? '标熟' : '学习中'}
+                  </Badge>
+                ))}
+              </div>
             )}
           </div>
 

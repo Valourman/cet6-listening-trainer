@@ -1,6 +1,7 @@
 import { getDb } from '../index'
 import { calculateSm2 } from '../../services/srs/sm2.service'
 import { ipcFail } from '../../utils/errors'
+import { clampInt } from '../../utils/numbers'
 import type {
   VocabAddInput,
   VocabBatchAddResult,
@@ -17,6 +18,7 @@ export interface VocabRepository {
   review(input: VocabReviewInput): VocabItem
   delete(id: number): void
   findById(id: number): VocabItem | null
+  findByWord(word: string): VocabItem | null
   getMasteryMap(): Map<string, { mastered: boolean }>
 }
 
@@ -32,6 +34,10 @@ interface VocabRow {
   srs_reps: number
   srs_due_at: string | null
   created_at: string
+}
+
+function escapeLike(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&')
 }
 
 function mapRow(row: VocabRow): VocabItem {
@@ -58,7 +64,7 @@ export const vocabRepo: VocabRepository = {
       ipcFail('VALIDATION', '单词不能为空')
     }
     const existing = db
-      .prepare('SELECT id, source_context FROM vocab WHERE word = ?')
+      .prepare('SELECT id, source_context FROM vocab WHERE word = ? COLLATE NOCASE LIMIT 1')
       .get(word) as { id: number; source_context: string | null } | undefined
 
     if (existing) {
@@ -96,7 +102,7 @@ export const vocabRepo: VocabRepository = {
   addBatch(inputs: VocabAddInput[]): VocabBatchAddResult {
     const db = getDb()
     const now = new Date().toISOString()
-    const selectStmt = db.prepare('SELECT id FROM vocab WHERE word = ?')
+    const selectStmt = db.prepare('SELECT id FROM vocab WHERE word = ? COLLATE NOCASE LIMIT 1')
     const insertStmt = db.prepare(`
       INSERT INTO vocab (
         word, phonetic, definition, source_question_id, source_context,
@@ -153,17 +159,17 @@ export const vocabRepo: VocabRepository = {
     const params: unknown[] = []
 
     if (q?.filter === 'due') {
-      conditions.push('srs_due_at IS NOT NULL AND srs_due_at <= ?')
+      conditions.push('(srs_due_at IS NOT NULL AND srs_due_at <= ?)')
       params.push(now)
     } else if (q?.filter === 'mastered') {
-      conditions.push('srs_reps >= 4 OR srs_interval_days >= 21')
+      conditions.push('(srs_reps >= 4 OR srs_interval_days >= 21)')
     } else if (q?.filter === 'learning') {
-      conditions.push('srs_reps < 4 AND (srs_interval_days < 21 OR srs_interval_days IS NULL)')
+      conditions.push('(srs_reps < 4 AND (srs_interval_days < 21 OR srs_interval_days IS NULL))')
     }
 
     if (q?.search && q.search.trim()) {
-      conditions.push('(word LIKE ? OR definition LIKE ?)')
-      const pattern = `%${q.search.trim()}%`
+      conditions.push("(word LIKE ? ESCAPE '\\' OR definition LIKE ? ESCAPE '\\')")
+      const pattern = `%${escapeLike(q.search.trim())}%`
       params.push(pattern, pattern)
     }
 
@@ -186,6 +192,7 @@ export const vocabRepo: VocabRepository = {
 
   listDue(nowIso: string, limit = 50): VocabItem[] {
     const db = getDb()
+    const safeLimit = clampInt(limit, 1, 500, 50)
     const sql = `
       SELECT id, word, phonetic, definition, source_question_id, source_context,
              srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
@@ -194,7 +201,7 @@ export const vocabRepo: VocabRepository = {
       ORDER BY srs_due_at ASC
       LIMIT ?
     `
-    const rows = db.prepare(sql).all(nowIso, limit) as VocabRow[]
+    const rows = db.prepare(sql).all(nowIso, safeLimit) as VocabRow[]
     return rows.map(mapRow)
   },
 
@@ -205,13 +212,14 @@ export const vocabRepo: VocabRepository = {
       ipcFail('NOT_FOUND', `生词 ${input.id} 不存在`)
     }
 
+    const safeRating = clampInt(input.rating, 0, 5, 0)
     const next = calculateSm2(
       {
         reps: current.srsReps,
         intervalDays: current.srsIntervalDays,
         easeFactor: current.srsEase
       },
-      input.rating
+      safeRating
     )
 
     const stmt = db.prepare(`
@@ -219,7 +227,18 @@ export const vocabRepo: VocabRepository = {
       SET srs_ease = ?, srs_interval_days = ?, srs_reps = ?, srs_due_at = ?
       WHERE id = ?
     `)
-    stmt.run(next.easeFactor, next.intervalDays, next.reps, next.dueAt, input.id)
+    const insertActivityStmt = db.prepare(`
+      INSERT INTO activity_log (kind, paper_id, started_at, duration_ms)
+      VALUES ('vocab', NULL, ?, ?)
+    `)
+    const nowIso = new Date().toISOString()
+    const durationMs = clampInt(input.durationMs ?? 0, 0, 600_000, 0)
+
+    const tx = db.transaction(() => {
+      stmt.run(next.easeFactor, next.intervalDays, next.reps, next.dueAt, input.id)
+      insertActivityStmt.run(nowIso, durationMs)
+    })
+    tx()
 
     return {
       ...current,
@@ -244,6 +263,22 @@ export const vocabRepo: VocabRepository = {
       WHERE id = ?
     `
     const row = db.prepare(sql).get(id) as VocabRow | undefined
+    return row ? mapRow(row) : null
+  },
+
+  findByWord(word: string): VocabItem | null {
+    const db = getDb()
+    const trimmed = word.trim()
+    if (!trimmed) return null
+    const row = db
+      .prepare(
+        `SELECT id, word, phonetic, definition, source_question_id, source_context,
+                srs_ease, srs_interval_days, srs_reps, srs_due_at, created_at
+           FROM vocab
+          WHERE word = ? COLLATE NOCASE
+          LIMIT 1`
+      )
+      .get(trimmed) as VocabRow | undefined
     return row ? mapRow(row) : null
   },
 

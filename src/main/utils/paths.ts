@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, extname, join, resolve } from 'node:path'
 
 /**
  * 打包冒烟日志（`CET6_SMOKE=1` 才输出，未设该变量时完全不产生副作用）。
@@ -154,10 +154,20 @@ export function getUserAssetsRoot(): string {
     : join(process.cwd(), 'assets', 'raw', 'cet6')
 }
 
+/** 校验相对路径：禁止空字节 `\0`、盘符前缀与 `..` 路径穿越段 */
+function sanitizeRelativePath(input: string): string | null {
+  if (!input || input.includes('\0')) return null
+  const rel = input.replace(/^[\\/]+/, '')
+  if (!rel) return null
+  if (/^[a-zA-Z]:/.test(rel)) return null
+  if (rel.split(/[\\/]+/).some((segment) => segment === '..')) return null
+  return rel
+}
+
 /**
  * 把 `audio_assets.file_path` 这类相对路径解析成真实可读的绝对路径。
  *
- * 只允许级别目录内的相对路径：剥离前导斜杠后若含 `..` 段一律拒绝，
+ * 只允许级别目录内的相对路径：剥离前导斜杠后若含 `\0`、盘符或 `..` 段一律拒绝，
  * 避免 `../` 逃逸出素材根目录。返回第一个真实存在的文件；
  * asar 内的路径能被 existsSync 命中，因为 Electron 给 fs 打了补丁。
  *
@@ -169,14 +179,24 @@ export function resolveAssetFile(
   level?: string | null,
   roots?: string[]
 ): string | null {
-  const rel = relativePath.replace(/^[\\/]+/, '')
+  const rel = sanitizeRelativePath(relativePath)
   if (!rel) return null
-  if (rel.split(/[\\/]+/).some((segment) => segment === '..')) return null
 
   const scan = (candidates: string[]): string | null => {
     for (const root of candidates) {
       const candidate = join(root, rel)
       if (existsSync(candidate)) return candidate
+    }
+    // 编码格式迁移兜底：库里的 file_path 仍带着原始扩展名（如 .m4a/.mp3），
+    // 而磁盘上的素材已统一转码为 .opus。同一相对路径换个扩展名再探一次，
+    // 避免「转码后老库老索引全部失效」而要做一次数据迁移。
+    const ext = extname(rel)
+    if (ext && ext.toLowerCase() !== '.opus') {
+      const stem = rel.slice(0, rel.length - ext.length)
+      for (const root of candidates) {
+        const candidate = join(root, `${stem}.opus`)
+        if (existsSync(candidate)) return candidate
+      }
     }
     return null
   }
@@ -218,4 +238,77 @@ export function resolveAssetFile(
 export function getAllowedAssetsRoots(): string[] {
   const roots = new Set<string>([...getAssetRoots('CET4'), ...getAssetRoots('CET6')])
   return Array.from(roots).filter((p) => existsSync(p))
+}
+
+/**
+ * 统一解析随包分发的内置资源文件路径（`resources/<filename>`）。
+ * 打包态只读 `process.resourcesPath/resources/<filename>`，避免误读开发机目录；
+ * 开发态依次探测 `app.getAppPath()/resources`、`cwd/resources` 与源码上溯目录。
+ */
+export function resolveBundledResource(filename: string): string | null {
+  const safeName = sanitizeRelativePath(filename)
+  if (!safeName) return null
+
+  const electronApp = loadElectronApp()
+  const candidates: string[] = []
+
+  if (electronApp?.isPackaged) {
+    if (typeof process !== 'undefined' && process.resourcesPath) {
+      candidates.push(join(process.resourcesPath, 'resources', safeName))
+    }
+  } else {
+    try {
+      if (electronApp?.getAppPath) {
+        candidates.push(join(electronApp.getAppPath(), 'resources', safeName))
+      }
+    } catch {
+      // 非 Electron 环境跳过
+    }
+    candidates.push(join(process.cwd(), 'resources', safeName))
+    if (typeof process !== 'undefined' && process.resourcesPath) {
+      candidates.push(join(process.resourcesPath, 'resources', safeName))
+    }
+    candidates.push(
+      resolve(__dirname, '../../../resources', safeName),
+      resolve(__dirname, '../../../../resources', safeName),
+      resolve(__dirname, '../../resources', safeName)
+    )
+  }
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+/**
+ * 统一解析 SQL 迁移目录（打包态走 `process.resourcesPath/migrations`）。
+ * 纯 Node 环境若找不到则会抛出明确错误。
+ */
+export function resolveMigrationsDir(): string {
+  const electronApp = loadElectronApp()
+  if (!electronApp) {
+    throw new Error(
+      'runMigrations: 当前环境没有 electron，无法自动探测迁移目录，请显式传入 migrationsDir'
+    )
+  }
+
+  const candidates: string[] = []
+  if (electronApp.isPackaged && typeof process !== 'undefined' && process.resourcesPath) {
+    candidates.push(join(process.resourcesPath, 'migrations'))
+  }
+  try {
+    candidates.push(join(electronApp.getAppPath(), 'src/main/db/migrations'))
+  } catch {
+    // ignore
+  }
+  candidates.push(join(process.cwd(), 'src/main/db/migrations'))
+  candidates.push(join(__dirname, '../db/migrations'))
+  candidates.push(join(__dirname, 'migrations'))
+
+  for (const dir of candidates) {
+    if (existsSync(dir)) return dir
+  }
+
+  throw new Error(`runMigrations: 未找到迁移目录，已尝试：\n${candidates.join('\n')}`)
 }

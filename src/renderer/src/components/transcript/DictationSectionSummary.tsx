@@ -1,7 +1,11 @@
+import { useEffect, useMemo, useState } from 'react'
 import type { TranscriptLine } from '@shared/types/domain'
 import type { DictationResult } from '../../lib/dictation'
-import { Badge, Button } from '../ui'
+import { call } from '../../lib/ipc'
+import { Badge, Button, toast } from '../ui'
 import { cn } from '../../lib/cn'
+import { extractMissedDictationWords } from './DictationRow'
+import { resolveSpeaker } from './speaker'
 
 interface FailedItem {
   line: TranscriptLine
@@ -30,6 +34,57 @@ export default function DictationSectionSummary({
 }: DictationSectionSummaryProps): React.JSX.Element {
   const passRate = totalSentences > 0 ? Math.round((passedCount / totalSentences) * 100) : 0
   const isAllPassed = failedLines.length === 0
+  const [addingAll, setAddingAll] = useState(false)
+  const [addedAll, setAddedAll] = useState(false)
+
+  const missedPairs = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of failedLines) {
+      const { cleanText } = resolveSpeaker(item.line.speaker, item.line.textEn)
+      for (const w of extractMissedDictationWords(item.result)) {
+        if (!map.has(w)) map.set(w, cleanText)
+      }
+    }
+    return Array.from(map.entries()).map(([word, context]) => ({ word, context }))
+  }, [failedLines])
+
+  const missedSignature = useMemo(
+    () => missedPairs.map((p) => p.word).join('|'),
+    [missedPairs]
+  )
+
+  useEffect(() => {
+    setAddedAll(false)
+  }, [missedSignature])
+
+  const handleBatchAddMissed = async (): Promise<void> => {
+    if (missedPairs.length === 0 || addingAll) return
+    setAddingAll(true)
+    try {
+      const items = await Promise.all(
+        missedPairs.map(async ({ word, context }) => {
+          try {
+            const hit = await call(() => window.api.vocab.lookup(word))
+            return {
+              word: hit.found ? hit.word : word,
+              phonetic: hit.phonetic ?? null,
+              definition: hit.definition || '听写错词',
+              sourceContext: context
+            }
+          } catch {
+            return { word, phonetic: null, definition: '听写错词', sourceContext: context }
+          }
+        })
+      )
+      const res = await call(() => window.api.vocab.addBatch(items))
+      setAddedAll(true)
+      toast.success(`已将 ${res.added} 个听写错词批量加入生词本`)
+    } catch (e) {
+      toast.error(`批量收录失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setAddingAll(false)
+    }
+  }
 
   return (
     <div className="my-3 rounded-ctl border border-line-strong bg-surface-sunken p-4">
@@ -69,8 +124,23 @@ export default function DictationSectionSummary({
         </div>
       ) : (
         <div className="mt-3">
-          <div className="mb-2 text-fine font-medium text-ink-2">
-            需巩固错句（{failedLines.length} 句）：
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-fine font-medium text-ink-2">
+              需巩固错句（{failedLines.length} 句）：
+            </span>
+            {missedPairs.length > 0 && (
+              <Button
+                size="xs"
+                variant="outline"
+                loading={addingAll}
+                disabled={addedAll}
+                onClick={() => void handleBatchAddMissed()}
+              >
+                {addedAll
+                  ? '本节错词已全部入本'
+                  : `一键收集 ${missedPairs.length} 个听写错词入生词本`}
+              </Button>
+            )}
           </div>
           <ul className="space-y-2">
             {failedLines.map(({ line, result, inputText }) => (

@@ -19,6 +19,7 @@ export function openDatabase(filePath: string): Database.Database {
   const db = new Database(filePath)
 
   db.pragma('journal_mode = WAL')
+  db.pragma('busy_timeout = 5000')
   db.pragma('foreign_keys = ON')
   db.pragma('synchronous = NORMAL')
   db.pragma('cache_size = -20000')

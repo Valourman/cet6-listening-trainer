@@ -1,10 +1,15 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
+import { clampFinite, clampInt } from '../../utils/numbers'
 import type {
   WtSaveSubmissionInput,
   WtSubmissionRecord,
   WtTaskType
 } from '../../../shared/types/domain'
+
+const MAX_WORD_COUNT = 50_000
+const MAX_DURATION_MS = 86_400_000
+const MAX_AI_SCORE = 106.5
 
 export interface WtSetStat {
   writingCount: number
@@ -156,22 +161,18 @@ export function createWritingTranslationRepository(
 
     save(input: WtSaveSubmissionInput): WtSubmissionRecord {
       const now = new Date().toISOString()
+      const wordCount = clampInt(input.wordCount, 0, MAX_WORD_COUNT, 0)
+      const durationMs = clampInt(input.durationMs, 0, MAX_DURATION_MS, 0)
       if (input.id !== undefined) {
-        const updated = updateStmt.get(
-          input.content,
-          input.wordCount,
-          input.durationMs,
-          now,
-          input.id
-        )
+        const updated = updateStmt.get(input.content, wordCount, durationMs, now, input.id)
         if (updated) return mapRow(updated)
       }
       const inserted = insertStmt.get(
         input.setKey,
         input.taskType,
         input.content,
-        input.wordCount,
-        input.durationMs,
+        wordCount,
+        durationMs,
         now,
         now
       )
@@ -183,7 +184,8 @@ export function createWritingTranslationRepository(
 
     saveAiFeedback(id: number, feedback: string, score: number | null, model: string): void {
       const now = new Date().toISOString()
-      updateAiStmt.run(feedback, score, model, now, id)
+      const safeScore = score === null ? null : clampFinite(score, 0, MAX_AI_SCORE, 0)
+      updateAiStmt.run(feedback, safeScore, model, now, id)
     },
 
     remove(id: number): void {
@@ -192,10 +194,15 @@ export function createWritingTranslationRepository(
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: WritingTranslationRepository | null = null
 
 function repo(): WritingTranslationRepository {
-  singleton ??= createWritingTranslationRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createWritingTranslationRepository(currentDb)
+  }
   return singleton
 }
 

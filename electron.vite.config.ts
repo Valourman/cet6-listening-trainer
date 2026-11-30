@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: ['drizzle-orm', 'zod'] })],
     resolve: {
       alias: {
         '@main': resolve('src/main'),
@@ -40,7 +40,17 @@ export default defineConfig({
     plugins: [react(), tailwindcss()],
     build: {
       rollupOptions: {
-        input: { index: resolve('src/renderer/index.html') }
+        input: { index: resolve('src/renderer/index.html') },
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return
+            if (id.includes('echarts') || id.includes('zrender')) return 'vendor-echarts'
+            if (id.includes('wavesurfer.js')) return 'vendor-wavesurfer'
+            if (id.includes('react-dom') || id.includes('react') || id.includes('zustand')) {
+              return 'vendor-react'
+            }
+          }
+        }
       }
     }
   }

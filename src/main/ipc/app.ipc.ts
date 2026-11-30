@@ -2,7 +2,7 @@ import { app, ipcMain, shell } from 'electron'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { IPC } from '../../shared/ipc-channels'
 import type { AppHealth } from '../../shared/types/domain'
-import { getDb } from '../db'
+import { paperRepo } from '../db/repositories/paper.repository'
 import { getAssetRoots, getUserAssetsRoot, invalidateAssetRoots } from '../utils/paths'
 import { IpcFailure, guard, ipcFail } from '../utils/errors'
 
@@ -14,10 +14,7 @@ import { IpcFailure, guard, ipcFail } from '../utils/errors'
  */
 function readPaperCount(): number | null {
   try {
-    const row = getDb().prepare('SELECT COUNT(*) AS count FROM papers').get() as {
-      count: number
-    }
-    return row.count
+    return paperRepo.count()
   } catch (error) {
     console.error('[ipc] 数据库自检失败：', error)
     return null

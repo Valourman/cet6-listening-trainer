@@ -12,35 +12,77 @@ export interface ApiKeyInspectResult {
   warning?: string
 }
 
+const QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['"', '"'],
+  ["'", "'"],
+  ['`', '`'],
+  ['“', '”'],
+  ['‘', '’']
+]
+
+/**
+ * 移除 ASCII 控制字符（U+0000–U+001F, U+007F），避免构造 HTTP Header 时抛出 TypeError。
+ * 当 `preserveWhitespace` 为 true 时保留 `\t`、`\n`、`\r`，便于前缀正则先按空白分割。
+ */
+function stripAsciiControlChars(input: string, preserveWhitespace = false): string {
+  let out = ''
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i)
+    const isCtrl = code <= 0x1f || code === 0x7f
+    if (isCtrl) {
+      if (preserveWhitespace && (code === 0x09 || code === 0x0a || code === 0x0d)) {
+        out += input[i]
+      }
+      continue
+    }
+    out += input[i]
+  }
+  return out
+}
+
+function stripOuterQuotePairs(input: string): string {
+  let value = input
+  for (const [open, close] of QUOTE_PAIRS) {
+    if (value.length >= 2 && value.startsWith(open) && value.endsWith(close)) {
+      value = value.slice(1, -1)
+    }
+  }
+  return value
+}
+
 /**
  * 彻底清洗用户复制粘贴的 API 密钥，移除常见的格式污染：
  * 1. 前置命令/环境变量声明：如 export DEEPSEEK_API_KEY=..., API_KEY=...
  * 2. HTTP 协议前缀：如 Authorization: Bearer ..., Bearer ...
- * 3. 包裹的单双引号、反引号、中文引号：“...”、‘...’
- * 4. 零宽字符、BOM（​, ‌, ‍, ﻿ 等）
- * 5. 全角空格、不换行空格（　,  ）及换行符
+ * 3. 包裹的单双引号、反引号、中文引号：“...”、‘...’（含嵌套如 export API_KEY="Bearer sk-..."）
+ * 4. 零宽字符、BOM（U+200B/U+200C/U+200D/U+FEFF 等）与 ASCII 控制字符（U+0000–U+001F, U+007F）
+ * 5. 全角空格、不换行空格（U+3000/U+00A0）及换行符
  */
 export function cleanApiKey(raw: string): string {
   if (!raw) return ''
-  let key = raw.trim()
 
-  // 1. 去除常见的环境变量或前缀声明
-  key = key.replace(/^(?:export\s+)?[a-zA-Z0-9_]*key\s*[:=]\s*/i, '')
-  key = key.replace(/^authorization:\s*/i, '')
+  // 1. 先剔除零宽字符、BOM 与非空白 ASCII 控制字符，保留空白供前缀分隔匹配
+  let key = raw.replace(/[\u200B-\u200D\uFEFF\u200E\u200F\u00AD]/g, '')
+  key = stripAsciiControlChars(key, true)
 
-  // 2. 去除 Bearer 前缀 (不区分大小写)
-  key = key.replace(/^bearer\s+/i, '')
+  // 2. 循环剥离外层成对引号与 export / *_KEY= / Authorization: / Bearer 前缀，直至收敛
+  for (let pass = 0; pass < 16; pass++) {
+    const prev = key
+    key = key.replace(/^[\s\u3000\u00A0]+|[\s\u3000\u00A0]+$/g, '')
+    key = stripOuterQuotePairs(key)
+    key = key.replace(/^[\s\u3000\u00A0]+|[\s\u3000\u00A0]+$/g, '')
+    key = key.replace(/^(?:export[\s\u3000\u00A0]+)?[a-zA-Z0-9_]*key[\s\u3000\u00A0]*[:=][\s\u3000\u00A0]*/i, '')
+    key = key.replace(/^export[\s\u3000\u00A0]+/i, '')
+    key = key.replace(/^authorization[\s\u3000\u00A0]*:[\s\u3000\u00A0]*/i, '')
+    key = key.replace(/^bearer[\s\u3000\u00A0]+/i, '')
+    if (key === prev) break
+  }
 
-  // 3. 去除首尾包裹的引号（英文单双引号、反引号、中文弯引号）
-  key = key.replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, '')
+  // 3. 去除首尾及内部无意复制的空白符、换行符（包含全角空格 U+3000、不换行空格 U+00A0）
+  key = key.replace(/[\s\u3000\u00A0\r\n\t]/g, '')
 
-  // 4. 去除可能混入的零宽字符、BOM 以及不可见控制字符
-  key = key.replace(/[​-‍﻿‎‏­]/g, '')
-
-  // 5. 去除首尾及内部无意复制的空白符、换行符（包含全角空格 　、不换行空格  ）
-  key = key.replace(/[\s　 \r\n\t]/g, '')
-
-  // 6. 再次剥离残余首尾引号
+  // 4. 彻底剔除所有残余 ASCII 控制字符与不成对首尾引号
+  key = stripAsciiControlChars(key, false)
   key = key.replace(/^["'`“”‘’]+|["'`“”‘’]+$/g, '')
 
   return key
@@ -50,10 +92,11 @@ export function cleanApiKey(raw: string): string {
  * 分析用户输入的 API Key 并给出诊断与清洗后的值
  */
 export function inspectApiKey(raw: string): ApiKeyInspectResult {
-  const removedBearer = /^bearer\s+/i.test(raw.trim())
-  const removedQuotes = /^["'`“”‘’]|["'`“”‘’]$/.test(raw.trim())
-  const removedZeroWidth = /[​-‍﻿‎‏­]/.test(raw)
-  const removedWhitespace = /[\s　 \r\n\t]/.test(raw)
+  const trimmed = raw.trim()
+  const removedBearer = /(?:^|["'`“”‘’\s:=])bearer[\s\u3000\u00A0]+/i.test(trimmed)
+  const removedQuotes = /^["'`“”‘’]|["'`“”‘’]$/.test(trimmed)
+  const removedZeroWidth = /[\u200B-\u200D\uFEFF\u200E\u200F\u00AD]/.test(raw)
+  const removedWhitespace = /[\s\u3000\u00A0\r\n\t]/.test(raw)
 
   const cleaned = cleanApiKey(raw)
   const hadModifications = raw !== cleaned

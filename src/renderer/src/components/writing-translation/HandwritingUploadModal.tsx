@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import type { WtLanUploadSession, WtOcrImageResult, WtTaskType } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
+import { nextAiRequestId } from '../../lib/ai-request-id'
 import { cn } from '../../lib/cn'
 import { generateQrMatrix } from '../../lib/qrcode'
 import {
@@ -28,6 +29,7 @@ interface HandwritingUploadModalProps {
 
 const MAX_EDGE = 1600
 const JPEG_QUALITY = 0.82
+const MAX_SOURCE_BYTES = 20 * 1024 * 1024
 
 function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -42,52 +44,58 @@ async function compressFileOrDataUrl(
   source: Blob | string,
   rotateDeg = 0
 ): Promise<{ dataUrl: string; byteSize: number; width: number; height: number }> {
-  const srcUrl =
-    typeof source === 'string'
-      ? source
-      : await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(String(reader.result))
-          reader.onerror = () => reject(new Error('读取图片文件失败'))
-          reader.readAsDataURL(source)
-        })
-
-  const img = await loadImageElement(srcUrl)
-  const rawW = img.naturalWidth || img.width
-  const rawH = img.naturalHeight || img.height
-  const normDeg = ((rotateDeg % 360) + 360) % 360
-  const swapped = normDeg === 90 || normDeg === 270
-
-  let targetW = rawW
-  let targetH = rawH
-  if (targetW > MAX_EDGE || targetH > MAX_EDGE) {
-    if (targetW >= targetH) {
-      targetH = Math.round((targetH * MAX_EDGE) / targetW)
-      targetW = MAX_EDGE
-    } else {
-      targetW = Math.round((targetW * MAX_EDGE) / targetH)
-      targetH = MAX_EDGE
-    }
+  if (source instanceof Blob && source.size > MAX_SOURCE_BYTES) {
+    throw new Error('原始图片超过 20 MB 上限，请先裁剪或压缩后再上传')
+  }
+  if (typeof source === 'string' && source.length > Math.ceil((MAX_SOURCE_BYTES * 4) / 3) + 128) {
+    throw new Error('原始图片超过 20 MB 上限，请重新拍摄或压缩后再试')
   }
 
-  const canvasW = swapped ? targetH : targetW
-  const canvasH = swapped ? targetW : targetH
-  const canvas = document.createElement('canvas')
-  canvas.width = canvasW
-  canvas.height = canvasH
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('浏览器 Canvas 初始化失败')
+  let objectUrl: string | null = null
+  const srcUrl = typeof source === 'string' ? source : (objectUrl = URL.createObjectURL(source))
 
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, canvasW, canvasH)
-  ctx.translate(canvasW / 2, canvasH / 2)
-  ctx.rotate((normDeg * Math.PI) / 180)
-  ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH)
+  try {
+    const img = await loadImageElement(srcUrl)
+    const rawW = img.naturalWidth || img.width
+    const rawH = img.naturalHeight || img.height
+    const normDeg = ((rotateDeg % 360) + 360) % 360
+    const swapped = normDeg === 90 || normDeg === 270
 
-  const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY)
-  const base64Len = dataUrl.split(',')[1]?.length ?? 0
-  const byteSize = Math.round((base64Len * 3) / 4)
-  return { dataUrl, byteSize, width: canvasW, height: canvasH }
+    let targetW = rawW
+    let targetH = rawH
+    if (targetW > MAX_EDGE || targetH > MAX_EDGE) {
+      if (targetW >= targetH) {
+        targetH = Math.round((targetH * MAX_EDGE) / targetW)
+        targetW = MAX_EDGE
+      } else {
+        targetW = Math.round((targetW * MAX_EDGE) / targetH)
+        targetH = MAX_EDGE
+      }
+    }
+
+    const canvasW = swapped ? targetH : targetW
+    const canvasH = swapped ? targetW : targetH
+    const canvas = document.createElement('canvas')
+    canvas.width = canvasW
+    canvas.height = canvasH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('浏览器 Canvas 初始化失败')
+
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvasW, canvasH)
+    ctx.translate(canvasW / 2, canvasH / 2)
+    ctx.rotate((normDeg * Math.PI) / 180)
+    ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH)
+
+    const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY)
+    const base64Len = dataUrl.split(',')[1]?.length ?? 0
+    const byteSize = Math.round((base64Len * 3) / 4)
+    return { dataUrl, byteSize, width: canvasW, height: canvasH }
+  } finally {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl)
+    }
+  }
 }
 
 function QrCodeSvg({ value, size = 176 }: { value: string; size?: number }): React.JSX.Element {
@@ -148,6 +156,7 @@ export default function HandwritingUploadModal({
   const [imageInfo, setImageInfo] = useState<{ byteSize: number; width: number; height: number } | null>(
     null
   )
+  const [rotating, setRotating] = useState(false)
   const [dragActive, setDragActive] = useState(false)
 
   const [lanSession, setLanSession] = useState<WtLanUploadSession | null>(null)
@@ -163,6 +172,10 @@ export default function HandwritingUploadModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const activeSessionIdRef = useRef<string | null>(null)
   const activeOcrReqIdRef = useRef<string | null>(null)
+  const originalSourceRef = useRef<Blob | string | null>(null)
+  const rotationDegRef = useRef(0)
+  const imageOpSeqRef = useRef(0)
+  const rotatingRef = useRef(false)
   const openRef = useRef(open)
   openRef.current = open
 
@@ -174,16 +187,32 @@ export default function HandwritingUploadModal({
     void window.api.ai.abort(reqId).catch(() => {})
   }, [])
 
+  const resetImageAndOcr = useCallback(() => {
+    imageOpSeqRef.current += 1
+    rotatingRef.current = false
+    setRotating(false)
+    originalSourceRef.current = null
+    rotationDegRef.current = 0
+    abortActiveOcr()
+    setImageDataUrl(null)
+    setImageInfo(null)
+    setOcrError(null)
+    setOcrResult(null)
+    setEditableTranscript('')
+  }, [abortActiveOcr])
+
   const stopLanIfActive = useCallback(() => {
     const sid = activeSessionIdRef.current
     activeSessionIdRef.current = null
     setLanSession(null)
-    if (sid) {
-      void window.api.writingTranslation.stopLanUpload(sid).catch(() => {})
-    } else {
-      void window.api.writingTranslation.stopLanUpload().catch(() => {})
-    }
+    if (!sid) return
+    void window.api.writingTranslation.stopLanUpload(sid).catch(() => {})
   }, [])
+
+  // 切换套卷或题型时彻底清空旧图与 OCR 结果，防止跨题误填入
+  useEffect(() => {
+    resetImageAndOcr()
+  }, [setKey, taskType, resetImageAndOcr])
 
   useEffect(() => {
     if (!open) {
@@ -198,23 +227,37 @@ export default function HandwritingUploadModal({
     }
   }, [open, stopLanIfActive, abortActiveOcr])
 
-  const loadProcessedImage = useCallback(async (source: Blob | string) => {
-    abortActiveOcr()
-    try {
-      setOcrError(null)
-      setOcrResult(null)
-      setEditableTranscript('')
-      const processed = await compressFileOrDataUrl(source, 0)
-      setImageDataUrl(processed.dataUrl)
-      setImageInfo({
-        byteSize: processed.byteSize,
-        width: processed.width,
-        height: processed.height
-      })
-    } catch (e) {
-      toast.error(`图片处理失败：${e instanceof Error ? e.message : String(e)}`)
-    }
-  }, [abortActiveOcr])
+  const loadProcessedImage = useCallback(
+    async (source: Blob | string) => {
+      if (source instanceof Blob && source.size > MAX_SOURCE_BYTES) {
+        toast.error('原始图片超过 20 MB 上限，请先裁剪或压缩后再上传')
+        return
+      }
+      const seq = ++imageOpSeqRef.current
+      rotatingRef.current = false
+      setRotating(false)
+      abortActiveOcr()
+      try {
+        setOcrError(null)
+        setOcrResult(null)
+        setEditableTranscript('')
+        const processed = await compressFileOrDataUrl(source, 0)
+        if (!openRef.current || imageOpSeqRef.current !== seq) return
+        originalSourceRef.current = source
+        rotationDegRef.current = 0
+        setImageDataUrl(processed.dataUrl)
+        setImageInfo({
+          byteSize: processed.byteSize,
+          width: processed.width,
+          height: processed.height
+        })
+      } catch (e) {
+        if (!openRef.current || imageOpSeqRef.current !== seq) return
+        toast.error(`图片处理失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    },
+    [abortActiveOcr]
+  )
 
   // 监听局域网手机端推送图片
   useEffect(() => {
@@ -251,17 +294,34 @@ export default function HandwritingUploadModal({
   }, [open, loadProcessedImage])
 
   const handleRotate = async (deltaDeg: number): Promise<void> => {
-    if (!imageDataUrl || ocrLoading) return
+    const source = originalSourceRef.current
+    if (!source || ocrLoading || rotatingRef.current) return
+    rotatingRef.current = true
+    setRotating(true)
+    const seq = ++imageOpSeqRef.current
+    const nextDeg = ((rotationDegRef.current + deltaDeg) % 360 + 360) % 360
     try {
-      const processed = await compressFileOrDataUrl(imageDataUrl, deltaDeg)
+      const processed = await compressFileOrDataUrl(source, nextDeg)
+      if (!openRef.current || imageOpSeqRef.current !== seq) return
+      rotationDegRef.current = nextDeg
       setImageDataUrl(processed.dataUrl)
       setImageInfo({
         byteSize: processed.byteSize,
         width: processed.width,
         height: processed.height
       })
+      setOcrResult(null)
+      setOcrError(null)
+      setEditableTranscript('')
     } catch (e) {
-      toast.error(`旋转失败：${e instanceof Error ? e.message : String(e)}`)
+      if (openRef.current && imageOpSeqRef.current === seq) {
+        toast.error(`旋转失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    } finally {
+      if (imageOpSeqRef.current === seq) {
+        rotatingRef.current = false
+        setRotating(false)
+      }
     }
   }
 
@@ -288,8 +348,8 @@ export default function HandwritingUploadModal({
   }
 
   const handleRunOcr = async (): Promise<void> => {
-    if (!imageDataUrl || ocrLoading) return
-    const ocrReqId = `ocr_${Date.now()}`
+    if (!imageDataUrl || ocrLoading || rotatingRef.current) return
+    const ocrReqId = nextAiRequestId('ocr')
     activeOcrReqIdRef.current = ocrReqId
     setOcrLoading(true)
     setOcrError(null)
@@ -356,7 +416,10 @@ export default function HandwritingUploadModal({
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      onApplyTranscript(editableTranscript.trim(), 'append', ocrResult?.diagnosis)
+                      const text = editableTranscript.trim()
+                      const diagnosis = ocrResult?.diagnosis
+                      onApplyTranscript(text, 'append', diagnosis)
+                      resetImageAndOcr()
                       onClose()
                     }}
                   >
@@ -367,7 +430,10 @@ export default function HandwritingUploadModal({
                   variant="primary"
                   size="sm"
                   onClick={() => {
-                    onApplyTranscript(editableTranscript.trim(), 'replace', ocrResult?.diagnosis)
+                    const text = editableTranscript.trim()
+                    const diagnosis = ocrResult?.diagnosis
+                    onApplyTranscript(text, 'replace', diagnosis)
+                    resetImageAndOcr()
                     onClose()
                   }}
                 >
@@ -412,6 +478,7 @@ export default function HandwritingUploadModal({
                     <Button
                       size="xs"
                       variant="ghost"
+                      disabled={rotating || ocrLoading}
                       leftIcon={<RotateCcwIcon size="xs" />}
                       onClick={() => void handleRotate(-90)}
                     >
@@ -420,6 +487,7 @@ export default function HandwritingUploadModal({
                     <Button
                       size="xs"
                       variant="ghost"
+                      disabled={rotating || ocrLoading}
                       leftIcon={<RotateCwIcon size="xs" />}
                       onClick={() => void handleRotate(90)}
                     >
@@ -428,6 +496,7 @@ export default function HandwritingUploadModal({
                     <Button
                       size="xs"
                       variant="ghost"
+                      disabled={rotating}
                       onClick={() => fileInputRef.current?.click()}
                     >
                       换图
@@ -448,6 +517,7 @@ export default function HandwritingUploadModal({
                     variant="primary"
                     size="md"
                     className="flex-1"
+                    disabled={rotating}
                     loading={ocrLoading}
                     leftIcon={<SparklesIcon size="sm" />}
                     onClick={() => void handleRunOcr()}

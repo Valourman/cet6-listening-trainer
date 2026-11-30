@@ -88,6 +88,13 @@ export default function ResultPage({
   const scoreRef = useRef<HTMLSpanElement | null>(null)
   const reduceMotion = prefersReducedMotion()
 
+  useEffect(() => {
+    setExpandedId(null)
+    setDetailFilter('all')
+    setAddingUnanswered(false)
+    setUnansweredAdded(false)
+  }, [result.attemptId])
+
   const questionMap = useMemo(() => {
     const map = new Map<number, QuestionDetail>()
     if (questions) {
@@ -563,6 +570,7 @@ export default function ResultPage({
                           )}
                           <AiExplanation
                             questionId={item.questionId}
+                            selectedLabel={item.selectedLabel}
                             onOpenSettings={onOpenSettings}
                           />
                         </div>

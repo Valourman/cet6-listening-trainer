@@ -3,20 +3,23 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { TOPIC_CODES } from '../../shared/topics'
 import { drillRepo } from '../db/repositories/drill.repository'
-import { guard, ipcFail } from '../utils/errors'
+import { paperRepo } from '../db/repositories/paper.repository'
+import { hydrateDrillComposeAudio } from '../services/media/audio-resolver.service'
+import { guard } from '../utils/errors'
+import { parseOrFail } from './helpers'
 
 const composeInputSchema = z.object({
-  tags: z.array(z.string()).optional(),
-  sections: z.array(z.enum(['A', 'B', 'C'])).optional(),
-  types: z.array(z.enum(['news', 'long_conversation', 'passage', 'lecture'])).optional(),
-  mastered: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).optional(),
+  tags: z.array(z.string().trim().max(32)).max(20).optional(),
+  sections: z.array(z.enum(['A', 'B', 'C'])).max(3).optional(),
+  types: z.array(z.enum(['news', 'long_conversation', 'passage', 'lecture'])).max(4).optional(),
+  mastered: z.array(z.union([z.literal(0), z.literal(1), z.literal(2)])).max(3).optional(),
   topic: z.enum(TOPIC_CODES).optional(),
   source: z.enum(['wrongbook', 'bank']).optional(),
   count: z.number().int().positive().max(100)
 })
 
 const submitInputSchema = z.object({
-  sessionId: z.string().min(1),
+  sessionId: z.string().trim().min(1).max(100),
   answers: z
     .array(
       z.object({
@@ -29,26 +32,17 @@ const submitInputSchema = z.object({
 
 const historyInputSchema = z
   .object({
-    limit: z.number().int().positive().optional()
+    limit: z.number().int().min(1).max(200).optional()
   })
   .optional()
-
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
 
 export function registerDrillIpc(): void {
   ipcMain.handle(IPC.DRILL_COMPOSE, (_event, raw: unknown) =>
     guard(() => {
       const filter = parseOrFail(composeInputSchema, raw, '组卷参数不合法')
-      return drillRepo.compose(filter)
+      const composed = drillRepo.compose(filter)
+      const sourceMap = paperRepo.getAudioSourceMap(composed.items.map((it) => it.paperId))
+      return hydrateDrillComposeAudio(composed, sourceMap)
     })
   )
 
@@ -63,10 +57,10 @@ export function registerDrillIpc(): void {
     })
   )
 
-  ipcMain.handle(IPC.DRILL_HISTORY, (_event, raw: unknown) =>
+  ipcMain.handle(IPC.DRILL_HISTORY, (_event, raw?: unknown) =>
     guard(() => {
-      const parsed = historyInputSchema.safeParse(raw)
-      const limit = parsed.success ? (parsed.data?.limit ?? 20) : 20
+      const parsed = parseOrFail(historyInputSchema, raw, '组卷历史查询参数不合法')
+      const limit = parsed?.limit ?? 20
       return drillRepo.listHistory(limit)
     })
   )

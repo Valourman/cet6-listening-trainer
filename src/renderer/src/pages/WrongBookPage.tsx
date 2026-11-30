@@ -10,7 +10,7 @@ import type {
 import type { ListeningWrongBookItem, WrongBookSummary } from '@shared/types/wrongbook'
 import { call, IpcError, toIpcError } from '../lib/ipc'
 import { runViewTransition } from '../lib/view-transition'
-import { PageHeader, PageLoadingState } from '../components/layout'
+import { PageErrorState, PageHeader, PageLoadingState } from '../components/layout'
 import {
   ArrowRightIcon,
   Badge,
@@ -46,14 +46,18 @@ interface WrongBookPageProps {
   onGoLibrary: () => void
   onNavigateTab?: (tab: WrongBookNavTarget) => void
   onOpenSettings?: () => void
+  initialSubject?: SubjectTab
+  onConsumeInitialSubject?: () => void
 }
 
 export default function WrongBookPage({
   onGoLibrary,
   onNavigateTab,
-  onOpenSettings
+  onOpenSettings,
+  initialSubject,
+  onConsumeInitialSubject
 }: WrongBookPageProps): React.JSX.Element {
-  const [subjectTab, setSubjectTab] = useState<SubjectTab>('listening')
+  const [subjectTab, setSubjectTab] = useState<SubjectTab>(initialSubject ?? 'listening')
   const [summary, setSummary] = useState<WrongBookSummary | null>(null)
   const [readingReviewActive, setReadingReviewActive] = useState(false)
   const [readingReviewSignal, setReadingReviewSignal] = useState(0)
@@ -73,12 +77,14 @@ export default function WrongBookPage({
   const [showAll, setShowAll] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [batchUpdating, setBatchUpdating] = useState(false)
   const [mode, setMode] = useState<'list' | 'review' | 'drill'>('list')
   const [reviewQs, setReviewQs] = useState<ListeningWrongBookItem[]>([])
   const [isDrillModalOpen, setIsDrillModalOpen] = useState(false)
   const [quickDrilling, setQuickDrilling] = useState(false)
   const [drillResult, setDrillResult] = useState<DrillComposeResult | null>(null)
   const [lastDrillFilter, setLastDrillFilter] = useState<DrillFilter | null>(null)
+  const [allTags, setAllTags] = useState<string[]>([])
 
   /** items 的同步镜像：编辑要在「上一次乐观更新之后」的基础上算 patch，不能只靠 props */
   const itemsRef = useRef<ListeningWrongBookItem[]>([])
@@ -120,6 +126,17 @@ export default function WrongBookPage({
       })
   }, [])
 
+  const initialSubjectRef = useRef(onConsumeInitialSubject)
+  initialSubjectRef.current = onConsumeInitialSubject
+
+  useEffect(() => {
+    if (initialSubject) {
+      initialTabResolvedRef.current = true
+      setSubjectTab(initialSubject)
+      initialSubjectRef.current?.()
+    }
+  }, [initialSubject])
+
   useEffect(() => {
     void loadSummary()
   }, [loadSummary])
@@ -133,6 +150,8 @@ export default function WrongBookPage({
     }),
     [mastered, section, tag]
   )
+  const queryRef = useRef(query)
+  queryRef.current = query
 
   const load = useCallback((q: WrongBookQuery) => {
     const seq = ++loadSeqRef.current
@@ -161,17 +180,23 @@ export default function WrongBookPage({
   }, [query, load])
 
   /**
-   * 所有听力错题编辑的单一入口：函数式乐观更新 + 同题写入串行排队。
+   * 所有听力错题编辑的单一入口：函数式乐观更新 + 同题写入串行排队 + 失败快照回滚。
    */
-  const updateItem = useCallback(
-    (questionId: number, input: WrongBookPatchInput): void => {
+  const persistItemUpdate = useCallback(
+    (
+      questionId: number,
+      input: WrongBookPatchInput,
+      opts: { refreshSummary?: boolean; reloadOnError?: boolean } = {}
+    ): Promise<boolean> => {
+      const { refreshSummary = true, reloadOnError = true } = opts
       const current = itemsRef.current.find((it) => it.questionId === questionId)
-      if (!current) return
+      if (!current) return Promise.resolve(false)
 
       const patch = typeof input === 'function' ? input(current) : input
       if (patch.mastered === undefined && patch.note === undefined && patch.tags === undefined) {
-        return
+        return Promise.resolve(false)
       }
+      const snapshot = current
       const next: ListeningWrongBookItem = {
         ...current,
         ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
@@ -182,17 +207,41 @@ export default function WrongBookPage({
       setItems(itemsRef.current)
 
       const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
+      let succeeded = false
       const task = prev
         .catch(() => undefined)
         .then(() => call(() => window.api.wrongbook.update(questionId, patch)))
         .then(() => {
+          succeeded = true
           setEditError(null)
-          if (patch.mastered !== undefined) void loadSummary()
+          if (refreshSummary && patch.mastered !== undefined) void loadSummary()
         })
-        .catch((e: unknown) => setEditError(toIpcError(e).message))
+        .catch((e: unknown) => {
+          setEditError(toIpcError(e).message)
+          itemsRef.current = itemsRef.current.map((it) =>
+            it.questionId === questionId ? snapshot : it
+          )
+          setItems(itemsRef.current)
+          if (reloadOnError) {
+            void load(queryRef.current)
+          }
+        })
+        .finally(() => {
+          if (writeQueues.current.get(questionId) === task) {
+            writeQueues.current.delete(questionId)
+          }
+        })
       writeQueues.current.set(questionId, task)
+      return task.then(() => succeeded)
     },
-    [loadSummary]
+    [load, loadSummary]
+  )
+
+  const updateItem = useCallback(
+    (questionId: number, input: WrongBookPatchInput): void => {
+      void persistItemUpdate(questionId, input)
+    },
+    [persistItemUpdate]
   )
 
   const toggleExpand = useCallback((id: number) => {
@@ -203,6 +252,30 @@ export default function WrongBookPage({
       return next
     })
   }, [])
+
+  const hasServerFilter = mastered !== 'all' || section !== 'all' || tag !== null
+
+  useEffect(() => {
+    if (!isDrillModalOpen || !hasServerFilter) return
+    let cancelled = false
+    call(() => window.api.wrongbook.list({ limit: 500 }))
+      .then((data) => {
+        if (cancelled) return
+        const set = new Set<string>()
+        for (const item of data) {
+          for (const t of item.tags) {
+            if (t) set.add(t)
+          }
+        }
+        setAllTags(Array.from(set).sort())
+      })
+      .catch(() => {
+        // 拉取全量标签失败时静默降级为当前列表标签
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isDrillModalOpen, hasServerFilter])
 
   const availableTags = useMemo(() => {
     const set = new Set<string>()
@@ -267,14 +340,43 @@ export default function WrongBookPage({
     }
   }
 
-  const handleBatchMastered = (): void => {
-    if (selectedIds.size === 0) return
+  const handleBatchMastered = async (): Promise<void> => {
+    if (selectedIds.size === 0 || batchUpdating) return
     const targetIds = Array.from(selectedIds)
-    for (const qId of targetIds) {
-      updateItem(qId, { mastered: 2 })
+    setBatchUpdating(true)
+    try {
+      const settled = await Promise.allSettled(
+        targetIds.map((qId) =>
+          persistItemUpdate(
+            qId,
+            { mastered: 2 },
+            { refreshSummary: false, reloadOnError: false }
+          )
+        )
+      )
+      let okCount = 0
+      let failCount = 0
+      for (const r of settled) {
+        if (r.status === 'fulfilled' && r.value) okCount += 1
+        else failCount += 1
+      }
+      setSelectedIds(new Set())
+      if (okCount > 0) {
+        void loadSummary()
+      }
+      if (failCount > 0) {
+        void load(queryRef.current)
+        if (okCount > 0) {
+          toast.warn(`已将 ${okCount} 道错题标为已掌握，另有 ${failCount} 道更新失败`)
+        } else {
+          toast.error('批量标记错题失败，已恢复原状态')
+        }
+      } else if (okCount > 0) {
+        toast.success(`已将 ${okCount} 道错题标为已掌握`)
+      }
+    } finally {
+      setBatchUpdating(false)
     }
-    setSelectedIds(new Set())
-    toast.success(`已将 ${targetIds.length} 道错题标为已掌握`)
   }
 
   const handleReviewSelected = (): void => {
@@ -433,6 +535,7 @@ export default function WrongBookPage({
             kind: 'pop',
             update: () => setMode('list')
           })
+          void load(query)
           void loadSummary()
         }}
         onUpdate={updateItem}
@@ -446,6 +549,7 @@ export default function WrongBookPage({
   }
 
   const hasClientFilter = year !== 'all' || questionType !== 'all'
+  const hasAnyFilter = hasServerFilter || hasClientFilter
   const vocabDue = summary?.vocabDueCount ?? 0
   const vocabWeak = summary?.vocabWeakCount ?? 0
 
@@ -473,7 +577,7 @@ export default function WrongBookPage({
                     variant="subtle"
                     size="sm"
                     onClick={() => setIsDrillModalOpen(true)}
-                    disabled={items.length === 0}
+                    disabled={(summary?.listening.total ?? items.length) === 0}
                   >
                     自适应组卷
                   </Button>
@@ -618,7 +722,15 @@ export default function WrongBookPage({
             />
           </div>
 
-          {loadError && (
+          {loadError && items.length === 0 && (
+            <PageErrorState
+              title="听力错题加载失败"
+              message={loadError.message}
+              onRetry={() => void load(query)}
+            />
+          )}
+
+          {loadError && items.length > 0 && (
             <InlineAlert
               tone="bad"
               action={
@@ -637,27 +749,25 @@ export default function WrongBookPage({
             </InlineAlert>
           )}
 
-          {!loadError && items.length === 0 && (
+          {!loadError && filteredItems.length === 0 && (
             <EmptyState
-              title="听力错题本还是空的"
-              hint="去做一套听力真题或全真整卷模考，答错的题目会自动收进这里，支持原音复听与自适应重练。"
-              action={
-                <Button variant="primary" onClick={() => goTarget('library')}>
-                  去做一套听力题
-                </Button>
+              compact={hasAnyFilter}
+              title={hasAnyFilter ? '当前筛选条件下暂无听力错题' : '听力错题本还是空的'}
+              hint={
+                hasAnyFilter
+                  ? '可以放宽掌握度、Section、年份、题型或标签筛选条件以查看全部错题。'
+                  : '去做一套听力真题或全真整卷模考，答错的题目会自动收进这里，支持原音复听与自适应重练。'
               }
-            />
-          )}
-
-          {!loadError && items.length > 0 && filteredItems.length === 0 && hasClientFilter && (
-            <EmptyState
-              compact
-              title="当前年份或题型筛选下暂无错题"
-              hint="可以清空年份与题型筛选以查看全部错题。"
               action={
-                <Button variant="outline" onClick={resetAllFilters}>
-                  重置筛选条件
-                </Button>
+                hasAnyFilter ? (
+                  <Button variant="outline" onClick={resetAllFilters}>
+                    重置筛选条件
+                  </Button>
+                ) : (
+                  <Button variant="primary" onClick={() => goTarget('library')}>
+                    去做一套听力题
+                  </Button>
+                )
               }
             />
           )}
@@ -687,8 +797,9 @@ export default function WrongBookPage({
                     size="xs"
                     variant="outline"
                     leftIcon={<CheckIcon size="xs" />}
-                    disabled={selectedIds.size === 0}
-                    onClick={handleBatchMastered}
+                    loading={batchUpdating}
+                    disabled={selectedIds.size === 0 || batchUpdating}
+                    onClick={() => void handleBatchMastered()}
                   >
                     批量标为已掌握
                   </Button>
@@ -747,7 +858,7 @@ export default function WrongBookPage({
       <DrillConfigModal
         isOpen={isDrillModalOpen}
         onClose={() => setIsDrillModalOpen(false)}
-        availableTags={availableTags}
+        availableTags={hasServerFilter && allTags.length > 0 ? allTags : availableTags}
         onStartDrill={handleStartDrill}
       />
     </div>

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReadingSectionCode } from '@shared/types/domain'
 import type { ReadingWrongBookItem, ReadingWrongBookUpdate } from '@shared/types/wrongbook'
 import { cn } from '../../lib/cn'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
-import { ContentContainer } from '../layout'
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -11,15 +10,17 @@ import {
   BookOpenIcon,
   Button,
   CheckCircleIcon,
-  ChevronLeftIcon,
-  EmptyState,
   Kbd,
   MarkdownView,
-  ProgressRing,
   SparklesIcon,
   Surface
 } from '../ui'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
+import {
+  ReviewEmptyShell,
+  ReviewFinishedShell,
+  ReviewSessionShell
+} from './ReviewSessionShell'
 
 const SECTION_LABELS: Record<ReadingSectionCode, string> = {
   A: 'Section A · 选词填空',
@@ -44,6 +45,23 @@ export function ReadingReviewMode({
   const [results, setResults] = useState<boolean[]>([])
   const [finished, setFinished] = useState(false)
   const [showPassage, setShowPassage] = useState(false)
+  const startedAtRef = useRef<number>(Date.now())
+  const activityRecordedRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    if (!finished || activityRecordedRef.current || results.length === 0) return
+    activityRecordedRef.current = true
+    const rightCount = results.filter(Boolean).length
+    const durationMs = Math.max(0, Date.now() - startedAtRef.current)
+    void window.api.wrongbook
+      .recordReview({
+        subject: 'reading',
+        count: results.length,
+        correctCount: rightCount,
+        durationMs
+      })
+      .catch(() => {})
+  }, [finished, results])
 
   const total = questions.length
   const current = questions[index]
@@ -131,52 +149,30 @@ export function ReadingReviewMode({
 
   if (total === 0) {
     return (
-      <ContentContainer width="narrow">
-        <EmptyState
-          title="当前筛选下没有可重做的阅读错题"
-          hint="请返回错题本调整筛选条件，或先完成阅读理解练习。"
-          action={
-            <Button variant="primary" onClick={onExit}>
-              返回阅读错题列表
-            </Button>
-          }
-        />
-      </ContentContainer>
+      <ReviewEmptyShell
+        title="当前筛选下没有可重做的阅读错题"
+        hint="请返回错题本调整筛选条件，或先完成阅读理解练习。"
+        backLabel="返回阅读错题列表"
+        onExit={onExit}
+      />
     )
   }
 
   const right = results.filter(Boolean).length
   const wrong = results.length - right
-  const accuracyPct = results.length === 0 ? 0 : Math.round((right / results.length) * 100)
 
   if (finished) {
     return (
-      <ContentContainer width="narrow">
-        <Surface elevation="raised" padding="lg" className="text-center">
-          <div className="flex flex-col items-center">
-            <ProgressRing
-              value={right}
-              max={total}
-              size="lg"
-              tone={accuracyPct >= 70 ? 'ok' : accuracyPct >= 40 ? 'warn' : 'bad'}
-              label="阅读重做正确率"
-              valueText={`${accuracyPct}%`}
-            />
-            <Badge tone="brand" className="mt-4">
-              阅读错题重做完成
-            </Badge>
-            <p className="tnum mt-3 font-display text-display leading-tight text-ink">
-              答对 {right} 题 <span className="text-ink-3">/</span> 答错 {wrong} 题
-            </p>
-            <p className="mt-1.5 text-fine text-ink-3">
-              已自动同步掌握度与重练次数（答对标为「已掌握」，答错重置「未掌握」）
-            </p>
-            <Button variant="primary" className="mt-6" onClick={onExit}>
-              返回阅读错题列表
-            </Button>
-          </div>
-        </Surface>
-      </ContentContainer>
+      <ReviewFinishedShell
+        right={right}
+        wrong={wrong}
+        total={total}
+        ringLabel="阅读重做正确率"
+        badgeText="阅读错题重做完成"
+        summaryHint="已自动同步掌握度与重练次数（答对标为「已掌握」，答错重置「未掌握」）"
+        backLabel="返回阅读错题列表"
+        onExit={onExit}
+      />
     )
   }
 
@@ -186,27 +182,14 @@ export function ReadingReviewMode({
     .filter((l): l is string => Boolean(l))
 
   return (
-    <ContentContainer width="narrow">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Button
-            size="sm"
-            variant="ghost"
-            leftIcon={<ChevronLeftIcon size="sm" />}
-            onClick={onExit}
-          >
-            退出重做
-          </Button>
-          <div className="h-4 w-px bg-line" aria-hidden="true" />
-          <h1 tabIndex={-1} className="text-title font-semibold text-ink focus:outline-none">
-            阅读错题重做
-          </h1>
-          <span className="tnum font-mono text-fine text-ink-3">
-            {index + 1} / {total}
-          </span>
-        </div>
-
-        <div className="hidden items-center gap-3 text-caption text-ink-3 sm:flex">
+    <ReviewSessionShell
+      title="阅读错题重做"
+      exitLabel="退出重做"
+      index={index}
+      total={total}
+      onExit={onExit}
+      hints={
+        <>
           {current.passageType === 'careful' && (
             <span className="flex items-center gap-1">
               <Kbd>A</Kbd>–<Kbd>D</Kbd> 作答
@@ -218,15 +201,9 @@ export function ReadingReviewMode({
           <span className="flex items-center gap-1">
             <Kbd>Esc</Kbd> 退出
           </span>
-        </div>
-      </div>
-
-      <div className="mb-4 h-1.5 overflow-hidden rounded-pill bg-surface-sunken">
-        <div
-          className="h-full rounded-pill bg-accent transition-[width] duration-200"
-          style={{ width: `${((index + 1) / total) * 100}%` }}
-        />
-      </div>
+        </>
+      }
+    >
 
       <Surface elevation="raised" padding="none">
         <div key={current.questionId} className="card-slide-in">
@@ -478,6 +455,6 @@ export function ReadingReviewMode({
           )}
         </div>
       </Surface>
-    </ContentContainer>
+    </ReviewSessionShell>
   )
 }

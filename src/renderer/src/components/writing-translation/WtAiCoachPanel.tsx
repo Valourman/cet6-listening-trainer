@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WtAiCoachMode, WtChatTurn, WtSetDetail, WtTaskType } from '@shared/types/domain'
+import { extractScoreFromGradingText, stripGradingMetaBlock } from '@shared/grading-meta-strip'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import { nextAiRequestId } from '../../lib/ai-request-id'
 import { cn } from '../../lib/cn'
 import AiReasoningBlock from '../ai/AiReasoningBlock'
 import {
@@ -34,35 +36,12 @@ interface WtAiCoachPanelProps {
   loadedGradeFeedback?: string | null
   loadedGradeScore?: number | null
   externalTrigger?: WtExternalAiTrigger | null
+  onTriggerConsumed?: () => void
   onGradeCompleted?: () => void
   onOpenSettings?: () => void
 }
 
 type StreamStatus = 'idle' | 'streaming' | 'done' | 'error'
-
-function parseScoreFromText(text: string): number | null {
-  // 兼容 Markdown 加粗/斜体/反引号、中英文冒号及全角斜杠 ／
-  const m106 = text.match(
-    /估算(?:总)?分[*_`~\s]*[：:\s][*_`~\s]*(\d{1,3}(?:\.\d+)?)(?:分)?[*_`~\s]*[/／]\s*106\.5/
-  )
-  if (m106?.[1]) {
-    const val = Number(m106[1])
-    if (Number.isFinite(val) && val >= 0 && val <= 106.5) return Math.round(val * 10) / 10
-  }
-
-  // 兜底：从原始 15 分档位换算（15 分对应 106.5 分）
-  const m15 = text.match(
-    /(?:原始档位|原始分|档位)[*_`~\s]*[：:\s][*_`~\s]*(\d{1,2}(?:\.\d+)?)(?:分)?[*_`~\s]*[/／]\s*15/
-  )
-  if (m15?.[1]) {
-    const raw15 = Number(m15[1])
-    if (Number.isFinite(raw15) && raw15 >= 0 && raw15 <= 15) {
-      return Math.round(((raw15 / 15) * 106.5) * 10) / 10
-    }
-  }
-
-  return null
-}
 
 const WRITING_CHIPS = [
   '如何紧扣给定首句展开第1段？',
@@ -84,6 +63,7 @@ export default function WtAiCoachPanel({
   loadedGradeFeedback,
   loadedGradeScore,
   externalTrigger,
+  onTriggerConsumed,
   onGradeCompleted,
   onOpenSettings
 }: WtAiCoachPanelProps): React.JSX.Element {
@@ -109,14 +89,21 @@ export default function WtAiCoachPanel({
   const activeChatReqRef = useRef<string | null>(null)
   const unsubCoachRef = useRef<(() => void) | null>(null)
   const unsubChatRef = useRef<(() => void) | null>(null)
+  const contentRef = useRef('')
   const chatHistoryRef = useRef<WtChatTurn[]>([])
   const chatReplyRef = useRef('')
   const chatReasoningRef = useRef('')
+  const chatInputRef = useRef('')
+  chatInputRef.current = chatInput
+  const chatStatusRef = useRef<StreamStatus>('idle')
+  chatStatusRef.current = chatStatus
   const mountedRef = useRef(true)
   const copyTimerRef = useRef<number | null>(null)
   const activeModeRef = useRef<Exclude<WtAiCoachMode, 'chat'>>('outline')
   const onGradeCompletedRef = useRef(onGradeCompleted)
   onGradeCompletedRef.current = onGradeCompleted
+  const onTriggerConsumedRef = useRef(onTriggerConsumed)
+  onTriggerConsumedRef.current = onTriggerConsumed
 
   const cleanupCoachStream = useCallback(() => {
     unsubCoachRef.current?.()
@@ -167,6 +154,7 @@ export default function WtAiCoachPanel({
     }
     setActiveMode('outline')
     activeModeRef.current = 'outline'
+    contentRef.current = ''
     setStatus('idle')
     setContent('')
     setReasoning('')
@@ -184,11 +172,18 @@ export default function WtAiCoachPanel({
     setChatError(null)
   }, [setDetail.id, taskType, cleanupCoachStream, cleanupChatStream])
 
-  // 当用户点击历史记录中的某条已批改作答时，回显历史批改
+  // 当用户点击历史记录中的某条已批改作答时，先中止进行中的流再回显历史批改，杜绝串台
   useEffect(() => {
     if (loadedGradeFeedback) {
+      cleanupCoachStream()
+      if (activeCoachReqRef.current) {
+        const id = activeCoachReqRef.current
+        activeCoachReqRef.current = null
+        void window.api.ai.abort(id).catch(() => {})
+      }
       setActiveMode('grade')
       activeModeRef.current = 'grade'
+      contentRef.current = loadedGradeFeedback
       setStatus('done')
       setContent(loadedGradeFeedback)
       setReasoning('')
@@ -196,7 +191,7 @@ export default function WtAiCoachPanel({
       setErrorMsg(null)
       setIsHistoryPreview(true)
     }
-  }, [loadedGradeFeedback])
+  }, [loadedGradeFeedback, cleanupCoachStream])
 
   const runCoachMode = useCallback(
     async (
@@ -210,9 +205,10 @@ export default function WtAiCoachPanel({
         void window.api.ai.abort(prev).catch(() => {})
       }
 
-      const reqId = `wt_${setDetail.id}_${taskType}_${mode}_${Date.now()}`
+      const reqId = nextAiRequestId(`wt_${setDetail.id}_${taskType}_${mode}`)
       activeCoachReqRef.current = reqId
       activeModeRef.current = mode
+      contentRef.current = ''
       setActiveMode(mode)
       setStatus('streaming')
       setContent('')
@@ -224,8 +220,9 @@ export default function WtAiCoachPanel({
       unsubCoachRef.current = subscribeAiRequest(reqId, {
         onChunk: (delta) => {
           if (!mountedRef.current || activeCoachReqRef.current !== reqId) return
+          contentRef.current += delta
           setStatus('streaming')
-          setContent((prev) => prev + delta)
+          setContent(contentRef.current)
         },
         onReasoningChunk: (delta) => {
           if (!mountedRef.current || activeCoachReqRef.current !== reqId) return
@@ -265,6 +262,7 @@ export default function WtAiCoachPanel({
         if (res.cached && res.cachedContent) {
           activeCoachReqRef.current = null
           cleanupCoachStream()
+          contentRef.current = res.cachedContent
           setContent(res.cachedContent)
           setStatus('done')
           setCached(true)
@@ -280,10 +278,127 @@ export default function WtAiCoachPanel({
     [setDetail.id, taskType, userText, submissionId, cleanupCoachStream]
   )
 
+  const sendChatQuestion = useCallback(
+    async (rawQuestion?: string): Promise<void> => {
+      const q = (rawQuestion ?? chatInputRef.current).trim()
+      if (!q || chatStatusRef.current === 'streaming') return
+
+      cleanupChatStream()
+      if (activeChatReqRef.current) {
+        const prev = activeChatReqRef.current
+        activeChatReqRef.current = null
+        void window.api.ai.abort(prev).catch(() => {})
+      }
+
+      const prevHistory = chatHistoryRef.current
+      const truncatedHistory = prevHistory
+        .slice(-8)
+        .map((t) => ({ ...t, content: t.content.slice(0, 7500) }))
+      const nextHistory = [...prevHistory, { role: 'user' as const, content: q }]
+      chatHistoryRef.current = nextHistory
+      chatReplyRef.current = ''
+      chatReasoningRef.current = ''
+      setChatHistory(nextHistory)
+      if (!rawQuestion) setChatInput('')
+      setChatStreamingReply('')
+      setChatReasoning('')
+      setChatError(null)
+      setChatStatus('streaming')
+
+      const rollbackUserTurn = (): void => {
+        const current = chatHistoryRef.current
+        if (
+          current.length === nextHistory.length &&
+          current[current.length - 1]?.role === 'user' &&
+          current[current.length - 1]?.content === q
+        ) {
+          chatHistoryRef.current = prevHistory
+          setChatHistory(prevHistory)
+        }
+      }
+
+      const reqId = nextAiRequestId(`wt_chat_${setDetail.id}_${taskType}`)
+      activeChatReqRef.current = reqId
+
+      unsubChatRef.current = subscribeAiRequest(reqId, {
+        onChunk: (delta) => {
+          if (!mountedRef.current || activeChatReqRef.current !== reqId) return
+          chatReplyRef.current += delta
+          setChatStatus('streaming')
+          setChatStreamingReply(chatReplyRef.current)
+        },
+        onReasoningChunk: (delta) => {
+          if (!mountedRef.current || activeChatReqRef.current !== reqId) return
+          chatReasoningRef.current += delta
+          setChatStatus('streaming')
+          setChatReasoning(chatReasoningRef.current)
+        },
+        onDone: (payload) => {
+          if (activeChatReqRef.current !== reqId) return
+          activeChatReqRef.current = null
+          cleanupChatStream()
+          if (!mountedRef.current) return
+          if (payload.ok) {
+            setChatStatus('done')
+            const finalReply = chatReplyRef.current
+            const finalReasoning = chatReasoningRef.current
+            if (finalReply.trim()) {
+              const assistantIdx = chatHistoryRef.current.length
+              const updatedHistory = [
+                ...chatHistoryRef.current,
+                { role: 'assistant' as const, content: finalReply }
+              ]
+              chatHistoryRef.current = updatedHistory
+              setChatHistory(updatedHistory)
+              if (finalReasoning.trim()) {
+                setChatTurnReasonings((prev) => ({ ...prev, [assistantIdx]: finalReasoning }))
+              }
+            }
+            chatReplyRef.current = ''
+            chatReasoningRef.current = ''
+            setChatStreamingReply('')
+            setChatReasoning('')
+          } else {
+            rollbackUserTurn()
+            chatReplyRef.current = ''
+            chatReasoningRef.current = ''
+            setChatStreamingReply('')
+            setChatReasoning('')
+            setChatStatus('error')
+            setChatError(payload.error || '追问生成中断')
+          }
+        }
+      })
+
+      try {
+        await call(() =>
+          window.api.writingTranslation.aiCoach({
+            setKey: setDetail.id,
+            taskType,
+            mode: 'chat',
+            userText,
+            question: q,
+            history: truncatedHistory,
+            requestId: reqId
+          })
+        )
+      } catch (err) {
+        if (!mountedRef.current || activeChatReqRef.current !== reqId) return
+        activeChatReqRef.current = null
+        cleanupChatStream()
+        rollbackUserTurn()
+        setChatStatus('error')
+        setChatError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [setDetail.id, taskType, userText, cleanupChatStream]
+  )
+
   const lastTriggerSeqRef = useRef<number>(0)
   useEffect(() => {
     if (!externalTrigger || externalTrigger.seq === lastTriggerSeqRef.current) return
     lastTriggerSeqRef.current = externalTrigger.seq
+    onTriggerConsumedRef.current?.()
     if (externalTrigger.mode === 'chat') {
       if (externalTrigger.question?.trim()) {
         void sendChatQuestion(externalTrigger.question.trim())
@@ -293,21 +408,24 @@ export default function WtAiCoachPanel({
     void runCoachMode(externalTrigger.mode, {
       overrideSubmissionId: externalTrigger.submissionId
     })
-  }, [externalTrigger, runCoachMode])
+  }, [externalTrigger, runCoachMode, sendChatQuestion])
 
   const handleAbortCoach = async (): Promise<void> => {
     const id = activeCoachReqRef.current
     if (!id) return
     activeCoachReqRef.current = null
     cleanupCoachStream()
-    setStatus('done')
+    setStatus(contentRef.current.trim() ? 'done' : 'idle')
     await call(() => window.api.ai.abort(id)).catch(() => {})
   }
 
+  const displayContent = stripGradingMetaBlock(content, { streaming: status === 'streaming' })
+
   const handleCopy = (): void => {
-    if (!content) return
+    const cleanText = stripGradingMetaBlock(content, { streaming: false })
+    if (!cleanText.trim()) return
     void navigator.clipboard
-      ?.writeText(content)
+      ?.writeText(cleanText)
       .then(() => {
         setCopied(true)
         toast.success('已复制 AI 指导内容')
@@ -318,98 +436,6 @@ export default function WtAiCoachPanel({
         }, 1600)
       })
       .catch(() => {})
-  }
-
-  const sendChatQuestion = async (rawQuestion?: string): Promise<void> => {
-    const q = (rawQuestion ?? chatInput).trim()
-    if (!q || chatStatus === 'streaming') return
-
-    cleanupChatStream()
-    if (activeChatReqRef.current) {
-      const prev = activeChatReqRef.current
-      activeChatReqRef.current = null
-      void window.api.ai.abort(prev).catch(() => {})
-    }
-
-    const prevHistory = chatHistoryRef.current
-    const nextHistory = [...prevHistory, { role: 'user' as const, content: q }]
-    chatHistoryRef.current = nextHistory
-    chatReplyRef.current = ''
-    chatReasoningRef.current = ''
-    setChatHistory(nextHistory)
-    if (!rawQuestion) setChatInput('')
-    setChatStreamingReply('')
-    setChatReasoning('')
-    setChatError(null)
-    setChatStatus('streaming')
-
-    const reqId = `wt_chat_${setDetail.id}_${taskType}_${Date.now()}`
-    activeChatReqRef.current = reqId
-
-    unsubChatRef.current = subscribeAiRequest(reqId, {
-      onChunk: (delta) => {
-        if (!mountedRef.current || activeChatReqRef.current !== reqId) return
-        chatReplyRef.current += delta
-        setChatStatus('streaming')
-        setChatStreamingReply(chatReplyRef.current)
-      },
-      onReasoningChunk: (delta) => {
-        if (!mountedRef.current || activeChatReqRef.current !== reqId) return
-        chatReasoningRef.current += delta
-        setChatStatus('streaming')
-        setChatReasoning(chatReasoningRef.current)
-      },
-      onDone: (payload) => {
-        if (activeChatReqRef.current !== reqId) return
-        activeChatReqRef.current = null
-        cleanupChatStream()
-        if (!mountedRef.current) return
-        if (payload.ok) {
-          setChatStatus('done')
-          const finalReply = chatReplyRef.current
-          const finalReasoning = chatReasoningRef.current
-          if (finalReply.trim()) {
-            const assistantIdx = chatHistoryRef.current.length
-            const updatedHistory = [
-              ...chatHistoryRef.current,
-              { role: 'assistant' as const, content: finalReply }
-            ]
-            chatHistoryRef.current = updatedHistory
-            setChatHistory(updatedHistory)
-            if (finalReasoning.trim()) {
-              setChatTurnReasonings((prev) => ({ ...prev, [assistantIdx]: finalReasoning }))
-            }
-          }
-          chatReplyRef.current = ''
-          chatReasoningRef.current = ''
-          setChatStreamingReply('')
-          setChatReasoning('')
-        } else {
-          setChatStatus('error')
-          setChatError(payload.error || '追问生成中断')
-        }
-      }
-    })
-
-    try {
-      await call(() =>
-        window.api.writingTranslation.aiCoach({
-          setKey: setDetail.id,
-          taskType,
-          mode: 'chat',
-          userText,
-          question: q,
-          history: prevHistory,
-          requestId: reqId
-        })
-      )
-    } catch (err) {
-      if (!mountedRef.current || activeChatReqRef.current !== reqId) return
-      activeChatReqRef.current = null
-      cleanupChatStream()
-      setChatStatus('error')
-      setChatError(err instanceof Error ? err.message : String(err))
-    }
   }
 
   const handleAbortChat = async (): Promise<void> => {
@@ -441,8 +467,17 @@ export default function WtAiCoachPanel({
 
   const parsedScore =
     activeMode === 'grade'
-      ? (isHistoryPreview ? loadedGradeScore ?? parseScoreFromText(content) : parseScoreFromText(content))
+      ? (isHistoryPreview
+          ? loadedGradeScore ?? extractScoreFromGradingText(content)
+          : extractScoreFromGradingText(content))
       : null
+
+  const examLevelLabel =
+    setDetail.level === 'CET4' || setDetail.id.startsWith('cet4-')
+      ? '四级'
+      : setDetail.level === 'CET6' || setDetail.id.startsWith('cet6-')
+        ? '六级'
+        : '四六级'
 
   const modeTabs: { id: Exclude<WtAiCoachMode, 'chat'>; label: string; hint: string }[] = [
     {
@@ -498,7 +533,7 @@ export default function WtAiCoachPanel({
                 停止生成
               </Button>
             )}
-            {status === 'done' && content && (
+            {status === 'done' && displayContent.trim() && (
               <>
                 <Button
                   size="sm"
@@ -549,7 +584,7 @@ export default function WtAiCoachPanel({
 
         {status === 'idle' && (
           <div className="rounded-ctl border border-line bg-surface-sunken p-3 text-fine leading-relaxed text-ink-3">
-            点击上方按钮获取 AI 六级名师实时指导：
+            点击上方按钮获取 AI {examLevelLabel}名师实时指导：
             <strong className="text-ink-2">
               {taskType === 'writing' ? '「审题与提纲」' : '「破题三步指导」'}
             </strong>
@@ -582,12 +617,12 @@ export default function WtAiCoachPanel({
 
         <AiReasoningBlock
           reasoning={reasoning}
-          isThinking={status === 'streaming' && !content}
+          isThinking={status === 'streaming' && !displayContent}
         />
 
-        {content && (
+        {displayContent && (
           <div className="pt-1">
-            <MarkdownView text={content} className="max-w-none" />
+            <MarkdownView text={displayContent} className="max-w-none" />
           </div>
         )}
       </Surface>
@@ -604,6 +639,12 @@ export default function WtAiCoachPanel({
               size="xs"
               variant="ghost"
               onClick={() => {
+                cleanupChatStream()
+                if (activeChatReqRef.current) {
+                  const id = activeChatReqRef.current
+                  activeChatReqRef.current = null
+                  void window.api.ai.abort(id).catch(() => {})
+                }
                 chatHistoryRef.current = []
                 chatReplyRef.current = ''
                 chatReasoningRef.current = ''

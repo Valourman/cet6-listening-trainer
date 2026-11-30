@@ -15,6 +15,7 @@ import {
   stopLanUploadSession
 } from '../services/handwriting/lan-upload.service'
 import { guard, guardAsync, ipcFail } from '../utils/errors'
+import { parseOrFail } from './helpers'
 import type {
   WtAiCoachInput,
   WtAiCoachResult,
@@ -66,26 +67,15 @@ const aiCoachSchema = z.object({
     )
     .max(20)
     .optional(),
-  requestId: z.string().max(128).optional(),
+  requestId: z.string().trim().max(128).optional(),
   forceRefresh: z.boolean().optional()
 })
-
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
 
 const ocrImageSchema = z.object({
   imageDataUrl: z.string().min(32).max(15 * 1024 * 1024),
   taskType: z.enum(['writing', 'translation']).optional(),
   setKey: z.string().trim().max(32).optional(),
-  requestId: z.string().max(128).optional()
+  requestId: z.string().trim().max(128).optional()
 })
 
 const stopLanUploadSchema = z
@@ -137,48 +127,70 @@ export function registerWritingTranslationIpc(): void {
     })
   )
 
-  ipcMain.handle(IPC.WT_AI_COACH, async (event, raw: unknown): Promise<WtAiCoachResult> => {
-    const input = parseOrFail(aiCoachSchema, raw, 'AI 写作翻译指导参数不合法') as WtAiCoachInput
-    const reqId =
-      input.requestId || `wt_${input.setKey}_${input.taskType}_${input.mode}_${Date.now()}`
+  ipcMain.handle(IPC.WT_AI_COACH, async (event, raw: unknown): Promise<WtAiCoachResult> =>
+    guardAsync(async () => {
+      const input = parseOrFail(
+        aiCoachSchema,
+        raw,
+        'AI 写作翻译指导参数不合法'
+      ) as WtAiCoachInput
+      const reqId =
+        input.requestId || `wt_${input.setKey}_${input.taskType}_${input.mode}_${Date.now()}`
 
-    if (input.mode === 'outline' && !input.forceRefresh) {
-      const cached = guard(() => wtAiService.getCachedOutline(input.setKey, input.taskType), 'DB')
-      if (cached) {
+      try {
+        if (input.mode === 'outline' && !input.forceRefresh) {
+          const cached = guard(
+            () => wtAiService.getCachedOutline(input.setKey, input.taskType),
+            'DB'
+          )
+          if (cached) {
+            return {
+              requestId: reqId,
+              cached: true,
+              cachedContent: cached.content,
+              ...(cached.fallbackModel ? { fallbackModel: cached.fallbackModel } : {})
+            }
+          }
+        }
+
+        runIpcAiStream(event.sender, reqId, (push, signal) =>
+          wtAiService.runCoach(input, reqId, push, { signal })
+        )
+
         return {
           requestId: reqId,
-          cached: true,
-          cachedContent: cached
+          cached: false
         }
+      } catch (err) {
+        const failure = toAiFailure(err)
+        if (failure) throw failure
+        throw err
       }
-    }
+    }, 'UNKNOWN')
+  )
 
-    runIpcAiStream(event.sender, reqId, (push) => wtAiService.runCoach(input, reqId, push))
-
-    return {
-      requestId: reqId,
-      cached: false
-    }
-  })
-
-  ipcMain.handle(IPC.WT_OCR_IMAGE, async (_e, raw: unknown): Promise<WtOcrImageResult> => {
-    const input = parseOrFail(ocrImageSchema, raw, '手写识图参数不合法') as WtOcrImageInput
-    try {
-      return await recognizeHandwritingImage(input)
-    } catch (err) {
-      const failure = toAiFailure(err)
-      if (failure) throw failure
-      throw err
-    }
-  })
+  ipcMain.handle(IPC.WT_OCR_IMAGE, async (_e, raw: unknown): Promise<WtOcrImageResult> =>
+    guardAsync(async () => {
+      const input = parseOrFail(ocrImageSchema, raw, '手写识图参数不合法') as WtOcrImageInput
+      try {
+        return await recognizeHandwritingImage(input)
+      } catch (err) {
+        const failure = toAiFailure(err)
+        if (failure) throw failure
+        throw err
+      }
+    }, 'UNKNOWN')
+  )
 
   ipcMain.handle(IPC.WT_START_LAN_UPLOAD, (event): Promise<WtLanUploadSession> =>
-    guardAsync(() =>
-      startLanUploadSession((payload: WtLanImagePayload) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, payload)
-        }
-      })
+    guardAsync(
+      () =>
+        startLanUploadSession((payload: WtLanImagePayload) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC_EVENTS.WT_LAN_IMAGE_RECEIVED, payload)
+          }
+        }),
+      'UNKNOWN'
     )
   )
 
@@ -186,6 +198,6 @@ export function registerWritingTranslationIpc(): void {
     guard(() => {
       const parsed = parseOrFail(stopLanUploadSchema, raw, '停止局域网传图参数不合法')
       stopLanUploadSession(parsed?.sessionId)
-    })
+    }, 'UNKNOWN')
   )
 }

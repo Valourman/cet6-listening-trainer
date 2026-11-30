@@ -24,6 +24,10 @@ import ReadingWorkspace from '../components/reading/ReadingWorkspace'
 interface ReadingLibraryPageProps {
   onOpenSettings?: () => void
   onWorkspaceActiveChange?: (active: boolean) => void
+  onMockLockedChange?: (locked: boolean) => void
+  onGoWrongBook?: () => void
+  initialPaperId?: number | null
+  onConsumeInitialPaperId?: () => void
 }
 
 type LevelFilter = 'all' | 'CET4' | 'CET6'
@@ -43,7 +47,11 @@ const STATUS_FILTERS: SegmentedOption<StatusFilter>[] = [
 
 export default function ReadingLibraryPage({
   onOpenSettings,
-  onWorkspaceActiveChange
+  onWorkspaceActiveChange,
+  onMockLockedChange,
+  onGoWrongBook,
+  initialPaperId = null,
+  onConsumeInitialPaperId
 }: ReadingLibraryPageProps): React.JSX.Element {
   const [papers, setPapers] = useState<ReadingPaperSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -58,6 +66,11 @@ export default function ReadingLibraryPage({
     mode: 'mock' | 'practice'
     attemptId?: number
   } | null>(null)
+  const [submittedSessionKey, setSubmittedSessionKey] = useState<string | null>(null)
+
+  const activeSessionKey = activeSession
+    ? `${activeSession.paperId}-${activeSession.scope}-${activeSession.mode}-${activeSession.attemptId ?? 'new'}`
+    : null
 
   const loadPapers = useCallback(async () => {
     setError(null)
@@ -74,9 +87,29 @@ export default function ReadingLibraryPage({
   }, [loadPapers])
 
   useEffect(() => {
+    if (initialPaperId !== null && initialPaperId > 0) {
+      setSubmittedSessionKey(null)
+      setActiveSession({ paperId: initialPaperId, scope: 'full', mode: 'practice' })
+      onConsumeInitialPaperId?.()
+    }
+  }, [initialPaperId, onConsumeInitialPaperId])
+
+  useEffect(() => {
     onWorkspaceActiveChange?.(Boolean(activeSession))
     return () => onWorkspaceActiveChange?.(false)
   }, [activeSession, onWorkspaceActiveChange])
+
+  const isMockLocked = Boolean(
+    activeSession &&
+    activeSession.mode === 'mock' &&
+    activeSession.attemptId === undefined &&
+    submittedSessionKey !== activeSessionKey
+  )
+
+  useEffect(() => {
+    onMockLockedChange?.(isMockLocked)
+    return () => onMockLockedChange?.(false)
+  }, [isMockLocked, onMockLockedChange])
 
   const years = useMemo(() => {
     if (!papers) return []
@@ -104,18 +137,31 @@ export default function ReadingLibraryPage({
     })
   }, [papers, levelFilter, statusFilter, yearFilter, searchQuery])
 
-  if (activeSession) {
+  const handleSubmittedChange = useCallback(
+    (submitted: boolean) => {
+      setSubmittedSessionKey(submitted ? activeSessionKey : null)
+    },
+    [activeSessionKey]
+  )
+
+  if (activeSession && activeSessionKey) {
     return (
       <ReadingWorkspace
+        key={activeSessionKey}
         paperId={activeSession.paperId}
         scope={activeSession.scope}
         mode={activeSession.mode}
         initialAttemptId={activeSession.attemptId}
+        onSubmittedChange={handleSubmittedChange}
         onOpenSettings={onOpenSettings}
+        onGoWrongBook={onGoWrongBook}
         onBack={() => {
           runViewTransition({
             kind: 'pop',
-            update: () => setActiveSession(null)
+            update: () => {
+              setSubmittedSessionKey(null)
+              setActiveSession(null)
+            }
           })
           void loadPapers()
         }}
@@ -131,7 +177,10 @@ export default function ReadingLibraryPage({
   ): void => {
     runViewTransition({
       kind: 'push',
-      update: () => setActiveSession({ paperId, scope, mode, attemptId })
+      update: () => {
+        setSubmittedSessionKey(null)
+        setActiveSession({ paperId, scope, mode, attemptId })
+      }
     })
   }
 

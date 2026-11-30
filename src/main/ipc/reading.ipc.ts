@@ -3,8 +3,9 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { readingRepo } from '../db/repositories/reading.repository'
 import { readingAiService } from '../services/agent/reading-ai.service'
-import { runIpcAiStream } from '../services/agent/agent-runtime'
-import { guard, ipcFail } from '../utils/errors'
+import { runIpcAiStream, toAiFailure } from '../services/agent/agent-runtime'
+import { guard, guardAsync } from '../utils/errors'
+import { parseOrFail } from './helpers'
 import type {
   ReadingAiExplainInput,
   ReadingAiExplainResult,
@@ -34,7 +35,7 @@ const submitSchema = z.object({
   scope: z.enum(['full', 'A', 'B', 'C1', 'C2']),
   mode: z.enum(['mock', 'practice']),
   durationMs: z.number().finite().min(0).max(86_400_000),
-  startedAt: z.string().optional(),
+  startedAt: z.string().max(64).optional(),
   answers: z
     .array(
       z.object({
@@ -55,20 +56,10 @@ const aiExplainSchema = z.object({
   questionId: z.number().int().positive().optional(),
   mode: z.enum(['question', 'long_sentence', 'cloze_grammar']),
   selectedText: z.string().max(4000).optional(),
-  requestId: z.string().max(128).optional(),
+  selectedLabel: z.string().trim().max(8).nullable().optional(),
+  requestId: z.string().trim().max(128).optional(),
   forceRefresh: z.boolean().optional()
 })
-
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
 
 export function registerReadingIpc(): void {
   ipcMain.handle(IPC.READING_LIST_PAPERS, (_e, raw?: unknown): ReadingPaperSummary[] =>
@@ -99,19 +90,40 @@ export function registerReadingIpc(): void {
     })
   )
 
-  ipcMain.handle(IPC.READING_AI_EXPLAIN, async (event, raw: unknown): Promise<ReadingAiExplainResult> => {
-    const input = parseOrFail(aiExplainSchema, raw, '阅读 AI 解析参数不合法') as ReadingAiExplainInput
-    const reqId = input.requestId || `read_${input.paperId}_${input.mode}_${Date.now()}`
+  ipcMain.handle(
+    IPC.READING_AI_EXPLAIN,
+    async (event, raw: unknown): Promise<ReadingAiExplainResult> =>
+      guardAsync(async () => {
+        const input = parseOrFail(
+          aiExplainSchema,
+          raw,
+          '阅读 AI 解析参数不合法'
+        ) as ReadingAiExplainInput
+        const reqId = input.requestId || `read_${input.paperId}_${input.mode}_${Date.now()}`
 
-    if (!input.forceRefresh) {
-      const cached = guard(() => readingAiService.getCached(input), 'DB')
-      if (cached) {
-        return { requestId: reqId, cached: true, cachedContent: cached }
-      }
-    }
+        try {
+          if (!input.forceRefresh) {
+            const cached = guard(() => readingAiService.getCached(input), 'DB')
+            if (cached) {
+              return {
+                requestId: reqId,
+                cached: true,
+                cachedContent: cached.content,
+                ...(cached.fallbackModel ? { fallbackModel: cached.fallbackModel } : {})
+              }
+            }
+          }
 
-    runIpcAiStream(event.sender, reqId, (push) => readingAiService.runExplain(input, reqId, push))
+          runIpcAiStream(event.sender, reqId, (push, signal) =>
+            readingAiService.runExplain(input, reqId, push, signal)
+          )
 
-    return { requestId: reqId, cached: false }
-  })
+          return { requestId: reqId, cached: false }
+        } catch (err) {
+          const failure = toAiFailure(err)
+          if (failure) throw failure
+          throw err
+        }
+      }, 'UNKNOWN')
+  )
 }

@@ -91,8 +91,10 @@ export interface PeaksPayload {
 
 export interface AudioAssetInfo {
   id: number
-  /** 绝对路径，渲染进程直接交给 wavesurfer */
-  absolutePath: string
+  /** 协议音频 URL（cet6-audio://...），由主进程服务层统一装配；文件未就位时为 null */
+  audioUrl: string | null
+  /** 脱敏文件名（仅用于报错展示，不包含宿主机绝对路径） */
+  fileName?: string | null
   durationMs: number
   /** 波形峰值缓存；为 null 时渲染进程需自行解码（27 分钟音频约 6–8 秒） */
   peaks: PeaksPayload | null
@@ -238,6 +240,14 @@ export interface VocabItem {
   createdAt: string
 }
 
+export interface VocabLookupWordbookHit {
+  bookId: WordbookId
+  title: string
+  status: WordbookStatus | 'new'
+  srsReps: number
+  srsIntervalDays: number
+}
+
 export interface VocabLookupResult {
   found: boolean
   word: string
@@ -245,6 +255,10 @@ export interface VocabLookupResult {
   definition?: string | null
   level?: VocabLevel | null
   matchedFrom?: string | null
+  /** 该词在个人生词本中的熟练度（已在生词本时才有） */
+  personal?: { mastered: boolean; srsReps: number; srsIntervalDays: number } | null
+  /** 该词命中的考纲词书与进度（词书与生词本双向互通） */
+  wordbooks?: VocabLookupWordbookHit[]
 }
 
 export interface OptionScanWord {
@@ -282,6 +296,7 @@ export interface VocabReviewInput {
   id: number
   /** SM-2 评分: 0 (黑屏/完全遗忘) 到 5 (秒答/完美记忆) */
   rating: number
+  durationMs?: number
 }
 
 export interface VocabQuery {
@@ -495,6 +510,8 @@ export interface ReadingAiExplainInput {
   questionId?: number
   mode: ReadingAiMode
   selectedText?: string
+  /** 考生实际选择（或误选）的选项，注入 Prompt 做针对性干扰项排雷 */
+  selectedLabel?: string | null
   requestId?: string
   forceRefresh?: boolean
 }
@@ -503,6 +520,8 @@ export interface ReadingAiExplainResult {
   requestId: string
   cached: boolean
   cachedContent?: string
+  /** 当未命中当前模型缓存但复用其他模型缓存时返回来源模型名 */
+  fallbackModel?: string
 }
 
 // ---- 710 分全真整卷模考 ----
@@ -765,6 +784,8 @@ export interface WtStatsSummary {
   avgWritingWords: number | null
   avgTranslationWords: number | null
   distinctSets: number
+  reviewTotal?: number
+  reviewMastered?: number
   scoreTrend: WtScoreTrendPoint[]
 }
 
@@ -786,6 +807,8 @@ export interface ReadingStatsSummary {
   overallAccuracy: number
   practicedPapers: number
   totalPapers: number
+  wrongTotal?: number
+  wrongMastered?: number
   passageTypeAccuracy: { type: ReadingPassageType; accuracy: number; total: number }[]
   accuracyTrend: ReadingTrendPoint[]
 }
@@ -946,12 +969,14 @@ export interface AiPublicConfig {
   baseUrl: string
   hasKey: boolean
   maskedKey: string
+  keyStorageMode?: 'safeStorage' | 'fallback_base64' | 'none'
   model: string
   temperature: number
   visionModel?: string
   visionBaseUrl?: string
   hasVisionKey?: boolean
   maskedVisionKey?: string
+  visionKeyStorageMode?: 'safeStorage' | 'fallback_base64' | 'none'
 }
 
 export interface AiConfigInput {
@@ -980,6 +1005,16 @@ export interface AiExplainResult {
   requestId: string
   cached: boolean
   cachedContent?: string
+  /** 当未命中当前模型缓存但复用其他模型缓存时返回来源模型名 */
+  fallbackModel?: string
+}
+
+export interface AiExplainQuestionInput {
+  questionId: number
+  requestId?: string
+  forceRefresh?: boolean
+  /** 考生实际选择（或误选）的选项（如 'A'），用于针对性干扰项剖析 */
+  selectedLabel?: string | null
 }
 
 export interface AiAnalyzeTranscriptInput {
@@ -1310,4 +1345,57 @@ export interface WtLanImagePayload {
   fileName: string
   byteSize: number
   receivedAt: string
+}
+
+// ---- 数据备份、恢复与导出 ----
+
+export interface DataExportResult {
+  canceled: boolean
+  filePath?: string
+  count?: number
+  sizeBytes?: number
+}
+
+export interface DataBackupImportResult {
+  canceled: boolean
+  restored: boolean
+  filePath?: string
+  requiresReenterApiKey: boolean
+}
+
+// ---- AI 缓存与用量 ----
+
+export interface AiCacheStats {
+  count: number
+  byteSize: number
+  oldestCreatedAt: string | null
+}
+
+/** 710 模考主观题 AI 批改阶段进度 */
+export interface MockGradeProgress {
+  sessionId: string
+  stage: 'starting' | 'writing' | 'translation' | 'scoring'
+  label: string
+}
+
+// ---- 自动更新 ----
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'up-to-date'
+  | 'unsupported'
+  | 'error'
+
+export interface UpdateStatus {
+  phase: UpdatePhase
+  currentVersion: string
+  availableVersion?: string
+  percent?: number
+  transferred?: number
+  total?: number
+  message?: string
 }

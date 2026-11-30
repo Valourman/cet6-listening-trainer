@@ -1,7 +1,7 @@
-import { join } from 'node:path'
-import { existsSync, readFileSync } from 'node:fs'
-import { app } from 'electron'
+import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { VocabLevel, VocabLookupResult } from '../../../shared/types/domain'
+import { resolveBundledResource } from '../../utils/paths'
 
 export type DictEntryTuple = [phonetic: string, translation: string, level: VocabLevel]
 
@@ -12,49 +12,15 @@ export interface CoreDictData {
 }
 
 let dictCache: CoreDictData | null = null
-
-function resolveResourceCandidates(filename: string): string[] {
-  const candidates: string[] = []
-  let isPackaged = false
-  try {
-    isPackaged = Boolean(app?.isPackaged)
-  } catch {
-    isPackaged = false
-  }
-
-  if (isPackaged) {
-    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-      // 打包后 extraResources 落在 process.resourcesPath/resources 下，优先于 cwd 避免误读开发机资源
-      candidates.push(join(process.resourcesPath, 'resources', filename))
-    }
-    return candidates
-  }
-
-  try {
-    if (app?.getAppPath) {
-      candidates.push(join(app.getAppPath(), 'resources', filename))
-    }
-  } catch {
-    // 非 Electron 环境跳过
-  }
-  candidates.push(join(process.cwd(), 'resources', filename))
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    candidates.push(join(process.resourcesPath, 'resources', filename))
-  }
-  candidates.push(
-    join(__dirname, '../../../../resources', filename),
-    join(__dirname, '../../../resources', filename)
-  )
-  return candidates
-}
+let warmupInFlight: Promise<void> | null = null
 
 export function getDictData(): CoreDictData {
   if (dictCache) return dictCache
 
-  for (const p of resolveResourceCandidates('dict-core.json')) {
-    if (!existsSync(p)) continue
+  const corePath = resolveBundledResource('dict-core.json')
+  if (corePath) {
     try {
-      const raw = readFileSync(p, 'utf-8')
+      const raw = readFileSync(corePath, 'utf-8')
       const parsed = JSON.parse(raw) as Partial<CoreDictData>
       if (parsed && typeof parsed.entries === 'object' && parsed.entries !== null) {
         dictCache = {
@@ -65,15 +31,15 @@ export function getDictData(): CoreDictData {
         return dictCache
       }
     } catch {
-      // 读取失败继续尝试下一个候选路径
+      // 读取失败尝试降级词库
     }
   }
 
   // 降级回退：仅当 dict-core.json 不存在时读取旧版 dict-cet6.json
-  for (const p of resolveResourceCandidates('dict-cet6.json')) {
-    if (!existsSync(p)) continue
+  const legacyPath = resolveBundledResource('dict-cet6.json')
+  if (legacyPath) {
     try {
-      const raw = readFileSync(p, 'utf-8')
+      const raw = readFileSync(legacyPath, 'utf-8')
       const legacy = JSON.parse(raw) as Record<string, string>
       const entries: Record<string, DictEntryTuple> = {}
       for (const [k, def] of Object.entries(legacy)) {
@@ -88,8 +54,36 @@ export function getDictData(): CoreDictData {
     }
   }
 
-  dictCache = { v: 0, entries: {}, lemmas: {} }
-  return dictCache
+  // 降级返回空词典，但不永久写入 dictCache，允许后续读取重试
+  return { v: 0, entries: {}, lemmas: {} }
+}
+
+/** 异步后台预热词典缓存（用于主窗口 ready-to-show 后消除首次查词同步读盘延迟） */
+export async function warmupDictCache(): Promise<void> {
+  if (dictCache) return
+  if (warmupInFlight) return warmupInFlight
+  const corePath = resolveBundledResource('dict-core.json')
+  if (!corePath) return
+  warmupInFlight = (async () => {
+    try {
+      const raw = await readFile(corePath, 'utf-8')
+      if (dictCache) return
+      const parsed = JSON.parse(raw) as Partial<CoreDictData>
+      if (dictCache) return
+      if (parsed && typeof parsed.entries === 'object' && parsed.entries !== null) {
+        dictCache = {
+          v: typeof parsed.v === 'number' ? parsed.v : 2,
+          entries: parsed.entries,
+          lemmas: parsed.lemmas ?? {}
+        }
+      }
+    } catch {
+      // 忽略异常，回退由同步路径处理
+    } finally {
+      warmupInFlight = null
+    }
+  })()
+  return warmupInFlight
 }
 
 /** 常见屈折变化还原候选词列表（仅用于精确词头与 lemmas 表均未命中时的规则兜底） */

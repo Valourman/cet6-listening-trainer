@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import type { EChartsOption } from 'echarts'
+import type { EChartsOption } from '../lib/echarts-setup'
 import type { StatsOverview, StatsRange } from '@shared/types/domain'
 import { call, IpcError, toIpcError } from '../lib/ipc'
 import { useThemeScopeVersion } from '../lib/css-color'
-import { PageHeader, PageLoadingState } from '../components/layout'
+import { PageErrorState, PageHeader, PageLoadingState } from '../components/layout'
 import {
   Badge,
   Button,
@@ -271,7 +271,10 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
   }, [range, effectiveMode, load])
 
   const themeVersion = useThemeScopeVersion()
-  const palette = useMemo(() => chartPalette(), [themeVersion])
+  const palette = useMemo(() => {
+    void themeVersion
+    return chartPalette()
+  }, [themeVersion])
 
   const insights = useMemo(() => (data ? buildStatsInsights(data) : null), [data])
 
@@ -282,34 +285,47 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
   const vocab = data?.vocab
   const mock = data?.mockExam
 
-  // ---- 所有 ECharts option（按数据是否存在懒计算） ----
+  // ---- 按当前 Tab 懒计算 ECharts option，避免单点切换重算全部 14 张图 ----
+  const overviewActivityOption = useMemo(() => {
+    if (activeTab !== 'overview' || !overall) return null
+    return overallDailyActivityOption(overall, activityMetric, palette, reduceMotion)
+  }, [activeTab, overall, activityMetric, palette, reduceMotion])
+
   const chartOptions = useMemo(() => {
     if (!data) return null
     return {
-      // 全科总览
-      radar: overall ? radarOption(overall, palette, reduceMotion) : null,
-      overallActivity: overall
-        ? overallDailyActivityOption(overall, activityMetric, palette, reduceMotion)
-        : null,
-      subjectDist: overall ? subjectDistributionOption(overall, palette, reduceMotion) : null,
-      mockTrend: mock ? mockScoreTrendOption(mock, palette, reduceMotion) : null,
+      // 全科总览（overallActivity 已单独 memo，切换 activityMetric 不重算以下图表）
+      radar:
+        activeTab === 'overview' && overall ? radarOption(overall, palette, reduceMotion) : null,
+      overallActivity: overviewActivityOption,
+      subjectDist:
+        activeTab === 'overview' && overall
+          ? subjectDistributionOption(overall, palette, reduceMotion)
+          : null,
+      mockTrend:
+        (activeTab === 'overview' || activeTab === 'mock') && mock
+          ? mockScoreTrendOption(mock, palette, reduceMotion)
+          : null,
       // 听力
-      trend: trendOption(data, palette, reduceMotion),
-      section: sectionOption(data, palette, reduceMotion),
-      type: typeOption(data, palette, reduceMotion),
-      activity: activityOption(data, palette, reduceMotion),
+      trend: activeTab === 'listening' ? trendOption(data, palette, reduceMotion) : null,
+      section: activeTab === 'listening' ? sectionOption(data, palette, reduceMotion) : null,
+      type: activeTab === 'listening' ? typeOption(data, palette, reduceMotion) : null,
+      activity: activeTab === 'listening' ? activityOption(data, palette, reduceMotion) : null,
       // 阅读
-      readingTrend: reading ? readingTrendOption(reading, palette, reduceMotion) : null,
-      readingSection: reading ? readingSectionOption(reading, palette, reduceMotion) : null,
+      readingTrend:
+        activeTab === 'reading' && reading ? readingTrendOption(reading, palette, reduceMotion) : null,
+      readingSection:
+        activeTab === 'reading' && reading ? readingSectionOption(reading, palette, reduceMotion) : null,
       // 写译
-      wtScore: wt ? wtScoreTrendOption(wt, palette, reduceMotion) : null,
-      wtWords: wt ? wtWordsOption(wt, palette, reduceMotion) : null,
+      wtScore: activeTab === 'wt' && wt ? wtScoreTrendOption(wt, palette, reduceMotion) : null,
+      wtWords: activeTab === 'wt' && wt ? wtWordsOption(wt, palette, reduceMotion) : null,
       // 词汇
-      vocabDaily: vocab ? vocabDailyOption(vocab, palette, reduceMotion) : null,
+      vocabDaily: activeTab === 'vocab' && vocab ? vocabDailyOption(vocab, palette, reduceMotion) : null,
       // 模考四维
-      mockDimension: mock ? mockDimensionCompareOption(mock, palette, reduceMotion) : null
+      mockDimension:
+        activeTab === 'mock' && mock ? mockDimensionCompareOption(mock, palette, reduceMotion) : null
     }
-  }, [data, overall, mock, reading, wt, vocab, activityMetric, palette, reduceMotion])
+  }, [activeTab, data, overall, mock, reading, wt, vocab, overviewActivityOption, palette, reduceMotion])
 
   const tabItems = useMemo<TabItem<StatsViewTab>[]>(() => {
     const lCnt = data?.totalAttempts ?? 0
@@ -329,6 +345,23 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
 
   if (loading) {
     return <PageLoadingState title="正在读取全科统计数据…" />
+  }
+
+  if (error && !data) {
+    return (
+      <div>
+        <PageHeader
+          eyebrow="Analytics"
+          title="学习统计"
+          description="全科进度、四维能力与历次趋势"
+        />
+        <PageErrorState
+          title="统计数据加载失败"
+          message={error.message}
+          onRetry={() => void load(range, effectiveMode)}
+        />
+      </div>
+    )
   }
 
   const maxTag = data ? Math.max(1, ...data.wrongByTag.map((t) => t.count)) : 1
@@ -853,9 +886,11 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
                     value={`${reading.practicedPapers} / ${reading.totalPapers}`}
                     suffix="套"
                     subtext={
-                      reading.totalPapers > 0
-                        ? `覆盖率 ${Math.round((reading.practicedPapers / reading.totalPapers) * 100)}%`
-                        : '已刷真题套数'
+                      reading.wrongTotal && reading.wrongTotal > 0
+                        ? `覆盖率 ${reading.totalPapers > 0 ? Math.round((reading.practicedPapers / reading.totalPapers) * 100) : 0}% · 错题已消化 ${reading.wrongMastered ?? 0}/${reading.wrongTotal}`
+                        : reading.totalPapers > 0
+                          ? `覆盖率 ${Math.round((reading.practicedPapers / reading.totalPapers) * 100)}%`
+                          : '已刷真题套数'
                     }
                     staggerIndex={3}
                   />
@@ -941,7 +976,7 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
                     label="平均词数与覆盖"
                     value={wt.avgWritingWords !== null ? wt.avgWritingWords : '—'}
                     suffix="词(写)"
-                    subtext={`翻译均 ${wt.avgTranslationWords ?? '—'} 词 · 覆盖 ${wt.distinctSets} 套 · ${studyTime(wt.totalStudyMs)}`}
+                    subtext={`翻译均 ${wt.avgTranslationWords ?? '—'} 词 · 覆盖 ${wt.distinctSets} 套${wt.reviewTotal ? ` · 复盘 ${wt.reviewMastered ?? 0}/${wt.reviewTotal}` : ''} · ${studyTime(wt.totalStudyMs)}`}
                     staggerIndex={3}
                   />
                 </div>

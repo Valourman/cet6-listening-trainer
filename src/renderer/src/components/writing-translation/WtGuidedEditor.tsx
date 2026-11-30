@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { WtSetDetail, WtTaskType } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
 import { useSettingsStore } from '../../stores/settings.store'
@@ -15,6 +15,10 @@ import {
   Textarea
 } from '../ui'
 
+export interface WtGuidedEditorHandle {
+  insertSnippet: (snippet: string) => void
+}
+
 interface WtGuidedEditorProps {
   setDetail: WtSetDetail
   taskType: WtTaskType
@@ -23,6 +27,7 @@ interface WtGuidedEditorProps {
   isCet4: boolean
   onDraftChange: (nextDraft: string) => void
   onAskAi: (question: string) => void
+  ref?: Ref<WtGuidedEditorHandle>
 }
 
 function countWords(text: string): number {
@@ -83,34 +88,87 @@ export default function WtGuidedEditor({
   syncRevision,
   isCet4,
   onDraftChange,
-  onAskAi
+  onAskAi,
+  ref
 }: WtGuidedEditorProps): React.JSX.Element {
   const clickWordLookup = useSettingsStore((s) => s.clickWordLookup)
 
   // ---- 写作：三段引导模式 ----
   const [paras, setParas] = useState<[string, string, string]>(() => splitParagraphs(draft))
+  const [activeParaIdx, setActiveParaIdx] = useState<0 | 1 | 2>(0)
   const [openGuides, setOpenGuides] = useState<Record<number, boolean>>({ 0: true })
 
   // ---- 翻译：逐句精练模式 ----
   const units = setDetail.translation.units
+  const unitsLen = units.length
   const [sentIdx, setSentIdx] = useState(0)
   const [sentDrafts, setSentDrafts] = useState<string[]>(() =>
-    splitTranslationSentences(draft, units.length)
+    splitTranslationSentences(draft, unitsLen)
   )
   const [showSkeleton, setShowSkeleton] = useState(false)
   const [showGrammar, setShowGrammar] = useState(false)
   const [showRefEn, setShowRefEn] = useState(false)
 
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const taskTypeRef = useRef(taskType)
+  taskTypeRef.current = taskType
+  const onDraftChangeRef = useRef(onDraftChange)
+  onDraftChangeRef.current = onDraftChange
+  const parasRef = useRef<[string, string, string]>(paras)
+  const activeParaIdxRef = useRef<0 | 1 | 2>(activeParaIdx)
+  const sentIdxRef = useRef(sentIdx)
+  const sentDraftsRef = useRef<string[]>(sentDrafts)
+
   // 切换套卷、题型或外部加载草稿时重新拆分初始化
   useEffect(() => {
-    setParas(splitParagraphs(draft))
-    setSentDrafts(splitTranslationSentences(draft, setDetail.translation.units.length))
+    const nextParas = splitParagraphs(draftRef.current)
+    const nextSentDrafts = splitTranslationSentences(draftRef.current, unitsLen)
+    parasRef.current = nextParas
+    sentDraftsRef.current = nextSentDrafts
+    activeParaIdxRef.current = 0
+    sentIdxRef.current = 0
+    setParas(nextParas)
+    setActiveParaIdx(0)
+    setSentDrafts(nextSentDrafts)
     setSentIdx(0)
     setShowSkeleton(false)
     setShowGrammar(false)
     setShowRefEn(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setDetail.id, taskType, syncRevision])
+  }, [setDetail.id, taskType, syncRevision, unitsLen])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertSnippet: (snippet: string) => {
+        const appendSnippet = (prev: string): string => {
+          if (!prev) return `${snippet} `
+          const spacer = /[\s\n]$/.test(prev) ? '' : ' '
+          return `${prev}${spacer}${snippet} `
+        }
+        if (taskTypeRef.current === 'writing') {
+          const idx = activeParaIdxRef.current
+          const next: [string, string, string] = [...parasRef.current] as [string, string, string]
+          next[idx] = appendSnippet(next[idx])
+          parasRef.current = next
+          setParas(next)
+          const assembled = next.map((p) => p.trim()).filter(Boolean).join('\n\n')
+          onDraftChangeRef.current(assembled)
+        } else {
+          const idx = sentIdxRef.current
+          const next = [...sentDraftsRef.current]
+          if (idx >= 0 && idx < next.length) {
+            next[idx] = appendSnippet(next[idx] ?? '')
+            sentDraftsRef.current = next
+            setSentDrafts(next)
+            const assembled = next.map((s) => s.trim()).filter(Boolean).join(' ')
+            onDraftChangeRef.current(assembled)
+          }
+        }
+      }
+    }),
+    []
+  )
 
   const activeUnit = units[sentIdx] ?? units[0]
   const filledSentencesCount = useMemo(
@@ -119,9 +177,12 @@ export default function WtGuidedEditor({
   )
 
   const handleParaChange = (idx: 0 | 1 | 2, val: string): void => {
-    const next: [string, string, string] = [...paras] as [string, string, string]
+    const next: [string, string, string] = [...parasRef.current] as [string, string, string]
     next[idx] = val
+    parasRef.current = next
+    activeParaIdxRef.current = idx
     setParas(next)
+    setActiveParaIdx(idx)
     const assembled = next.map((p) => p.trim()).filter(Boolean).join('\n\n')
     onDraftChange(assembled)
   }
@@ -129,22 +190,25 @@ export default function WtGuidedEditor({
   const handleInsertOpeningToPara1 = (): void => {
     const opening = setDetail.writing.openingSentence.trim()
     if (!opening) return
-    const p1 = paras[0].trim()
+    const p1 = parasRef.current[0].trim()
     if (p1.startsWith(opening)) return
     const nextP1 = p1 ? `${opening} ${p1}` : `${opening} `
     handleParaChange(0, nextP1)
   }
 
   const handleSentenceChange = (idx: number, val: string): void => {
-    const next = [...sentDrafts]
+    const next = [...sentDraftsRef.current]
     next[idx] = val
+    sentDraftsRef.current = next
     setSentDrafts(next)
     const assembled = next.map((s) => s.trim()).filter(Boolean).join(' ')
     onDraftChange(assembled)
   }
 
   const goSentence = (idx: number): void => {
-    setSentIdx(Math.max(0, Math.min(units.length - 1, idx)))
+    const clamped = Math.max(0, Math.min(units.length - 1, idx))
+    sentIdxRef.current = clamped
+    setSentIdx(clamped)
     setShowSkeleton(false)
     setShowGrammar(false)
     setShowRefEn(false)
@@ -160,11 +224,17 @@ export default function WtGuidedEditor({
           const wc = countWords(text)
           const guideText = guides[i]
           const guideOpen = Boolean(openGuides[i])
+          const isActivePara = activeParaIdx === i
 
           return (
             <div
               key={meta.label}
-              className="space-y-2 rounded-ctl border border-line bg-surface-sunken/70 p-3"
+              className={cn(
+                'space-y-2 rounded-ctl border p-3 transition-colors',
+                isActivePara
+                  ? 'border-accent/45 bg-surface-sunken/85'
+                  : 'border-line bg-surface-sunken/70'
+              )}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -215,6 +285,10 @@ export default function WtGuidedEditor({
               <Textarea
                 aria-label={`${meta.label} 输入框`}
                 value={text}
+                onFocus={() => {
+                  activeParaIdxRef.current = i
+                  setActiveParaIdx(i)
+                }}
                 onChange={(e) => handleParaChange(i, e.target.value)}
                 rows={i === 1 ? 5 : 3}
                 placeholder={`在此撰写${meta.label}，写完会自动合并为完整作文…`}

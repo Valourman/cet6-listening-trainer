@@ -218,6 +218,7 @@ export default function QuestionCard({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
+                      e.stopPropagation()
                       if (label) onSelect(label)
                     }
                   }}

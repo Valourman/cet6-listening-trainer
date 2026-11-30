@@ -93,12 +93,21 @@ export default function VocabSessionPlayer({
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [addedToPersonal, setAddedToPersonal] = useState<Record<string, boolean>>({})
-  const [stats, setStats] = useState({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
+  const [stats, setStats] = useState({
+    reviewed: 0,
+    masteredOrCorrect: 0,
+    requeued: 0,
+    autoAddedWrong: 0
+  })
 
   const cardStartedAtRef = useRef<number>(Date.now())
   const choiceTimerRef = useRef<number | null>(null)
   const lastAutoSpokenKeyRef = useRef<string>('')
   const lastCardKeyRef = useRef<string>('')
+  const addedToPersonalRef = useRef<Set<string>>(new Set())
+  const addingToPersonalRef = useRef<Set<string>>(new Set())
+  const sessionSeqRef = useRef(0)
+  const mountedRef = useRef(true)
 
   const clearChoiceTimer = useCallback(() => {
     if (choiceTimerRef.current !== null) {
@@ -108,8 +117,11 @@ export default function VocabSessionPlayer({
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     warmupUSVoices()
     return () => {
+      mountedRef.current = false
+      sessionSeqRef.current += 1
       clearChoiceTimer()
       stopPronunciation()
       lastAutoSpokenKeyRef.current = ''
@@ -118,29 +130,35 @@ export default function VocabSessionPlayer({
   }, [clearChoiceTimer])
 
   useEffect(() => {
+    sessionSeqRef.current += 1
     clearChoiceTimer()
     stopPronunciation()
     lastAutoSpokenKeyRef.current = ''
     lastCardKeyRef.current = ''
+    addedToPersonalRef.current.clear()
+    addingToPersonalRef.current.clear()
+    setAddedToPersonal({})
     setActiveSession(initialSession)
     setQueue(initialSession.queue)
     setIndex(0)
     setIsFlipped(false)
     setSelectedChoice(null)
     setSubmitting(false)
-    setStats({ reviewed: 0, masteredOrCorrect: 0, requeued: 0 })
+    setStats({ reviewed: 0, masteredOrCorrect: 0, requeued: 0, autoAddedWrong: 0 })
     cardStartedAtRef.current = Date.now()
   }, [initialSession, clearChoiceTimer])
 
+  const sessionId = getSessionId(initialSession)
   const currentCard = queue[index]
+  const currentCardWord = currentCard?.word ?? null
   const isCompleted = index >= queue.length
 
   useEffect(() => {
-    if (!currentCard || initialSession.mode === 'spelling') return
+    if (!currentCardWord || initialSession.mode === 'spelling') return
     cardStartedAtRef.current = Date.now()
     setIsFlipped(false)
     setSelectedChoice(null)
-  }, [index, currentCard?.word, initialSession.mode])
+  }, [index, currentCardWord, initialSession.mode])
 
   // 全模式（极速翻卡 / 四选一 / 听音拼写）进词与切词时自动播放美式发音
   useEffect(() => {
@@ -174,19 +192,22 @@ export default function VocabSessionPlayer({
   const submitReview = useCallback(
     async (rating: number, requeueOnFail = false) => {
       if (!currentCard || submitting) return
+      const reqSeq = sessionSeqRef.current
+      const card = currentCard
       setSubmitting(true)
       const elapsed = Math.max(1000, Date.now() - cardStartedAtRef.current)
       try {
         await call(() =>
           window.api.vocab.submitBookReview({
-            bookId: currentCard.bookId,
-            word: currentCard.word,
+            bookId: card.bookId,
+            word: card.word,
             rating,
             durationMs: elapsed
           })
         )
+        if (!mountedRef.current || sessionSeqRef.current !== reqSeq) return
         if (requeueOnFail) {
-          setQueue((prev) => [...prev, currentCard])
+          setQueue((prev) => [...prev, card])
           setStats((s) => ({ ...s, reviewed: s.reviewed + 1, requeued: s.requeued + 1 }))
         } else {
           setStats((s) => ({
@@ -197,9 +218,13 @@ export default function VocabSessionPlayer({
         }
         advance()
       } catch (e) {
-        toast.error(`提交学习进度失败：${e instanceof Error ? e.message : String(e)}`)
+        if (mountedRef.current && sessionSeqRef.current === reqSeq) {
+          toast.error(`提交学习进度失败：${e instanceof Error ? e.message : String(e)}`)
+        }
       } finally {
-        setSubmitting(false)
+        if (mountedRef.current && sessionSeqRef.current === reqSeq) {
+          setSubmitting(false)
+        }
       }
     },
     [currentCard, submitting, advance]
@@ -207,10 +232,13 @@ export default function VocabSessionPlayer({
 
   const handleMarkFamiliar = useCallback(async () => {
     if (!currentCard || submitting) return
+    const reqSeq = sessionSeqRef.current
+    const card = currentCard
     setSubmitting(true)
     try {
-      await call(() => window.api.vocab.markFamiliar(currentCard.bookId, currentCard.word))
-      toast.success(`已将 "${currentCard.word}" 标熟跳过`)
+      await call(() => window.api.vocab.markFamiliar(card.bookId, card.word))
+      if (!mountedRef.current || sessionSeqRef.current !== reqSeq) return
+      toast.success(`已将 "${card.word}" 标熟跳过`)
       setStats((s) => ({
         ...s,
         reviewed: s.reviewed + 1,
@@ -218,28 +246,56 @@ export default function VocabSessionPlayer({
       }))
       advance()
     } catch (e) {
-      toast.error(`标熟失败：${e instanceof Error ? e.message : String(e)}`)
+      if (mountedRef.current && sessionSeqRef.current === reqSeq) {
+        toast.error(`标熟失败：${e instanceof Error ? e.message : String(e)}`)
+      }
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current && sessionSeqRef.current === reqSeq) {
+        setSubmitting(false)
+      }
     }
   }, [currentCard, submitting, advance])
 
+  const addCardToPersonal = useCallback(
+    async (card: WordbookWordCard, reason: 'manual' | 'choice-wrong'): Promise<void> => {
+      const key = card.word
+      const reqSeq = sessionSeqRef.current
+      if (addedToPersonalRef.current.has(key) || addingToPersonalRef.current.has(key)) return
+      addingToPersonalRef.current.add(key)
+      try {
+        await call(() =>
+          window.api.vocab.add({
+            word: card.word,
+            phonetic: card.phonetic || null,
+            definition: card.definition,
+            sourceContext: card.exampleEn || null
+          })
+        )
+        if (!mountedRef.current || sessionSeqRef.current !== reqSeq) return
+        addedToPersonalRef.current.add(key)
+        setAddedToPersonal((prev) => ({ ...prev, [key]: true }))
+        if (reason === 'choice-wrong') {
+          setStats((s) => ({ ...s, autoAddedWrong: s.autoAddedWrong + 1 }))
+          toast.info(`已自动将答错词「${card.word}」加入生词本`, { durationMs: 2200 })
+        } else {
+          toast.success(`已加入「我的生词本」`)
+        }
+      } catch (e) {
+        if (mountedRef.current && sessionSeqRef.current === reqSeq) {
+          toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+        }
+      } finally {
+        if (sessionSeqRef.current === reqSeq) {
+          addingToPersonalRef.current.delete(key)
+        }
+      }
+    },
+    []
+  )
+
   const handleAddToPersonal = async (): Promise<void> => {
-    if (!currentCard || addedToPersonal[currentCard.word]) return
-    try {
-      await call(() =>
-        window.api.vocab.add({
-          word: currentCard.word,
-          phonetic: currentCard.phonetic || null,
-          definition: currentCard.definition,
-          sourceContext: currentCard.exampleEn || null
-        })
-      )
-      setAddedToPersonal((prev) => ({ ...prev, [currentCard.word]: true }))
-      toast.success(`已加入「我的生词本」`)
-    } catch (e) {
-      toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
-    }
+    if (!currentCard) return
+    await addCardToPersonal(currentCard, 'manual')
   }
 
   const handlePickChoice = useCallback(
@@ -248,12 +304,15 @@ export default function VocabSessionPlayer({
       clearChoiceTimer()
       setSelectedChoice(chosenWord)
       const isRight = chosenWord === currentCard.word
+      if (!isRight) {
+        void addCardToPersonal(currentCard, 'choice-wrong')
+      }
       choiceTimerRef.current = window.setTimeout(() => {
         choiceTimerRef.current = null
         void submitReview(isRight ? 4 : 1, !isRight)
       }, isRight ? 420 : 950)
     },
-    [currentCard, selectedChoice, submitting, submitReview, clearChoiceTimer]
+    [currentCard, selectedChoice, submitting, submitReview, clearChoiceTimer, addCardToPersonal]
   )
 
   // 键盘快捷键支持
@@ -356,7 +415,7 @@ export default function VocabSessionPlayer({
           <p className="mt-2 max-w-md text-body text-ink-3">
             {queue.length === 0
               ? '今日到期复习与新词额度均已完成。你可以返回选择加练新词或切换其他词书。'
-              : `本轮共巩固 ${stats.reviewed} 词次（通过 ${stats.masteredOrCorrect} 词，错词重刷 ${stats.requeued} 次），SM-2 已自动刷新下次复习间隔。`}
+              : `本轮共巩固 ${stats.reviewed} 词次（通过 ${stats.masteredOrCorrect} 词，错词重刷 ${stats.requeued} 次${stats.autoAddedWrong > 0 ? `，${stats.autoAddedWrong} 个错词已自动加入生词本` : ''}），SM-2 已自动刷新下次复习间隔。`}
           </p>
           <div className="mt-6 flex gap-3">
             <Button variant="primary" onClick={onExit}>
@@ -565,7 +624,7 @@ export default function VocabSessionPlayer({
                     )
                   })}
                   <p className="pt-1 text-center text-caption text-ink-3">
-                    按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答 · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
+                    按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答（答错自动入生词本） · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
                   </p>
                 </div>
               </div>
@@ -574,6 +633,7 @@ export default function VocabSessionPlayer({
             {/* 模式 3：听音拼写 */}
             {initialSession.mode === 'spelling' && (
               <SpellingTrainer
+                key={`${sessionId}-${index}-${currentCard.word}`}
                 card={currentCard}
                 submitting={submitting}
                 onComplete={(rating) => void submitReview(rating, rating < 3)}

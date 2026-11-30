@@ -1,9 +1,18 @@
 import { ipcMain } from 'electron'
 import { z } from 'zod'
-import { IPC } from '../../shared/ipc-channels'
+import { IPC, IPC_EVENTS } from '../../shared/ipc-channels'
 import { mockExamRepo } from '../db/repositories/mock-exam.repository'
+import { paperRepo } from '../db/repositories/paper.repository'
+import { hydratePaperDetailAudio } from '../services/media/audio-resolver.service'
 import { gradeMockSubjectiveTasks } from '../services/agent/mock-subjective-ai.service'
-import { guard, guardAsync, ipcFail } from '../utils/errors'
+import {
+  registerAbortController,
+  releaseAbortController,
+  toAiFailure
+} from '../services/agent/agent-runtime'
+import { guard, guardAsync } from '../utils/errors'
+import { parseOrFail } from './helpers'
+import { notifyMockFlushDone, setMockExamGuard } from '../utils/window-guard'
 import type {
   MockDraftPayload,
   MockExamPayload,
@@ -38,6 +47,18 @@ const startSchema = z
     }
   })
 
+const draftAnswerRecordSchema = z
+  .record(z.string().max(64), z.string().max(16).nullable())
+  .refine((rec) => Object.keys(rec).length <= 200, {
+    message: '作答映射条目数不能超过 200'
+  })
+
+const draftFlaggedRecordSchema = z
+  .record(z.string().max(64), z.boolean())
+  .refine((rec) => Object.keys(rec).length <= 200, {
+    message: '标记题号条目数不能超过 200'
+  })
+
 const draftSchema = z.object({
   currentStage: z.enum(['writing', 'listening', 'reading_translation', 'done']),
   stageElapsedMs: z.object({
@@ -50,9 +71,9 @@ const draftSchema = z.object({
   listeningAudioEnded: z.boolean().optional(),
   writingText: z.string().max(30000),
   translationText: z.string().max(30000),
-  listeningAnswers: z.record(z.string(), z.string().nullable()),
-  readingAnswers: z.record(z.string(), z.string().nullable()),
-  flaggedQuestions: z.record(z.string(), z.boolean())
+  listeningAnswers: draftAnswerRecordSchema,
+  readingAnswers: draftAnswerRecordSchema,
+  flaggedQuestions: draftFlaggedRecordSchema
 })
 
 const checkpointSchema = z.object({
@@ -69,22 +90,20 @@ const sessionIdSchema = z.object({
   sessionId: z.string().min(1).max(100)
 })
 
+const gradeSubjectiveSchema = z.object({
+  sessionId: z.string().min(1).max(100),
+  requestId: z.string().trim().min(1).max(128).optional()
+})
+
 const selfScoreSchema = z.object({
   sessionId: z.string().min(1).max(100),
   writingScore: z.number().finite().min(0).max(106.5).nullable().optional(),
   translationScore: z.number().finite().min(0).max(106.5).nullable().optional()
 })
 
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
+const closeGuardSchema = z.object({
+  active: z.boolean()
+})
 
 export function registerMockExamIpc(): void {
   ipcMain.handle(IPC.MOCK_LIST_PAPERS, (): MockLobbyOverview =>
@@ -103,7 +122,14 @@ export function registerMockExamIpc(): void {
         setNo: parsed.setNo,
         resumeSessionId: parsed.resumeSessionId
       }
-      return mockExamRepo.startSession(input)
+      const payload = mockExamRepo.startSession(input)
+      return {
+        ...payload,
+        listening: hydratePaperDetailAudio(
+          payload.listening,
+          paperRepo.getAudioSourceMap([payload.listening.paper.id])
+        )
+      }
     })
   )
 
@@ -128,11 +154,32 @@ export function registerMockExamIpc(): void {
     })
   )
 
-  ipcMain.handle(IPC.MOCK_GRADE_SUBJECTIVE, (_e, raw: unknown): Promise<MockScoreReportData> =>
+  ipcMain.handle(IPC.MOCK_GRADE_SUBJECTIVE, (event, raw: unknown): Promise<MockScoreReportData> =>
     guardAsync(async () => {
-      const { sessionId } = parseOrFail(sessionIdSchema, raw, '模考 AI 批改参数不合法')
-      return await gradeMockSubjectiveTasks(sessionId)
-    })
+      const { sessionId, requestId } = parseOrFail(
+        gradeSubjectiveSchema,
+        raw,
+        '模考 AI 批改参数不合法'
+      )
+      const sender = event.sender
+      const controller = requestId ? registerAbortController(requestId) : undefined
+      try {
+        return await gradeMockSubjectiveTasks(sessionId, {
+          signal: controller?.signal,
+          onProgress: (progress) => {
+            if (!sender.isDestroyed()) {
+              sender.send(IPC_EVENTS.MOCK_GRADE_PROGRESS, progress)
+            }
+          }
+        })
+      } catch (err) {
+        const failure = toAiFailure(err)
+        if (failure) throw failure
+        throw err
+      } finally {
+        if (requestId) releaseAbortController(requestId, controller)
+      }
+    }, 'UNKNOWN')
   )
 
   ipcMain.handle(IPC.MOCK_SET_SELF_SCORE, (_e, raw: unknown): MockScoreReportData =>
@@ -146,6 +193,19 @@ export function registerMockExamIpc(): void {
     guard(() => {
       const { sessionId } = parseOrFail(sessionIdSchema, raw, '放弃模考参数不合法')
       mockExamRepo.abandonSession(sessionId)
+    })
+  )
+
+  ipcMain.handle(IPC.MOCK_SET_CLOSE_GUARD, (_e, raw: unknown): void =>
+    guard(() => {
+      const { active } = parseOrFail(closeGuardSchema, raw, '设置模考关闭保护参数不合法')
+      setMockExamGuard(active)
+    })
+  )
+
+  ipcMain.handle(IPC.MOCK_FLUSH_ACK, (): void =>
+    guard(() => {
+      notifyMockFlushDone()
     })
   )
 }

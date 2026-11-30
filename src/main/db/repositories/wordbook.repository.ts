@@ -10,6 +10,7 @@ import type {
   WordbookWordCard
 } from '../../../shared/types/domain'
 import { getDb } from '../index'
+import { formatLocalDate, isoToLocalDate } from '../../../shared/date'
 import { calculateSm2 } from '../../services/srs/sm2.service'
 import {
   buildChoiceOptions,
@@ -18,6 +19,7 @@ import {
   type WordbooksDataset
 } from '../../services/vocab/wordbook.service'
 import { ipcFail } from '../../utils/errors'
+import { clampInt } from '../../utils/numbers'
 
 const DEFAULT_DAILY_NEW_LIMIT = 25
 
@@ -34,8 +36,7 @@ interface ProgressRow {
 
 function normalizeDailyLimit(raw: string | null): number {
   const num = raw ? Number(raw) : DEFAULT_DAILY_NEW_LIMIT
-  if (!Number.isFinite(num)) return DEFAULT_DAILY_NEW_LIMIT
-  return Math.max(5, Math.min(200, Math.round(num)))
+  return clampInt(num, 5, 200, DEFAULT_DAILY_NEW_LIMIT)
 }
 
 function toStatus(raw: string): WordbookStatus {
@@ -43,11 +44,26 @@ function toStatus(raw: string): WordbookStatus {
   return 'learning'
 }
 
+const WORDBOOK_IDS: WordbookId[] = ['cet4_core', 'cet6_core', 'cet_phrases']
+
+function toWordbookId(raw: string): WordbookId | null {
+  return (WORDBOOK_IDS as string[]).includes(raw) ? (raw as WordbookId) : null
+}
+
 export interface WordbookRepository {
   listBooks(): WordbookSummary[]
   startSession(input: WordbookStartSessionInput): WordbookSessionResult
   submitBookReview(input: WordbookReviewInput): WordbookReviewResult
   markFamiliar(bookId: WordbookId, word: string): WordbookReviewResult
+  /** 某词在各考纲词书中的进度（用于查词时展示词书徽章） */
+  findProgressByWord(word: string): Array<{
+    bookId: WordbookId
+    status: WordbookStatus
+    srsReps: number
+    srsIntervalDays: number
+  }>
+  /** 个人生词本中已标记掌握的词（小写词形集合），供 startSession 跳过 */
+  listMasteredWords(): Set<string>
 }
 
 export function createWordbookRepository(
@@ -84,6 +100,14 @@ export function createWordbookRepository(
     `INSERT INTO activity_log (kind, paper_id, started_at, duration_ms)
      VALUES ('vocab', NULL, ?, ?)`
   )
+  /**
+   * 个人生词本里已掌握的词：与 vocab.repository 的判定口径一致
+   * （srs_reps >= 4 或 srs_interval_days >= 21）。
+   * 选新词时跳过它们，避免「生词本背熟了、考纲词书还在当新词推」。
+   */
+  const selectPersonalMasteredStmt = db.prepare<[], { word: string }>(
+    `SELECT word FROM vocab WHERE srs_reps >= 4 OR srs_interval_days >= 21`
+  )
 
   function getDailyNewLimit(): number {
     const row = getSettingStmt.get('vocab.dailyNewLimit')
@@ -94,7 +118,7 @@ export function createWordbookRepository(
     bookId: WordbookId,
     dataset: WordbooksDataset,
     dailyNewLimit: number,
-    nowIso: string
+    now: Date
   ): { summary: WordbookSummary; progressMap: Map<string, ProgressRow>; entries: WordbookRawEntry[] } {
     const meta = dataset.books.find((b) => b.id === bookId)
     const entries = dataset.entries[bookId] ?? []
@@ -109,7 +133,8 @@ export function createWordbookRepository(
     let familiarCount = 0
     let dueTodayCount = 0
     let learnedTodayCount = 0
-    const todayPrefix = nowIso.slice(0, 10)
+    const nowIso = now.toISOString()
+    const todayLocal = formatLocalDate(now)
 
     for (const r of rows) {
       progressMap.set(r.word, r)
@@ -124,8 +149,8 @@ export function createWordbookRepository(
       if (r.srs_due_at && r.srs_due_at <= nowIso) {
         dueTodayCount += 1
       }
-      // 今日初次进入学习的词计入今日新学消耗
-      if (r.srs_reps <= 1 && r.last_reviewed_at?.startsWith(todayPrefix)) {
+      // 今日初次进入学习的词计入今日新学消耗（按本机本地自然日匹配）
+      if (r.srs_reps <= 1 && isoToLocalDate(r.last_reviewed_at) === todayLocal) {
         learnedTodayCount += 1
       }
     }
@@ -187,25 +212,32 @@ export function createWordbookRepository(
     listBooks(): WordbookSummary[] {
       const dataset = datasetProvider()
       const dailyNewLimit = getDailyNewLimit()
-      const nowIso = nowFn().toISOString()
-      return dataset.books.map((b) => buildBookSummary(b.id, dataset, dailyNewLimit, nowIso).summary)
+      const now = nowFn()
+      return dataset.books.map((b) => buildBookSummary(b.id, dataset, dailyNewLimit, now).summary)
     },
 
     startSession(input: WordbookStartSessionInput): WordbookSessionResult {
       const dataset = datasetProvider()
       const dailyNewLimit = getDailyNewLimit()
-      const nowIso = nowFn().toISOString()
+      const now = nowFn()
+      const nowIso = now.toISOString()
       const { summary, progressMap, entries } = buildBookSummary(
         input.bookId,
         dataset,
         dailyNewLimit,
-        nowIso
+        now
       )
 
       const entryByWord = new Map<string, WordbookRawEntry>()
       for (const e of entries) entryByWord.set(e.word.toLowerCase(), e)
 
-      const maxSession = Math.max(1, Math.min(100, input.limit ?? Math.max(25, dailyNewLimit)))
+      const defaultLimit = Math.max(25, dailyNewLimit)
+      const maxSession = clampInt(
+        input.limit ?? defaultLimit,
+        1,
+        100,
+        Math.min(100, defaultLimit)
+      )
       const queue: WordbookWordCard[] = []
       const includeChoices = input.mode === 'choice'
 
@@ -228,9 +260,13 @@ export function createWordbookRepository(
 
       let addedNew = 0
       if (newQuota > 0) {
+        const personallyMastered = new Set(
+          selectPersonalMasteredStmt.all().map((r) => r.word.toLowerCase())
+        )
         for (const entry of entries) {
           if (addedNew >= newQuota || queue.length >= maxSession) break
           if (progressMap.has(entry.word.toLowerCase())) continue
+          if (personallyMastered.has(entry.word.toLowerCase())) continue
           queue.push(toWordCard(input.bookId, entry, undefined, includeChoices, entries))
           addedNew += 1
         }
@@ -259,19 +295,20 @@ export function createWordbookRepository(
       const now = nowFn()
       const nowIso = now.toISOString()
 
+      const safeRating = clampInt(input.rating, 0, 5, 0)
       const next = calculateSm2(
         {
           reps: existing?.srs_reps ?? 0,
           intervalDays: existing?.srs_interval_days ?? 0,
           easeFactor: existing?.srs_ease ?? 2.5
         },
-        input.rating,
+        safeRating,
         now
       )
 
       const status: WordbookStatus =
         next.reps >= 4 || next.intervalDays >= 21 ? 'mastered' : 'learning'
-      const durationMs = Math.max(1000, Math.min(300_000, Math.round(input.durationMs ?? 5000)))
+      const durationMs = clampInt(input.durationMs ?? 5000, 1000, 300_000, 5000)
 
       const tx = db.transaction(() => {
         upsertProgressStmt.run(
@@ -323,14 +360,56 @@ export function createWordbookRepository(
         srsReps: 5,
         srsDueAt: null
       }
+    },
+
+    findProgressByWord(wordRaw: string): Array<{
+      bookId: WordbookId
+      status: WordbookStatus
+      srsReps: number
+      srsIntervalDays: number
+    }> {
+      const word = wordRaw.trim().toLowerCase()
+      if (!word) return []
+      const rows = db
+        .prepare<
+          [string],
+          { book_id: string; status: string; srs_reps: number; srs_interval_days: number }
+        >(
+          `SELECT book_id, status, srs_reps, srs_interval_days
+             FROM wordbook_progress
+            WHERE word = ?`
+        )
+        .all(word)
+      return rows.map((r) => ({
+        bookId: toWordbookId(r.book_id) ?? 'cet6_core',
+        status: toStatus(r.status),
+        srsReps: r.srs_reps,
+        srsIntervalDays: r.srs_interval_days
+      }))
+    },
+
+    listMasteredWords(): Set<string> {
+      // 个人生词本里「已掌握」的判定与 vocab.repository.getMasteryMap 保持一致：
+      // srs_reps >= 4 或 srs_interval_days >= 21
+      const rows = db
+        .prepare<[], { word: string }>(
+          `SELECT word FROM vocab WHERE srs_reps >= 4 OR srs_interval_days >= 21`
+        )
+        .all()
+      return new Set(rows.map((r) => r.word.toLowerCase()))
     }
   }
 }
 
 let singleton: WordbookRepository | null = null
+let cachedDb: Database.Database | null = null
 
 function repo(): WordbookRepository {
-  singleton ??= createWordbookRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    singleton = createWordbookRepository(currentDb)
+    cachedDb = currentDb
+  }
   return singleton
 }
 
@@ -338,5 +417,7 @@ export const wordbookRepo: WordbookRepository = {
   listBooks: () => repo().listBooks(),
   startSession: (input) => repo().startSession(input),
   submitBookReview: (input) => repo().submitBookReview(input),
-  markFamiliar: (bookId, word) => repo().markFamiliar(bookId, word)
+  markFamiliar: (bookId, word) => repo().markFamiliar(bookId, word),
+  findProgressByWord: (word) => repo().findProgressByWord(word),
+  listMasteredWords: () => repo().listMasteredWords()
 }

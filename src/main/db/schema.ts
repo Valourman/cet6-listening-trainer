@@ -37,21 +37,25 @@ export const papers = sqliteTable(
 )
 
 /** 2.2 audio_assets — 音频文件（file_path 存相对 assetsRoot 的路径） */
-export const audioAssets = sqliteTable('audio_assets', {
-  id: integer('id').primaryKey({ autoIncrement: true }),
-  paperId: integer('paper_id')
-    .notNull()
-    .references(() => papers.id, { onDelete: 'cascade' }),
-  filePath: text('file_path').notNull(),
-  format: text('format').notNull(),
-  durationMs: integer('duration_ms').notNull(),
-  sampleRate: integer('sample_rate'),
-  channels: integer('channels'),
-  byteSize: integer('byte_size'),
-  checksum: text('checksum'),
-  peaks: text('peaks'),
-  createdAt: text('created_at').notNull()
-})
+export const audioAssets = sqliteTable(
+  'audio_assets',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    paperId: integer('paper_id')
+      .notNull()
+      .references(() => papers.id, { onDelete: 'cascade' }),
+    filePath: text('file_path').notNull(),
+    format: text('format').notNull(),
+    durationMs: integer('duration_ms').notNull(),
+    sampleRate: integer('sample_rate'),
+    channels: integer('channels'),
+    byteSize: integer('byte_size'),
+    checksum: text('checksum'),
+    peaks: text('peaks'),
+    createdAt: text('created_at').notNull()
+  },
+  (t) => [index('idx_audio_assets_paper').on(t.paperId)]
+)
 
 /** 2.3 questions — 题目（stem 可空：CET6 听力题干只在音频中朗读） */
 export const questions = sqliteTable(
@@ -120,7 +124,8 @@ export const transcripts = sqliteTable(
   (t) => [
     // UNIQUE(paper_id, seq) 以唯一索引形式落地，与 docs §3 的 idx_transcripts_seq 为同一个索引
     uniqueIndex('idx_transcripts_seq').on(t.paperId, t.seq),
-    index('idx_transcripts_time').on(t.paperId, t.startMs)
+    index('idx_transcripts_time').on(t.paperId, t.startMs),
+    index('idx_transcripts_question').on(t.questionId)
   ]
 )
 
@@ -141,7 +146,10 @@ export const attempts = sqliteTable(
     correctCount: integer('correct_count').notNull().default(0),
     scaledScore: real('scaled_score')
   },
-  (t) => [index('idx_attempts_paper').on(t.paperId, t.startedAt)]
+  (t) => [
+    index('idx_attempts_paper').on(t.paperId, t.startedAt),
+    index('idx_attempts_status_started').on(t.status, t.startedAt)
+  ]
 )
 
 /** 2.7 attempt_answers — 逐题作答（attempts × questions） */
@@ -204,7 +212,10 @@ export const vocab = sqliteTable(
     srsDueAt: text('srs_due_at'),
     createdAt: text('created_at').notNull()
   },
-  (t) => [index('idx_vocab_due').on(t.srsDueAt)]
+  (t) => [
+    index('idx_vocab_due').on(t.srsDueAt),
+    index('idx_vocab_source_question').on(t.sourceQuestionId)
+  ]
 )
 
 /** 2.10 ai_analyses — AI 解析缓存（多态外键，刻意不建 FK） */
@@ -324,7 +335,9 @@ export const writingTranslationSubmissions = sqliteTable(
     updatedAt: text('updated_at').notNull()
   },
   (t) => [
-    index('idx_wt_submissions_set_task').on(t.setKey, t.taskType, t.updatedAt)
+    index('idx_wt_submissions_set_task').on(t.setKey, t.taskType, t.updatedAt),
+    index('idx_wt_submissions_updated').on(t.updatedAt),
+    index('idx_wt_submissions_created').on(t.createdAt)
   ]
 )
 
@@ -428,7 +441,10 @@ export const readingAttempts = sqliteTable(
     startedAt: text('started_at').notNull(),
     finishedAt: text('finished_at').notNull()
   },
-  (t) => [index('idx_reading_attempts_paper').on(t.paperId, t.startedAt)]
+  (t) => [
+    index('idx_reading_attempts_paper').on(t.paperId, t.startedAt),
+    index('idx_reading_attempts_started').on(t.startedAt)
+  ]
 )
 
 /** 2.22 reading_attempt_answers — 阅读逐题作答明细 */
@@ -447,7 +463,8 @@ export const readingAttemptAnswers = sqliteTable(
   },
   (t) => [
     unique('reading_attempt_answers_unique').on(t.attemptId, t.questionId),
-    index('idx_reading_attempt_answers_attempt').on(t.attemptId)
+    index('idx_reading_attempt_answers_attempt').on(t.attemptId),
+    index('idx_reading_attempt_answers_question').on(t.questionId)
   ]
 )
 

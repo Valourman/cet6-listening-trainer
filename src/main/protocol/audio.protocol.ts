@@ -2,6 +2,7 @@ import { protocol } from 'electron'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
+import { ReadableStream } from 'node:stream/web'
 import { AUDIO_SCHEME } from '../../shared/audio-url'
 import { getAllowedAssetsRoots } from '../utils/paths'
 
@@ -50,14 +51,29 @@ export function registerAudioSchemePrivileges(): void {
   ])
 }
 
+function resolveAllowedOrigin(): string | null {
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+  if (!rendererUrl) return null
+  try {
+    return new URL(rendererUrl).origin
+  } catch {
+    return null
+  }
+}
+
 function corsHeaders(extra: Record<string, string> = {}): Record<string, string> {
-  return {
-    'Access-Control-Allow-Origin': '*',
+  const allowedOrigin = resolveAllowedOrigin()
+  const headers: Record<string, string> = {
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-    'Access-Control-Allow-Headers': '*',
+    'Access-Control-Allow-Headers': 'Range, Content-Type',
     'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges, Content-Type',
     ...extra
   }
+  if (allowedOrigin) {
+    headers['Access-Control-Allow-Origin'] = allowedOrigin
+    headers['Vary'] = 'Origin'
+  }
+  return headers
 }
 
 function fail(status: number, message: string): Response {
@@ -110,8 +126,25 @@ function parseRange(header: string, size: number): RangeSlice | null {
 type ResponseBody = ConstructorParameters<typeof Response>[0]
 
 function bodyOf(path: string, slice: RangeSlice | null, signal: AbortSignal): ResponseBody {
+  if (signal.aborted) {
+    return new ReadableStream({
+      start(controller) {
+        controller.close()
+      }
+    }) as unknown as ResponseBody
+  }
+
   const stream = createReadStream(path, slice ?? {})
-  signal.addEventListener('abort', () => stream.destroy(), { once: true })
+  stream.on('error', () => {
+    // 防止流在取消或读取异常时抛出未捕获的 'error' 事件
+  })
+  const onAbort = (): void => {
+    stream.destroy()
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  stream.once('close', () => {
+    signal.removeEventListener('abort', onAbort)
+  })
   // node:stream/web 的 ReadableStream 与 undici 的类型不同源，运行时等价，这里断言一次
   return Readable.toWeb(stream) as unknown as ResponseBody
 }
@@ -167,7 +200,11 @@ function serve(request: Request): Response {
     return fail(404, 'not found')
   }
 
-  const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()] ?? 'application/octet-stream'
+  const mime = MIME_BY_EXT[extname(realTarget).toLowerCase()]
+  if (!mime) {
+    console.warn('[audio] 拒绝非音频扩展名访问：', realTarget)
+    return fail(403, 'forbidden')
+  }
   const rangeHeader = request.headers.get('range')
   const slice = rangeHeader ? parseRange(rangeHeader, size) : null
 

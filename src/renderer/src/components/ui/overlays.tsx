@@ -4,7 +4,6 @@ import {
   useId,
   useRef,
   useState,
-  type HTMLAttributes,
   type ReactNode
 } from 'react'
 import { cn } from '../../lib/cn'
@@ -33,7 +32,7 @@ function canTransitionDisplay(): boolean {
   const probe = document.createElement('div')
   probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;'
   document.body.appendChild(probe)
-  getComputedStyle(probe).display
+  void getComputedStyle(probe).display
   probe.style.display = 'none'
   cachedCanTransitionDisplay = getComputedStyle(probe).display === 'block'
   probe.remove()
@@ -103,40 +102,88 @@ export function Dialog({
   const descId = useId()
   const dialogRef = useRef<HTMLDialogElement | null>(null)
   const programmaticClosingRef = useRef(false)
+  const needsFocusRestoreRef = useRef(false)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
-  // 同步受控 open 状态到原生 showModal / close
+  const restorePreviousFocus = useCallback(() => {
+    if (!needsFocusRestoreRef.current) return
+    needsFocusRestoreRef.current = false
+    const prev = previousFocusRef.current
+    previousFocusRef.current = null
+    requestAnimationFrame(() => {
+      if (
+        prev &&
+        prev.isConnected &&
+        prev !== document.body &&
+        !prev.closest('dialog:not([open])') &&
+        prev.offsetParent !== null
+      ) {
+        prev.focus({ preventScroll: true })
+        return
+      }
+      const fallback = document.querySelector<HTMLElement>('main h1, [data-focus-fallback]')
+      if (fallback && fallback.isConnected) {
+        if (!fallback.hasAttribute('tabindex')) {
+          fallback.setAttribute('tabindex', '-1')
+        }
+        fallback.focus({ preventScroll: true })
+      }
+    })
+  }, [])
+
+  // 同步受控 open 状态到原生 showModal / close（打开前记录焦点，关闭后归还）
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
 
     if (open) {
       programmaticClosingRef.current = false
-      dialog.removeAttribute('data-closing')
       if (!dialog.open) {
+        previousFocusRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null
+        needsFocusRestoreRef.current = true
+        dialog.removeAttribute('data-closing')
         dialog.showModal()
       }
     } else if (dialog.open) {
       programmaticClosingRef.current = true
-      void closeDialogWithAnimation(dialog)
+      void closeDialogWithAnimation(dialog).then(() => {
+        if (!dialog.open) {
+          restorePreviousFocus()
+        }
+      })
     }
-  }, [open])
+  }, [open, restorePreviousFocus])
 
-  // 监听原生 close / cancel 事件及 closedby 不支持时的点击背景回退
+  // 组件在打开态直接卸载时，确保关闭原生 top-layer 并归还焦点
+  useEffect(() => {
+    const dialog = dialogRef.current
+    return () => {
+      if (dialog?.open) {
+        programmaticClosingRef.current = true
+        dialog.close()
+      }
+      restorePreviousFocus()
+    }
+  }, [restorePreviousFocus])
+
+  // 受控关闭拦截：Esc、遮罩点击统一先通知父组件 onClose，由 open 状态驱动退场动画与 dialog.close()
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
 
     const handleCancel = (e: Event): void => {
       e.preventDefault()
-      void closeDialogWithAnimation(dialog)
+      onCloseRef.current()
     }
 
     const handleClose = (): void => {
       dialog.returnValue = ''
       const wasProgrammatic = programmaticClosingRef.current
       programmaticClosingRef.current = false
+      restorePreviousFocus()
       if (!wasProgrammatic) {
         onCloseRef.current()
       }
@@ -146,18 +193,19 @@ export function Dialog({
     dialog.addEventListener('close', handleClose)
 
     let cleanupBackdrop: (() => void) | undefined
-    if (lightDismiss && !('closedBy' in HTMLDialogElement.prototype)) {
+    if (lightDismiss) {
       let pressedOutside = false
-      const isOutside = (e: PointerEvent): boolean => {
+      const isBackdropPointer = (e: PointerEvent): boolean => {
+        if (e.target !== dialog) return false
         const r = dialog.getBoundingClientRect()
         return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom
       }
       const onDown = (e: PointerEvent): void => {
-        pressedOutside = isOutside(e)
+        pressedOutside = isBackdropPointer(e)
       }
       const onUp = (e: PointerEvent): void => {
-        if (pressedOutside && isOutside(e)) {
-          void closeDialogWithAnimation(dialog)
+        if (pressedOutside && isBackdropPointer(e)) {
+          onCloseRef.current()
         }
         pressedOutside = false
       }
@@ -174,17 +222,11 @@ export function Dialog({
       dialog.removeEventListener('close', handleClose)
       cleanupBackdrop?.()
     }
-  }, [lightDismiss])
+  }, [lightDismiss, restorePreviousFocus])
 
   const requestClose = useCallback(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    void closeDialogWithAnimation(dialog)
+    onCloseRef.current()
   }, [])
-
-  const closedByAttr = {
-    closedby: lightDismiss ? 'any' : 'closerequest'
-  } as HTMLAttributes<HTMLDialogElement>
 
   return (
     <dialog
@@ -196,14 +238,13 @@ export function Dialog({
         DIALOG_WIDTH[size],
         className
       )}
-      {...closedByAttr}
     >
       <div className="flex flex-col">
         <header className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
           <div className="min-w-0">
-            <h1 id={titleId} className="text-title font-semibold text-ink">
+            <h2 id={titleId} className="text-title font-semibold text-ink">
               {title}
-            </h1>
+            </h2>
             {description && (
               <p id={descId} className="mt-1 text-fine text-ink-3">
                 {description}

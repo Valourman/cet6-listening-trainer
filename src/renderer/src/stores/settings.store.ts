@@ -24,6 +24,7 @@ export const DEFAULT_READING_FONT_SCALE = 100
 export const MIN_READING_FONT_SCALE = 85
 export const MAX_READING_FONT_SCALE = 140
 export const FONT_SCALE_STEP = 5
+export const DEFAULT_DAILY_GOAL_MINUTES = 30
 
 export interface LastPracticeRecord {
   paperId: number
@@ -58,6 +59,10 @@ export interface SettingsState {
   readingFontScale: number
   /** 最近一次进卷练习记录（渲染端本地持久化，与模考偏好锁定相互独立） */
   lastPractice: LastPracticeRecord | null
+  /** 四六级目标考试日期（YYYY-MM-DD，空串表示未设置） */
+  examTargetDate: string
+  /** 每日学习时长目标（分钟，10 ~ 240） */
+  dailyGoalMinutes: number
   setHideTranscript: (hide: boolean) => void
   setHideStem: (hide: boolean) => void
   setHighlightOptionFocus: (enabled: boolean) => void
@@ -81,6 +86,8 @@ export interface SettingsState {
   setReadingFontScale: (scale: number) => void
   resetFontScales: () => void
   setLastPractice: (record: LastPracticeRecord | null) => void
+  setExamTargetDate: (date: string) => void
+  setDailyGoalMinutes: (minutes: number) => void
 }
 
 let customIdSeq = 0
@@ -250,6 +257,14 @@ export function mergeSettingsState(
     MAX_READING_FONT_SCALE,
     currentState.readingFontScale
   )
+  const examTargetDate =
+    typeof raw.examTargetDate === 'string' && (/^\d{4}-\d{2}-\d{2}$/.test(raw.examTargetDate) || raw.examTargetDate === '')
+      ? raw.examTargetDate
+      : currentState.examTargetDate
+  const dailyGoalMinutes =
+    typeof raw.dailyGoalMinutes === 'number' && Number.isFinite(raw.dailyGoalMinutes)
+      ? Math.max(10, Math.min(240, Math.round(raw.dailyGoalMinutes)))
+      : currentState.dailyGoalMinutes
 
   return {
     ...currentState,
@@ -276,7 +291,38 @@ export function mergeSettingsState(
         : currentState.sidebarCollapsed,
     uiFontScale,
     readingFontScale,
-    lastPractice
+    lastPractice,
+    examTargetDate,
+    dailyGoalMinutes
+  }
+}
+
+const SETTINGS_STORAGE_KEY = 'cet6-trainer-settings'
+
+const safeSettingsStorage: StateStorage = {
+  getItem: (name) => {
+    try {
+      if (typeof window === 'undefined') return null
+      return window.localStorage?.getItem(name) ?? null
+    } catch {
+      return null
+    }
+  },
+  setItem: (name, value) => {
+    try {
+      if (typeof window === 'undefined') return
+      window.localStorage?.setItem(name, value)
+    } catch {
+      // 兼容 QuotaExceededError / 受限存储环境，降级为内存态运行
+    }
+  },
+  removeItem: (name) => {
+    try {
+      if (typeof window === 'undefined') return
+      window.localStorage?.removeItem(name)
+    } catch {
+      // 忽略受限存储环境的清理异常
+    }
   }
 }
 
@@ -296,6 +342,8 @@ export const useSettingsStore = create<SettingsState>()(
       uiFontScale: DEFAULT_UI_FONT_SCALE,
       readingFontScale: DEFAULT_READING_FONT_SCALE,
       lastPractice: null,
+      examTargetDate: '',
+      dailyGoalMinutes: DEFAULT_DAILY_GOAL_MINUTES,
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
@@ -427,21 +475,27 @@ export const useSettingsStore = create<SettingsState>()(
           uiFontScale: DEFAULT_UI_FONT_SCALE,
           readingFontScale: DEFAULT_READING_FONT_SCALE
         }),
-      setLastPractice: (lastPractice) => set({ lastPractice })
+      setLastPractice: (lastPractice) => set({ lastPractice }),
+      setExamTargetDate: (date) =>
+        set({
+          examTargetDate: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : ''
+        }),
+      setDailyGoalMinutes: (minutes) =>
+        set({
+          dailyGoalMinutes: Number.isFinite(minutes)
+            ? Math.max(10, Math.min(240, Math.round(minutes)))
+            : DEFAULT_DAILY_GOAL_MINUTES
+        })
     }),
     {
-      name: 'cet6-trainer-settings',
-      storage: createJSONStorage((): StateStorage => {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          return window.localStorage
+      name: SETTINGS_STORAGE_KEY,
+      storage: createJSONStorage(() => safeSettingsStorage),
+      merge: (persistedState, currentState) => mergeSettingsState(persistedState, currentState),
+      onRehydrateStorage: () => (_state, error) => {
+        if (error) {
+          safeSettingsStorage.removeItem(SETTINGS_STORAGE_KEY)
         }
-        return {
-          getItem: () => null,
-          setItem: () => {},
-          removeItem: () => {}
-        }
-      }),
-      merge: (persistedState, currentState) => mergeSettingsState(persistedState, currentState)
+      }
     }
   )
 )

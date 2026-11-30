@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReadingAiMode } from '@shared/types/domain'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
+import { nextAiRequestId } from '../../lib/ai-request-id'
 import AiReasoningBlock from '../ai/AiReasoningBlock'
 import {
   Badge,
@@ -22,6 +23,7 @@ export interface ReadingAiTrigger {
   mode: ReadingAiMode
   title: string
   selectedText?: string
+  selectedLabel?: string | null
 }
 
 interface ReadingAiPanelProps {
@@ -39,20 +41,26 @@ export default function ReadingAiPanel({
   const [reasoning, setReasoning] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [cached, setCached] = useState(false)
+  const [fallbackModel, setFallbackModel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const cleanupRef = useRef<(() => void) | null>(null)
+  const triggerRef = useRef<ReadingAiTrigger | null>(trigger)
+  triggerRef.current = trigger
 
-  const runRequest = async (t: ReadingAiTrigger, forceRefresh = false): Promise<void> => {
+  const runRequest = useCallback(async (t: ReadingAiTrigger, forceRefresh = false): Promise<void> => {
     cleanupRef.current?.()
     cleanupRef.current = null
     setContent('')
     setReasoning('')
     setError(null)
     setCached(false)
+    setFallbackModel(null)
     setStreaming(true)
 
-    const requestId = `read_${t.paperId}_${t.mode}_${Date.now()}`
+    const requestId = nextAiRequestId(`read_${t.paperId}_${t.mode}_${t.questionId ?? 0}`)
     let closed = false
+
+    let cleanup: () => void = () => {}
 
     const offStream = subscribeAiRequest(requestId, {
       onChunk: (delta) => {
@@ -63,16 +71,26 @@ export default function ReadingAiPanel({
       },
       onDone: (payload) => {
         if (closed) return
+        closed = true
+        offStream()
+        if (cleanupRef.current === cleanup) {
+          cleanupRef.current = null
+        }
         setStreaming(false)
         if (!payload.ok && payload.error) setError(payload.error)
       }
     })
 
-    cleanupRef.current = () => {
+    cleanup = () => {
+      if (closed) return
       closed = true
       offStream()
+      if (cleanupRef.current === cleanup) {
+        cleanupRef.current = null
+      }
       void window.api.ai.abort(requestId).catch(() => {})
     }
+    cleanupRef.current = cleanup
 
     try {
       const res = await call(() =>
@@ -82,44 +100,63 @@ export default function ReadingAiPanel({
           questionId: t.questionId,
           mode: t.mode,
           selectedText: t.selectedText,
+          selectedLabel: t.selectedLabel,
           requestId,
           forceRefresh
         })
       )
       if (closed) return
       if (res.cached && res.cachedContent) {
+        closed = true
         offStream()
+        if (cleanupRef.current === cleanup) {
+          cleanupRef.current = null
+        }
         setContent(res.cachedContent)
         setCached(true)
+        setFallbackModel(res.fallbackModel ?? null)
         setStreaming(false)
       }
     } catch (e) {
       if (closed) return
+      closed = true
       offStream()
+      if (cleanupRef.current === cleanup) {
+        cleanupRef.current = null
+      }
       setStreaming(false)
       setError(e instanceof Error ? e.message : String(e))
     }
-  }
+  }, [])
+
+  const triggerSeq = trigger?.seq ?? null
 
   useEffect(() => {
-    if (!trigger) {
+    const currentTrigger = triggerRef.current
+    if (triggerSeq === null || !currentTrigger) {
+      cleanupRef.current?.()
+      cleanupRef.current = null
       setContent('')
       setReasoning('')
       setError(null)
+      setStreaming(false)
+      setCached(false)
+      setFallbackModel(null)
       return
     }
-    void runRequest(trigger, false)
+    void runRequest(currentTrigger, false)
     return () => {
       cleanupRef.current?.()
       cleanupRef.current = null
     }
-  }, [trigger?.seq])
+  }, [triggerSeq, runRequest])
 
   return (
     <Dialog
       open={trigger !== null}
       onClose={() => {
         cleanupRef.current?.()
+        cleanupRef.current = null
         onClose()
       }}
       title={trigger?.title || 'AI 阅读深度解析'}
@@ -129,7 +166,11 @@ export default function ReadingAiPanel({
       footer={
         <div className="flex w-full items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            {cached && <Badge tone="ok">命中本地缓存</Badge>}
+            {cached && (
+              <Badge tone={fallbackModel ? 'warn' : 'ok'}>
+                {fallbackModel ? `沿用 ${fallbackModel} 缓存` : '命中本地缓存'}
+              </Badge>
+            )}
             {streaming && (
               <span className="inline-flex items-center gap-1.5 text-caption text-accent">
                 <Spinner size="sm" /> 正在生成解析…
@@ -152,6 +193,7 @@ export default function ReadingAiPanel({
               variant="primary"
               onClick={() => {
                 cleanupRef.current?.()
+                cleanupRef.current = null
                 onClose()
               }}
             >

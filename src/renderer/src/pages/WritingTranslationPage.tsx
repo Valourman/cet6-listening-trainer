@@ -33,6 +33,8 @@ import WtWorkspace from '../components/writing-translation/WtWorkspace'
 interface WritingTranslationPageProps {
   onOpenSettings?: () => void
   onWorkspaceActiveChange?: (active: boolean) => void
+  initialSetKey?: string | null
+  onConsumeInitialSetKey?: () => void
 }
 
 type SubView = 'sets' | 'vocab'
@@ -63,7 +65,9 @@ function normalizeWtLevel(item: Pick<WtSetSummary, 'id' | 'level'>): 'CET4' | 'C
 
 export default function WritingTranslationPage({
   onOpenSettings,
-  onWorkspaceActiveChange
+  onWorkspaceActiveChange,
+  initialSetKey = null,
+  onConsumeInitialSetKey
 }: WritingTranslationPageProps): React.JSX.Element {
   const [sets, setSets] = useState<WtSetSummary[] | null>(null)
   const [meta, setMeta] = useState<WtDatasetMeta | null>(null)
@@ -100,6 +104,13 @@ export default function WritingTranslationPage({
   useEffect(() => {
     void loadData()
   }, [loadData])
+
+  useEffect(() => {
+    if (initialSetKey) {
+      setActivePractice({ setKey: initialSetKey, taskType: 'writing' })
+      onConsumeInitialSetKey?.()
+    }
+  }, [initialSetKey, onConsumeInitialSetKey])
 
   const years = useMemo(() => {
     if (!sets) return []
@@ -182,6 +193,7 @@ export default function WritingTranslationPage({
   if (activePractice && meta) {
     return (
       <WtWorkspace
+        key={activePractice.setKey}
         setKey={activePractice.setKey}
         initialTaskType={activePractice.taskType}
         vocabGuide={meta.vocabGuide}

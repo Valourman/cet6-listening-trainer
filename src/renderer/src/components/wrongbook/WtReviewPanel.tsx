@@ -76,6 +76,8 @@ export function WtReviewPanel({
     }),
     [taskType, level, status, scoreFilter, tag]
   )
+  const queryRef = useRef(query)
+  queryRef.current = query
 
   const load = useCallback((q: WtReviewFilter) => {
     const seq = ++loadSeqRef.current
@@ -112,6 +114,7 @@ export function WtReviewPanel({
         return
       }
 
+      const snapshot = current
       const next: WtReviewItem = {
         ...current,
         ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -131,10 +134,22 @@ export function WtReviewPanel({
           setEditError(null)
           if (patch.status !== undefined) onSummaryChange()
         })
-        .catch((e: unknown) => setEditError(toIpcError(e).message))
+        .catch((e: unknown) => {
+          setEditError(toIpcError(e).message)
+          itemsRef.current = itemsRef.current.map((it) =>
+            it.submissionId === submissionId ? snapshot : it
+          )
+          setItems(itemsRef.current)
+          void load(queryRef.current)
+        })
+        .finally(() => {
+          if (writeQueues.current.get(submissionId) === task) {
+            writeQueues.current.delete(submissionId)
+          }
+        })
       writeQueues.current.set(submissionId, task)
     },
-    [onSummaryChange]
+    [load, onSummaryChange]
   )
 
   const toggleExpand = useCallback((id: number) => {

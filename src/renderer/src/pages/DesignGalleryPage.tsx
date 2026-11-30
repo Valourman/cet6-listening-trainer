@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
-import * as echarts from 'echarts'
-import type { EChartsOption } from 'echarts'
+import { echarts, type EChartsOption } from '../lib/echarts-setup'
 import {
   AlertCircleIcon,
   AlertTriangleIcon,

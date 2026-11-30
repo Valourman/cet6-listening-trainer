@@ -1,7 +1,12 @@
 import type { WtOcrImageInput, WtOcrImageResult } from '../../../shared/types/domain'
 import { settingsRepo } from '../../db/repositories/settings.repository'
-import { completeChat, type ChatMessage } from '../llm/openai.provider'
+import { completeChat, isLocalEndpoint } from '../llm/openai.provider'
 import { registerAbortController, releaseAbortController } from './agent-runtime'
+import { buildOcrMessages, parseOcrStructuredOutput } from './prompts/ocr.prompt'
+
+const MAX_OCR_IMAGE_BYTES = 10 * 1024 * 1024
+
+const DATA_URL_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i
 
 const KNOWN_TEXT_ONLY_MODELS = [
   /^deepseek-chat$/i,
@@ -17,11 +22,85 @@ const KNOWN_TEXT_ONLY_MODELS = [
 const MULTIMODAL_MODEL_RE =
   /(vl|vision|4v|4\.\d+v|glm-\d+(?:\.\d+)?v|4o|gemini|claude-(?:3|4|sonnet-4|opus-4|haiku-4)|gpt-(?:4o|4\.1|5)|(?:^|[/-])o4(?:-|$))/i
 
+const VISION_SIZE_OR_LIMIT_RE =
+  /\b(?:size|limit|too large|exceed(?:ed|s)?|payload|max(?:imum)?|bytes?|mb|resolution|dimensions?|pixel|quota|rate|balance|token)\b/i
+
+const VISION_NOT_SUPPORTED_RE =
+  /(?:does not support (?:image|vision|multimodal)|not support(?:ed)?[\s\w]*(?:image|vision|multimodal)|unsupported[\s\w]*(?:image_url|vision|multimodal)|unknown variant [`'"]?image_url|invalid[\s\w]*image_url|model is not (?:a )?(?:vision|multimodal)|cannot (?:process|read) images?|content\b[^.\n]{0,30}\bmust be a string|(?:image_url|vision|multimodal)[\s\w]*(?:not support|unsupported|not allowed|invalid))/i
+
 function isKnownTextOnlyModel(model: string): boolean {
   const m = model.trim()
   if (!m) return false
-  if (MULTIMODAL_MODEL_RE.test(m)) return false
-  return KNOWN_TEXT_ONLY_MODELS.some((re) => re.test(m))
+  const baseName = (m.split('/').pop() ?? m).trim()
+  if (!baseName) return false
+  if (MULTIMODAL_MODEL_RE.test(m) || MULTIMODAL_MODEL_RE.test(baseName)) return false
+  return KNOWN_TEXT_ONLY_MODELS.some((re) => re.test(baseName))
+}
+
+function detectImageMagic(buf: Buffer): 'jpeg' | 'png' | 'webp' | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'jpeg'
+  }
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'png'
+  }
+  if (
+    buf.length >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return 'webp'
+  }
+  return null
+}
+
+function validateAndNormalizeImageDataUrl(rawDataUrl: string): string {
+  const trimmed = rawDataUrl.trim()
+  const matched = DATA_URL_RE.exec(trimmed)
+  if (!matched?.[1]) {
+    throw new Error('[VALIDATION] 仅支持 JPEG / PNG / WebP 格式的图片 Data URL')
+  }
+
+  const cleanBase64 = matched[1].replace(/\s+/g, '')
+  if (!cleanBase64 || cleanBase64.length % 4 === 1) {
+    throw new Error('[VALIDATION] 图片 Base64 编码损坏或为空')
+  }
+
+  const estimatedBytes = Math.floor((cleanBase64.length * 3) / 4)
+  if (estimatedBytes > MAX_OCR_IMAGE_BYTES + 4) {
+    throw new Error('[VALIDATION] 图片体积超过 10MB 上限，请压缩后再上传')
+  }
+
+  const decoded = Buffer.from(cleanBase64, 'base64')
+  if (decoded.length === 0) {
+    throw new Error('[VALIDATION] 图片数据为空或已损坏')
+  }
+  if (decoded.length > MAX_OCR_IMAGE_BYTES) {
+    throw new Error('[VALIDATION] 图片体积超过 10MB 上限，请压缩后再上传')
+  }
+
+  const magicFormat = detectImageMagic(decoded)
+  if (!magicFormat) {
+    throw new Error('[VALIDATION] 图片内容校验失败：文件头不是有效的 JPEG / PNG / WebP 图像')
+  }
+
+  return `data:image/${magicFormat};base64,${cleanBase64}`
 }
 
 function buildVisionNotSupportedError(model: string): Error {
@@ -31,44 +110,16 @@ function buildVisionNotSupportedError(model: string): Error {
 }
 
 export function parseHandwritingOcrOutput(raw: string): { transcript: string; diagnosis: string } {
-  const tMatch = /===TRANSCRIPT_START===([\s\S]*?)===TRANSCRIPT_END===/i.exec(raw)
-  const dMatch = /===DIAGNOSIS_START===([\s\S]*?)===DIAGNOSIS_END===/i.exec(raw)
-
-  if (tMatch) {
-    return {
-      transcript: tMatch[1]!.trim(),
-      diagnosis: dMatch ? dMatch[1]!.trim() : ''
-    }
-  }
-
-  // 兜底：若模型未严格包裹标签，尝试按“卷面”标题切分
-  const diagHeading = raw.search(/(?:^|\n)#{1,3}\s*.*(?:卷面|书写诊断)/)
-  if (diagHeading >= 0) {
-    return {
-      transcript: raw
-        .slice(0, diagHeading)
-        .replace(/^(?:#{1,3}\s*.*转录.*\n)/i, '')
-        .trim(),
-      diagnosis: raw.slice(diagHeading).trim()
-    }
-  }
-
-  return {
-    transcript: raw.trim(),
-    diagnosis: ''
-  }
+  return parseOcrStructuredOutput(raw)
 }
 
 export async function recognizeHandwritingImage(
   input: WtOcrImageInput
 ): Promise<WtOcrImageResult> {
-  const dataUrl = input.imageDataUrl.trim()
-  if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl)) {
-    throw new Error('[VALIDATION] 仅支持 JPEG / PNG / WebP 格式的图片 Data URL')
-  }
+  const dataUrl = validateAndNormalizeImageDataUrl(input.imageDataUrl)
 
   const creds = settingsRepo.getVisionAiCredentials()
-  if (!creds.apiKey) {
+  if (!creds.apiKey && !isLocalEndpoint(creds.baseUrl)) {
     throw new Error('[NO_API_KEY] 未配置 API Key，请先点击右上角「模型与设置」填写密钥')
   }
 
@@ -77,46 +128,7 @@ export async function recognizeHandwritingImage(
   }
 
   const taskLabel = input.taskType === 'translation' ? '英语段落翻译（汉译英）' : '英语作文（Writing）'
-
-  const systemPrompt = `你是一位经验丰富的大学英语四六级（CET-4/CET-6）阅卷 OCR 与卷面诊断专家。
-你的任务是将考生手写英语答题纸照片进行**逐字母原样忠实转录（Verbatim Transcription）**，并对卷面书写质量做出诊断。
-
-⚠️ 核心铁律（严禁自动纠错！）：
-1. **绝对禁止替考生修正拼写、语法或标点错误！** 例如：考生手写 \`enviroment\` 必须原样输出 \`enviroment\`；写了 \`recieve\` 必须原样输出 \`recieve\`；写了 \`alot\` 必须原样输出 \`alot\`；主谓不一致（如 \`He go\`）、冠词缺失、大小写错误或逗号粘连都必须 100% 保留原貌，以便后续 AI 阅卷老师精准抓错扣分。
-2. 遇到划掉/涂黑作废的文字不要转录进正文，只在卷面诊断中统计涂改次数；遇到完全无法辨认的涂改字迹，在原位置标注 \`[?]\`；对字迹模糊仅作有限度辨认的词在其后加 \`[?]\`。
-3. 保留考生的自然分段换行；不要添加任何额外说明、序号或中文注释到转录正文中。
-
-请严格按以下分隔标记格式输出（不要遗漏标记）：
-===TRANSCRIPT_START===
-（此处仅输出逐字母忠实转录的英文正文）
-===TRANSCRIPT_END===
-
-===DIAGNOSIS_START===
-- **字迹辨识度**：清晰 / 尚可 / 较潦草（阅卷印象分预估：加分项 / 正常 / 存在扣分风险）
-- **涂改与勾划统计**：约 X 处涂改
-- **易混字母与连笔风险**：指出具体易导致阅卷误判的字母或单词（如 \`a/u\`、\`r/v\`、\`cl/d\`、\`n/u\` 不分、字母间距过密等；若书写工整可写“无明显混淆风险”）
-- **考场卷面改进建议**：1~2 条简明可落地建议
-===DIAGNOSIS_END===`
-
-  const messages: ChatMessage[] = [
-    { role: 'system', content: systemPrompt },
-    {
-      role: 'user',
-      content: [
-        {
-          type: 'text',
-          text: `请对这张 CET-4/6「${taskLabel}」手写答题纸照片执行逐字母原样忠实转录与卷面诊断。`
-        },
-        {
-          type: 'image_url',
-          image_url: {
-            url: dataUrl,
-            detail: 'high'
-          }
-        }
-      ]
-    }
-  ]
+  const messages = buildOcrMessages(taskLabel, dataUrl)
 
   const requestId = input.requestId?.trim()
   const controller = requestId ? registerAbortController(requestId) : undefined
@@ -129,14 +141,13 @@ export async function recognizeHandwritingImage(
       model: creds.model,
       messages,
       temperature: 0.1,
-      maxTokens: 4096,
       timeoutMs: 75_000,
       maxRetries: 2,
       signal: controller?.signal
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    if (/(image_url|vision|multimodal|not support|unknown variant|invalid.*content)/i.test(msg)) {
+    if (!VISION_SIZE_OR_LIMIT_RE.test(msg) && VISION_NOT_SUPPORTED_RE.test(msg)) {
       throw buildVisionNotSupportedError(creds.model)
     }
     throw err

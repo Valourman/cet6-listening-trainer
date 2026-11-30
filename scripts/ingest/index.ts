@@ -202,7 +202,7 @@ function getQuestionPieceTimes(
   pieces: { label: string; start: number; end: number }[]
 ): { audioStartMs: number | null; audioEndMs: number | null } {
   for (const p of pieces) {
-    const m = /(\d+)[–\-](\d+)\s*题/.exec(p.label)
+    const m = /(\d+)[–-](\d+)\s*题/.exec(p.label)
     if (m) {
       const startQ = Number(m[1])
       const endQ = Number(m[2])
@@ -288,7 +288,9 @@ function processItem(item: ManifestItem): SetResult {
   if (existsSync(piecesPath)) {
     try {
       pieces = JSON.parse(readFileSync(piecesPath, 'utf8'))
-    } catch {}
+    } catch {
+      /* 忽略坏的 pieces JSON */
+    }
   }
 
   const payload: IngestJson = {

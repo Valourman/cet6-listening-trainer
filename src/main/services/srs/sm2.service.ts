@@ -1,3 +1,5 @@
+import { clampFinite, clampInt } from '../../utils/numbers'
+
 export interface Sm2Params {
   reps: number
   intervalDays: number
@@ -11,6 +13,10 @@ export interface Sm2Result {
   dueAt: string
 }
 
+/** 单次间隔上限 10 年（3650 天），防止多次高分迭代导致 Date 时间戳溢出 */
+const MAX_INTERVAL_DAYS = 3650
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /**
  * SuperMemo SM-2 间隔重复核心算法。
  *
@@ -18,12 +24,11 @@ export interface Sm2Result {
  * @param rating 用户自评（0~5 分：0 完全无印象，3 勉强回忆，5 秒答）
  */
 export function calculateSm2(params: Sm2Params, rating: number, now: Date = new Date()): Sm2Result {
-  const { reps, intervalDays, easeFactor } = params
-  let newReps = reps
-  let newInterval = intervalDays
-  let newEase = easeFactor
+  let newReps = clampInt(params.reps, 0, 10_000, 0)
+  let newInterval = clampInt(params.intervalDays, 0, MAX_INTERVAL_DAYS, 0)
+  let newEase = clampFinite(params.easeFactor, 1.3, 3.0, 2.5)
 
-  const clampedRating = Math.max(0, Math.min(5, Math.round(rating)))
+  const clampedRating = clampInt(rating, 0, 5, 0)
 
   // 评分 >= 3 为回忆成功，递增间隔；< 3 归零重学
   if (clampedRating >= 3) {
@@ -32,7 +37,7 @@ export function calculateSm2(params: Sm2Params, rating: number, now: Date = new 
     } else if (newReps === 1) {
       newInterval = 6
     } else {
-      newInterval = Math.max(1, Math.round(newInterval * newEase))
+      newInterval = clampInt(newInterval * newEase, 1, MAX_INTERVAL_DAYS, 1)
     }
     newReps += 1
   } else {
@@ -40,14 +45,16 @@ export function calculateSm2(params: Sm2Params, rating: number, now: Date = new 
     newInterval = 1
   }
 
+  newInterval = clampInt(newInterval, 1, MAX_INTERVAL_DAYS, 1)
+
   // 经典 SM-2 难度因子迭代公式
-  newEase = newEase + (0.1 - (5 - clampedRating) * (0.08 + (5 - clampedRating) * 0.02))
-  if (newEase < 1.3) newEase = 1.3
-  if (newEase > 3.0) newEase = 3.0
+  const delta = 0.1 - (5 - clampedRating) * (0.08 + (5 - clampedRating) * 0.02)
+  newEase = clampFinite(newEase + delta, 1.3, 3.0, 2.5)
 
   // 计算到期时间 ISO
-  const dueTime = now.getTime() + newInterval * 24 * 60 * 60 * 1000
-  const dueAt = new Date(dueTime).toISOString()
+  const nowMs = now.getTime()
+  const baseMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const dueAt = new Date(baseMs + newInterval * DAY_MS).toISOString()
 
   return {
     reps: newReps,

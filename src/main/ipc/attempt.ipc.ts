@@ -4,6 +4,7 @@ import { IPC } from '../../shared/ipc-channels'
 import { attemptRepo } from '../db/repositories/attempt.repository'
 import { paperRepo } from '../db/repositories/paper.repository'
 import { guard, ipcFail } from '../utils/errors'
+import { parseOrFail } from './helpers'
 
 /**
  * 作答通道。三段式：① Zod 校验入参 → ② 调仓储 → ③ 结构化错误。
@@ -23,7 +24,7 @@ const startInput = z.object({
 const submitAnswerInput = z.object({
   questionId: z.number().int().positive(),
   selectedLabel: z.enum(['A', 'B', 'C', 'D']).nullable(),
-  timeSpentMs: z.number().int().min(0),
+  timeSpentMs: z.number().int().min(0).max(86_400_000),
   flagged: z.boolean()
 })
 
@@ -32,17 +33,6 @@ const submitInput = z.object({
   // 一套卷固定 25 题；给数组设上限，避免异常入参把单次事务撑到几万行
   answers: z.array(submitAnswerInput).max(25)
 })
-
-function parseOrFail<T>(schema: z.ZodType<T>, raw: unknown, hint: string): T {
-  const parsed = schema.safeParse(raw)
-  if (!parsed.success) {
-    const reason = parsed.error.issues
-      .map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`)
-      .join('; ')
-    ipcFail('VALIDATION', `${hint}（${reason}）`)
-  }
-  return parsed.data
-}
 
 export function registerAttemptIpc(): void {
   ipcMain.handle(IPC.ATTEMPT_START, (_event, raw: unknown) =>

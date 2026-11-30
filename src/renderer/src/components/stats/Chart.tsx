@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { EChartsOption } from 'echarts'
+import type { EChartsOption } from '../../lib/echarts-setup'
 import { useEcharts } from '../../hooks/useEcharts'
 import { useThemeScopeVersion } from '../../lib/css-color'
 import { cn } from '../../lib/cn'
@@ -23,6 +23,7 @@ export default function Chart({ option, getOption, className }: ChartProps): Rea
   }, [])
 
   const resolvedOption = useMemo(() => {
+    void themeVersion
     if (getOption) {
       if (!mounted) return null
       const palette = chartPalette(containerRef.current)

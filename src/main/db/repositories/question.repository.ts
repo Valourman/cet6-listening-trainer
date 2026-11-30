@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
+import { toQuestionType, toSection } from './common'
 import type {
   QuestionDetail,
   QuestionType,
@@ -69,18 +70,6 @@ interface OptionRow {
 }
 
 const QUESTION_COLUMNS = `id, q_no, type, stem, stem_source, audio_start_ms, audio_end_ms`
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
-    return raw
-  }
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
 
 function toPaperLevel(raw: string | null, title: string): 'CET4' | 'CET6' {
   const upperLevel = (raw ?? '').toUpperCase()
@@ -197,10 +186,15 @@ export function createQuestionRepository(db: Database.Database): QuestionReposit
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: QuestionRepository | null = null
 
 function repo(): QuestionRepository {
-  singleton ??= createQuestionRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createQuestionRepository(currentDb)
+  }
   return singleton
 }
 

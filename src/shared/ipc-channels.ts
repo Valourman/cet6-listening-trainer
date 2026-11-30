@@ -32,6 +32,7 @@ export const IPC = {
   WRONGBOOK_ADD_READING_BATCH: 'wrongbook:add-reading-batch',
   WRONGBOOK_LIST_WT: 'wrongbook:list-wt',
   WRONGBOOK_UPDATE_WT: 'wrongbook:update-wt',
+  WRONGBOOK_RECORD_REVIEW: 'wrongbook:record-review',
 
   // ---- 生词本与词书 ----
   VOCAB_ADD: 'vocab:add',
@@ -55,6 +56,8 @@ export const IPC = {
   AI_PREVIEW_OPTIONS: 'ai:preview-options',
   AI_ABORT: 'ai:abort',
   AI_TEST_CONNECTION: 'ai:test-connection',
+  AI_CACHE_STATS: 'ai:cache-stats',
+  AI_CACHE_CLEAR: 'ai:cache-clear',
 
   // ---- 逐句听写 ----
   DICTATION_SUBMIT: 'dictation:submit',
@@ -99,7 +102,21 @@ export const IPC = {
   MOCK_GET_RESULT: 'mock:get-result',
   MOCK_GRADE_SUBJECTIVE: 'mock:grade-subjective',
   MOCK_SET_SELF_SCORE: 'mock:set-self-score',
-  MOCK_ABANDON: 'mock:abandon'
+  MOCK_ABANDON: 'mock:abandon',
+  MOCK_SET_CLOSE_GUARD: 'mock:set-close-guard',
+  MOCK_FLUSH_ACK: 'mock:flush-ack',
+
+  // ---- 数据备份、恢复与导出 ----
+  DATA_EXPORT_BACKUP: 'data:export-backup',
+  DATA_IMPORT_BACKUP: 'data:import-backup',
+  DATA_EXPORT_VOCAB_CSV: 'data:export-vocab-csv',
+  DATA_EXPORT_WRONGBOOK_MD: 'data:export-wrongbook-md',
+  DATA_RELAUNCH: 'data:relaunch',
+
+  // ---- 自动更新（差量） ----
+  UPDATE_CHECK: 'update:check',
+  UPDATE_DOWNLOAD: 'update:download',
+  UPDATE_INSTALL: 'update:install'
 } as const
 
 /**
@@ -109,7 +126,10 @@ export const IPC = {
 export const IPC_EVENTS = {
   AI_CHUNK: 'ai:chunk',
   AI_DONE: 'ai:done',
-  WT_LAN_IMAGE_RECEIVED: 'wt:lan-image-received'
+  WT_LAN_IMAGE_RECEIVED: 'wt:lan-image-received',
+  MOCK_FLUSH_BEFORE_CLOSE: 'mock:flush-before-close',
+  MOCK_GRADE_PROGRESS: 'mock:grade-progress',
+  UPDATE_STATUS: 'update:status'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]

@@ -1,12 +1,45 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/types/domain'
 import {
   shouldHandleDictationKey,
   type DictationResult,
   type DictationToken
 } from '../../lib/dictation'
-import { Badge, Button, IconButton, RotateCcwIcon } from '../ui'
+import { call } from '../../lib/ipc'
+import { Badge, Button, IconButton, RotateCcwIcon, toast } from '../ui'
 import { cn } from '../../lib/cn'
+import SpeakerBadge from './SpeakerBadge'
+import { resolveSpeaker } from './speaker'
+
+const DICTATION_STOP_WORDS = new Set([
+  'about', 'after', 'again', 'against', 'always', 'another', 'around', 'because', 'before',
+  'being', 'below', 'between', 'could', 'doing', 'during', 'every', 'first', 'found', 'great',
+  'having', 'their', 'there', 'these', 'thing', 'think', 'those', 'through', 'today', 'under',
+  'until', 'using', 'where', 'which', 'while', 'would', 'yours', 'myself', 'other'
+])
+
+/** 从单句听写差异提取失分实词（小写、去重、长度≥4） */
+export function extractMissedDictationWords(result: DictationResult | null): string[] {
+  if (!result) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const t of result.tokens) {
+    const raw = t.type === 'missing' ? t.text : t.type === 'wrong' ? t.expected : ''
+    const w = raw.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '')
+    if (w.length < 4 || DICTATION_STOP_WORDS.has(w) || seen.has(w)) continue
+    seen.add(w)
+    out.push(w)
+  }
+  return out
+}
+
+/** 生成关键词首字母+词长挖空轮廓（虚词/短词直接保留，按英文词段逐段挖空消除引号/连字符泄题） */
+function buildClozeHint(sentence: string): string {
+  return sentence.replace(/[A-Za-z]+/g, (word) => {
+    if (word.length <= 3) return word
+    return `${word[0]}${'_'.repeat(Math.min(8, word.length - 1))}`
+  })
+}
 
 interface DictationRowProps {
   line: TranscriptLine
@@ -66,7 +99,7 @@ function TokenView({ token }: { token: DictationToken }): React.JSX.Element {
   )
 }
 
-export default function DictationRow({
+const DictationRow = memo(function DictationRow({
   line,
   isActive,
   isFocused,
@@ -79,6 +112,73 @@ export default function DictationRow({
 }: DictationRowProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const isComposingRef = useRef(false)
+  const [showClozeHint, setShowClozeHint] = useState(false)
+  const [addingWrongWords, setAddingWrongWords] = useState(false)
+  const [addedWrongWords, setAddedWrongWords] = useState(false)
+
+  const { speaker, cleanText } = useMemo(
+    () => resolveSpeaker(line.speaker, line.textEn),
+    [line.speaker, line.textEn]
+  )
+  const missedWords = useMemo(() => extractMissedDictationWords(result), [result])
+  const missedSignature = useMemo(() => missedWords.join('|'), [missedWords])
+  const mountedRef = useRef(true)
+  const missedSignatureRef = useRef(missedSignature)
+  missedSignatureRef.current = missedSignature
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setAddedWrongWords(false)
+  }, [missedSignature])
+
+  const clozeHint = useMemo(
+    () => (showClozeHint ? buildClozeHint(cleanText) : ''),
+    [showClozeHint, cleanText]
+  )
+
+  const handleCollectMissedWords = async (e: React.MouseEvent): Promise<void> => {
+    e.stopPropagation()
+    if (missedWords.length === 0 || addingWrongWords) return
+    const reqSig = missedSignature
+    setAddingWrongWords(true)
+    try {
+      const enriched = await Promise.all(
+        missedWords.map(async (w) => {
+          try {
+            const hit = await call(() => window.api.vocab.lookup(w))
+            return {
+              word: hit.found ? hit.word : w,
+              phonetic: hit.phonetic ?? null,
+              definition: hit.definition || '听写错词',
+              sourceContext: cleanText
+            }
+          } catch {
+            return { word: w, phonetic: null, definition: '听写错词', sourceContext: cleanText }
+          }
+        })
+      )
+      const res = await call(() => window.api.vocab.addBatch(enriched))
+      if (!mountedRef.current) return
+      if (missedSignatureRef.current === reqSig) {
+        setAddedWrongWords(true)
+      }
+      toast.success(`已收录 ${res.added} 个听写错词到生词本${res.skipped ? `（跳过 ${res.skipped} 个已存在）` : ''}`)
+    } catch (err) {
+      if (mountedRef.current) {
+        toast.error(`收录失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    } finally {
+      if (mountedRef.current) {
+        setAddingWrongWords(false)
+      }
+    }
+  }
 
   useEffect(() => {
     if (isFocused && inputRef.current) {
@@ -116,14 +216,39 @@ export default function DictationRow({
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="font-mono text-caption text-ink-3 tnum">#{line.seq}</span>
-          {line.speaker && (
-            <span className="rounded-xs border border-line bg-surface px-1.5 py-0.5 font-mono text-caption text-ink-2">
-              {line.speaker}
-            </span>
-          )}
+          <SpeakerBadge speaker={speaker} />
         </div>
 
         <div className="flex items-center gap-2">
+          {!result && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                setShowClozeHint((v) => !v)
+              }}
+              className={cn(
+                'rounded-sm border px-2 py-0.5 text-micro transition-colors',
+                showClozeHint
+                  ? 'border-accent/45 bg-accent-soft text-accent'
+                  : 'border-line bg-surface text-ink-3 hover:text-ink-2'
+              )}
+              title="显示实词首字母与词长轮廓提示，降低盲打门槛"
+            >
+              {showClozeHint ? '隐藏挖空提示' : '首字母提示'}
+            </button>
+          )}
+          {result && missedWords.length > 0 && (
+            <Button
+              size="xs"
+              variant="outline"
+              loading={addingWrongWords}
+              disabled={addedWrongWords}
+              onClick={(e) => void handleCollectMissedWords(e)}
+            >
+              {addedWrongWords ? '错词已入本' : `收错词入本 (${missedWords.length})`}
+            </Button>
+          )}
           {result && (
             <Badge tone={result.passed ? 'ok' : 'bad'} className="font-mono text-micro tnum">
               {result.passed ? '通过' : '未通过'} {Math.round(result.score * 100)}%
@@ -142,6 +267,15 @@ export default function DictationRow({
           </IconButton>
         </div>
       </div>
+
+      {!result && showClozeHint && clozeHint && (
+        <p
+          lang="en"
+          className="mb-2 rounded-ctl border border-dashed border-accent/35 bg-surface px-3 py-1.5 font-mono text-fine leading-relaxed text-ink-2"
+        >
+          {clozeHint}
+        </p>
+      )}
 
       {/* 判分后的逐词四维差异反馈（颜色 + 线型 + 符号前缀 + 图例） */}
       {result && (
@@ -208,4 +342,6 @@ export default function DictationRow({
       </div>
     </div>
   )
-}
+})
+
+export default DictationRow

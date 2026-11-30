@@ -2,7 +2,9 @@ import type Database from 'better-sqlite3'
 import { getDb } from '../index'
 import { scoreAttempt } from '../../services/scoring.service'
 import { ipcFail } from '../../utils/errors'
+import { clampInt } from '../../utils/numbers'
 import { createWrongBookRepository } from './wrongbook.repository'
+import { toSection } from './common'
 import type {
   AttemptMode,
   AttemptResult,
@@ -26,6 +28,8 @@ const STATUS_SUBMITTED = 'submitted'
 const STATUS_ABANDONED = 'abandoned'
 
 const SECTION_CODES: readonly SectionCode[] = ['A', 'B', 'C'] as const
+/** 单次作答耗时封顶 24 小时，防止电脑休眠跨天污染学习时长统计 */
+const MAX_DURATION_MS = 86_400_000
 
 export interface AttemptRepository {
   create(paperId: number, mode: AttemptMode, totalCount: number): number
@@ -74,11 +78,6 @@ interface ResultRow {
  */
 function conflict(message: string): never {
   return ipcFail('CONFLICT', message)
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
 }
 
 function toMode(raw: string): AttemptMode {
@@ -131,7 +130,13 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
       const { cnt } = questionCountStmt.get(paperId) as { cnt: number }
       if (cnt === 0) ipcFail('NOT_FOUND', `试卷 ${paperId} 没有题目`)
 
-      const info = insertAttemptStmt.run(paperId, mode, new Date().toISOString(), totalCount)
+      const effectiveTotalCount = cnt > 0 ? cnt : clampInt(totalCount, 0, 1000, 0)
+      const info = insertAttemptStmt.run(
+        paperId,
+        mode,
+        new Date().toISOString(),
+        effectiveTotalCount
+      )
       return Number(info.lastInsertRowid)
     }
   )
@@ -175,25 +180,30 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
     const answerByQuestionId = new Map(answers.map((a) => [a.questionId, a]))
     for (const item of scored.items) {
       const submitted = answerByQuestionId.get(item.questionId)
+      const timeSpentMs =
+        submitted?.timeSpentMs != null
+          ? clampInt(submitted.timeSpentMs, 0, MAX_DURATION_MS, 0)
+          : null
       insertAnswerStmt.run(
         attemptId,
         item.questionId,
         submitted?.selectedLabel ?? null,
         item.isCorrect ? 1 : 0,
-        submitted?.timeSpentMs ?? null,
+        timeSpentMs,
         submitted?.flagged ? 1 : 0
       )
     }
 
-    // ② 更新会话：耗时取 started_at → 现在，不信渲染进程上报的时长
+    // ② 更新会话：耗时取 started_at → 现在，不信渲染进程上报的时长，封顶 24 小时防休眠跨天污染
     const finishedAt = new Date()
+    const finishedIso = finishedAt.toISOString()
     const startedMs = Date.parse(attempt.started_at)
     const durationMs = Number.isFinite(startedMs)
-      ? Math.max(0, finishedAt.getTime() - startedMs)
+      ? clampInt(finishedAt.getTime() - startedMs, 0, MAX_DURATION_MS, 0)
       : 0
     updateAttemptStmt.run(
       STATUS_SUBMITTED,
-      finishedAt.toISOString(),
+      finishedIso,
       durationMs,
       scored.correctCount,
       scored.scaledScore,
@@ -206,7 +216,7 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
     //    答对的题也不动旧记录（用户可能还要复习）。
     for (const item of scored.items) {
       if (!item.isCorrect && item.selectedLabel !== null) {
-        wrongBook.upsert(item.questionId, finishedAt.toISOString())
+        wrongBook.upsert(item.questionId, finishedIso)
       }
     }
   })
@@ -269,11 +279,16 @@ export function createAttemptRepository(db: Database.Database): AttemptRepositor
   }
 }
 
+let cachedDb: Database.Database | null = null
 let singleton: AttemptRepository | null = null
 
-/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行。 */
+/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行；数据库重建时自动刷新。 */
 function repo(): AttemptRepository {
-  singleton ??= createAttemptRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    cachedDb = currentDb
+    singleton = createAttemptRepository(currentDb)
+  }
   return singleton
 }
 

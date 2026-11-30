@@ -1,18 +1,18 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
+import { addLocalDays, formatLocalDate } from '../../../shared/date'
 import { getWordbooksDataset } from '../../services/vocab/wordbook.service'
+import { toQuestionType, toSection } from './common'
 import type {
   AttemptMode,
   DailyActivityPoint,
   ListeningExtraStats,
   MockExamStatsSummary,
   OverallStatsSummary,
-  QuestionType,
   RadarDimensionItem,
   ReadingPassageType,
   ReadingSectionCode,
   ReadingStatsSummary,
-  SectionCode,
   StatsOverview,
   StatsRange,
   SubjectBreakdownItem,
@@ -56,8 +56,17 @@ function rangeStart(range: StatsRange, now: Date): string {
   return new Date(now.getTime() - days * DAY_MS).toISOString()
 }
 
+function tableExists(db: Database.Database, tableName: string): boolean {
+  const row = db
+    .prepare<[string], { name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`
+    )
+    .get(tableName)
+  return Boolean(row)
+}
+
 function dateStr(d: Date): string {
-  return d.toISOString().slice(0, 10)
+  return formatLocalDate(d)
 }
 
 function round1(val: number | null): number | null {
@@ -73,18 +82,6 @@ function roundInt(val: number | null): number | null {
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0
   return Math.max(0, Math.min(1, v))
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
-    return raw
-  }
-  throw new Error(`[DB] 非法 type 值：${raw}`)
 }
 
 function toReadingSection(raw: string): ReadingSectionCode {
@@ -116,8 +113,17 @@ interface TotalsRow {
 interface DateRow {
   d: string
 }
+interface DailyCountRow {
+  d: string
+  cnt: number
+}
 interface DailyDurationRow {
   d: string
+  study_ms: number
+}
+interface ExtraActivityDailyRow {
+  d: string
+  cnt: number
   study_ms: number
 }
 interface TrendRow {
@@ -267,7 +273,7 @@ export function createStatsRepository(
       WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)`
   )
   const listeningDailyDurationStmt = db.prepare(
-    `SELECT date(a.started_at) AS d,
+    `SELECT date(a.started_at, 'localtime') AS d,
             COALESCE(SUM(a.duration_ms), 0) AS study_ms
        FROM attempts a
       WHERE a.status = 'submitted' AND a.started_at >= ? AND (? IS NULL OR a.mode = ?)
@@ -275,7 +281,7 @@ export function createStatsRepository(
       ORDER BY d ASC`
   )
   const trendStmt = db.prepare(
-    `SELECT date(a.started_at) AS d,
+    `SELECT date(a.started_at, 'localtime') AS d,
             COUNT(aa.id) AS cnt,
             COALESCE(SUM(CASE WHEN aa.is_correct = 1 THEN 1 ELSE 0 END), 0) AS correct
        FROM attempts a
@@ -333,30 +339,63 @@ export function createStatsRepository(
       WHERE created_at >= ?`
   )
 
-  // ---- 跨全科全历史连续学习天数（不随 range 截断） ----
+  const drillDailyStmt = db.prepare(
+    `SELECT date(started_at, 'localtime') AS d,
+            COALESCE(SUM(total_count), 0) AS cnt
+       FROM drill_sessions
+      WHERE finished_at IS NOT NULL AND started_at >= ?
+      GROUP BY d
+      ORDER BY d ASC`
+  )
+  const dictationDailyStmt = db.prepare(
+    `SELECT date(created_at, 'localtime') AS d,
+            COUNT(*) AS cnt
+       FROM dictation_results
+      WHERE created_at >= ?
+      GROUP BY d
+      ORDER BY d ASC`
+  )
+  const extraActivityDailyStmt = db.prepare(
+    `SELECT date(started_at, 'localtime') AS d,
+            COUNT(*) AS cnt,
+            COALESCE(SUM(duration_ms), 0) AS study_ms
+       FROM activity_log
+      WHERE kind IN ('dictation', 'drill', 'wrongbook_review') AND started_at >= ?
+      GROUP BY d
+      ORDER BY d ASC`
+  )
+  const wordbookDailyDatesStmt = db.prepare(
+    `SELECT date(last_reviewed_at, 'localtime') AS d
+       FROM wordbook_progress
+      WHERE last_reviewed_at IS NOT NULL AND last_reviewed_at >= ?
+      GROUP BY d
+      ORDER BY d ASC`
+  )
+
+  // ---- 跨全科全历史连续学习天数（不随 range 截断，按本机本地自然日统计） ----
   const allSubjectDatesStmt = db.prepare(
     `SELECT d FROM (
-       SELECT date(started_at) AS d FROM attempts WHERE status = 'submitted'
+       SELECT date(started_at, 'localtime') AS d FROM attempts WHERE status = 'submitted'
        UNION
-       SELECT date(started_at) AS d FROM reading_attempts
+       SELECT date(started_at, 'localtime') AS d FROM reading_attempts
        UNION
-       SELECT date(updated_at) AS d FROM writing_translation_submissions
+       SELECT date(created_at, 'localtime') AS d FROM writing_translation_submissions
        UNION
-       SELECT date(started_at) AS d FROM mock_exam_sessions WHERE status = 'submitted'
+       SELECT date(started_at, 'localtime') AS d FROM mock_exam_sessions WHERE status = 'submitted'
        UNION
-       SELECT date(last_reviewed_at) AS d FROM wordbook_progress WHERE last_reviewed_at IS NOT NULL
+       SELECT date(last_reviewed_at, 'localtime') AS d FROM wordbook_progress WHERE last_reviewed_at IS NOT NULL
        UNION
-       SELECT date(started_at) AS d FROM activity_log WHERE kind = 'vocab'
+       SELECT date(started_at, 'localtime') AS d FROM activity_log WHERE kind IN ('vocab', 'dictation', 'drill', 'wrongbook_review')
        UNION
-       SELECT date(started_at) AS d FROM drill_sessions WHERE finished_at IS NOT NULL
+       SELECT date(started_at, 'localtime') AS d FROM drill_sessions WHERE finished_at IS NOT NULL
        UNION
-       SELECT date(created_at) AS d FROM dictation_results
+       SELECT date(created_at, 'localtime') AS d FROM dictation_results
      )
      WHERE d IS NOT NULL
      ORDER BY d DESC`
   )
 
-  // ---- 写作与翻译 ----
+  // ---- 写作与翻译（严格按 created_at 聚合，避免重跑 AI 批改把历史练习时长瞬移到今天） ----
   const wtStmt = db.prepare(
     `SELECT COUNT(*) AS total_submissions,
             COALESCE(SUM(CASE WHEN task_type = 'writing' THEN 1 ELSE 0 END), 0) AS writing_count,
@@ -372,24 +411,24 @@ export function createStatsRepository(
             COUNT(DISTINCT set_key) AS distinct_sets,
             COALESCE(SUM(duration_ms), 0) AS total_study_ms
        FROM writing_translation_submissions
-      WHERE updated_at >= ?`
+      WHERE created_at >= ?`
   )
   const wtTrendStmt = db.prepare(
-    `SELECT date(updated_at) AS d,
+    `SELECT date(created_at, 'localtime') AS d,
             task_type,
             ai_score AS score,
             word_count,
             set_key
        FROM writing_translation_submissions
-      WHERE updated_at >= ? AND ai_score IS NOT NULL
-      ORDER BY updated_at ASC, id ASC`
+      WHERE created_at >= ? AND ai_score IS NOT NULL
+      ORDER BY created_at ASC, id ASC`
   )
   const wtDailyStmt = db.prepare(
-    `SELECT date(updated_at) AS d,
+    `SELECT date(created_at, 'localtime') AS d,
             COUNT(*) AS cnt,
             COALESCE(SUM(duration_ms), 0) AS study_ms
        FROM writing_translation_submissions
-      WHERE updated_at >= ?
+      WHERE created_at >= ?
       GROUP BY d
       ORDER BY d ASC`
   )
@@ -433,7 +472,7 @@ export function createStatsRepository(
       ORDER BY CASE rp.passage_type WHEN 'banked_cloze' THEN 1 WHEN 'matching' THEN 2 ELSE 3 END`
   )
   const readingDailyStmt = db.prepare(
-    `SELECT date(started_at) AS d,
+    `SELECT date(started_at, 'localtime') AS d,
             COALESCE(SUM(total_count), 0) AS cnt,
             COALESCE(SUM(correct_count), 0) AS correct,
             COALESCE(SUM(duration_ms), 0) AS study_ms,
@@ -464,7 +503,7 @@ export function createStatsRepository(
   )
   const mockTrendStmt = db.prepare(
     `SELECT id,
-            date(started_at) AS d,
+            date(started_at, 'localtime') AS d,
             title,
             level,
             total_score,
@@ -496,7 +535,7 @@ export function createStatsRepository(
       GROUP BY book_id`
   )
   const vocabDailyStmt = db.prepare(
-    `SELECT date(started_at) AS d,
+    `SELECT date(started_at, 'localtime') AS d,
             COUNT(*) AS reviews,
             COALESCE(SUM(duration_ms), 0) AS study_ms
        FROM activity_log
@@ -506,7 +545,7 @@ export function createStatsRepository(
   )
 
   /**
-   * 跨全科、全历史连续学习天数：
+   * 跨全科、全历史连续学习天数（按本机本地自然日计算）：
    * 从今天往前数；今天还没打卡不算断（当天尚未结束），退回昨天起算；遇到缺口立即停止。
    */
   function allSubjectStreakDays(currentNow: Date): number {
@@ -514,14 +553,11 @@ export function createStatsRepository(
     if (rows.length === 0) return 0
     const dates = new Set(rows.map((r) => r.d))
 
-    let cursor = new Date(`${dateStr(currentNow)}T00:00:00.000Z`)
-    if (!dates.has(dateStr(cursor))) {
-      cursor = new Date(cursor.getTime() - DAY_MS)
-    }
+    const today = dateStr(currentNow)
+    const startOffset = dates.has(today) ? 0 : 1
     let streak = 0
-    while (dates.has(dateStr(cursor))) {
+    for (let i = startOffset; dates.has(addLocalDays(today, -i)); i += 1) {
       streak += 1
-      cursor = new Date(cursor.getTime() - DAY_MS)
     }
     return streak
   }
@@ -596,7 +632,7 @@ export function createStatsRepository(
         })
       )
       const typeAccuracy = (typeStmt.all(start, modeParam, modeParam) as GroupRow[]).map((r) => ({
-        type: toType(r.key),
+        type: toQuestionType(r.key),
         accuracy: accuracy(r.correct, r.total),
         total: r.total
       }))
@@ -628,6 +664,28 @@ export function createStatsRepository(
       const wtRow = wtStmt.get(start) as WtStatsRow
       const wtTrendRows = wtTrendStmt.all(start) as WtTrendRow[]
       const wtDailyRows = wtDailyStmt.all(start) as WtDailyRow[]
+      let wtReviewTotal = 0
+      let wtReviewMastered = 0
+      if (tableExists(db, 'writing_translation_submissions')) {
+        const hasWtReview = tableExists(db, 'wt_review_book')
+        const wtReviewSummary = db
+          .prepare<[], { total: number; reviewed: number }>(
+            hasWtReview
+              ? `SELECT COUNT(*) AS total,
+                        COALESCE(SUM(CASE WHEN COALESCE(r.status, 0) = 2 THEN 1 ELSE 0 END), 0) AS reviewed
+                   FROM writing_translation_submissions s
+                   LEFT JOIN wt_review_book r ON r.submission_id = s.id
+                  WHERE length(trim(s.content)) > 0`
+              : `SELECT COUNT(*) AS total, 0 AS reviewed
+                   FROM writing_translation_submissions
+                  WHERE length(trim(content)) > 0`
+          )
+          .get()
+        if (wtReviewSummary) {
+          wtReviewTotal = wtReviewSummary.total
+          wtReviewMastered = wtReviewSummary.reviewed
+        }
+      }
       const writingTranslation: WtStatsSummary = {
         totalSubmissions: wtRow.total_submissions,
         writingCount: wtRow.writing_count,
@@ -642,6 +700,8 @@ export function createStatsRepository(
         avgWritingWords: roundInt(wtRow.avg_writing_words),
         avgTranslationWords: roundInt(wtRow.avg_translation_words),
         distinctSets: wtRow.distinct_sets,
+        reviewTotal: wtReviewTotal,
+        reviewMastered: wtReviewMastered,
         scoreTrend: wtTrendRows.map((r) => ({
           date: r.d,
           taskType: r.task_type === 'translation' ? 'translation' : 'writing',
@@ -665,10 +725,37 @@ export function createStatsRepository(
         modeParam,
         modeParam
       ) as ReadingDailyRow[]
+      let readingWrongTotal = 0
+      let readingWrongMastered = 0
+      if (tableExists(db, 'reading_wrong_book')) {
+        const rwRow = db
+          .prepare<[], { total: number; mastered: number }>(
+            `SELECT COUNT(*) AS total,
+                    COALESCE(SUM(CASE WHEN mastered = 2 THEN 1 ELSE 0 END), 0) AS mastered
+               FROM reading_wrong_book`
+          )
+          .get()
+        if (rwRow) {
+          readingWrongTotal = rwRow.total
+          readingWrongMastered = rwRow.mastered
+        }
+      }
+
+      const readingOverallAccuracy = accuracy(
+        readingTotals.correct_questions,
+        readingTotals.total_questions
+      )
+      // 与雷达图口径一致：优先用整卷折算均分 avg_full_score；仅有单篇练习时用整体正确率折算至 248.5，不被单篇 35.5/71 拉低
+      const readingAvgScaledScore =
+        readingTotals.avg_full_score !== null
+          ? readingTotals.avg_full_score
+          : readingTotals.total_questions > 0
+            ? readingOverallAccuracy * 248.5
+            : null
 
       const reading: ReadingStatsSummary = {
         totalAttempts: readingTotals.total_attempts,
-        avgScaledScore: round1(readingTotals.avg_score),
+        avgScaledScore: round1(readingAvgScaledScore),
         bestScaledScore: round1(readingTotals.best_score),
         totalStudyMs: readingTotals.total_study_ms,
         sectionAccuracy: readingSecRows.map((r) => ({
@@ -678,9 +765,11 @@ export function createStatsRepository(
         })),
         totalQuestions: readingTotals.total_questions,
         correctQuestions: readingTotals.correct_questions,
-        overallAccuracy: accuracy(readingTotals.correct_questions, readingTotals.total_questions),
+        overallAccuracy: readingOverallAccuracy,
         practicedPapers: readingTotals.practiced_papers,
         totalPapers: readingTotalPapers,
+        wrongTotal: readingWrongTotal,
+        wrongMastered: readingWrongMastered,
         passageTypeAccuracy: readingPassageTypeRows.map((r) => ({
           type: toReadingPassageType(r.passage_type),
           accuracy: accuracy(r.correct, r.total),
@@ -690,7 +779,13 @@ export function createStatsRepository(
           date: r.d,
           accuracy: accuracy(r.correct, r.cnt),
           count: r.cnt,
-          avgScaledScore: round1(r.avg_full_score ?? r.avg_any_score)
+          avgScaledScore: round1(
+            r.avg_full_score !== null
+              ? r.avg_full_score
+              : r.cnt > 0
+                ? accuracy(r.correct, r.cnt) * 248.5
+                : r.avg_any_score
+          )
         }))
       }
 
@@ -753,11 +848,16 @@ export function createStatsRepository(
         }))
       }
 
-      // 6. 全科去重汇总 overall
+      // 6. 全科去重汇总 overall（合并听写、组卷、错题复习与词书打卡日，保证 activeDays >= streakDays）
       const streak = allSubjectStreakDays(currentNow)
+      const drillDailyRows = drillDailyStmt.all(start) as DailyCountRow[]
+      const dictationDailyRows = dictationDailyStmt.all(start) as DailyCountRow[]
+      const extraActivityDailyRows = extraActivityDailyStmt.all(start) as ExtraActivityDailyRow[]
+      const wordbookDailyDates = wordbookDailyDatesStmt.all(start) as DateRow[]
+      const extraActivityStudyMs = extraActivityDailyRows.reduce((s, r) => s + r.study_ms, 0)
 
-      // 严格去重总时长：仅汇总 4 科独立落库表，不重复叠加 mock_exam_sessions
-      const listeningMs = totals.total_study_ms
+      // 严格去重总时长：仅汇总各独立落库源（含 dictation/drill/wrongbook_review 日志），不重复叠加 mock_exam_sessions
+      const listeningMs = totals.total_study_ms + extraActivityStudyMs
       const readingMs = readingTotals.total_study_ms
       const wtMs = wtRow.total_study_ms
       const vocabMs = vocabTotalStudyMs
@@ -798,7 +898,7 @@ export function createStatsRepository(
         }
       ]
 
-      // 合并四科按日活跃（时长严格使用无 JOIN 聚合表，避免行数膨胀）
+      // 合并全科按日活跃（时长严格使用无 JOIN 聚合表，避免行数膨胀）
       const dailyMap = new Map<string, DailyActivityPoint>()
       const getOrCreateDay = (d: string): DailyActivityPoint => {
         let pt = dailyMap.get(d)
@@ -822,6 +922,15 @@ export function createStatsRepository(
       for (const r of listeningDailyDur) {
         getOrCreateDay(r.d).studyMs += r.study_ms
       }
+      for (const r of drillDailyRows) {
+        getOrCreateDay(r.d).listeningCount += r.cnt
+      }
+      for (const r of dictationDailyRows) {
+        getOrCreateDay(r.d).listeningCount += r.cnt
+      }
+      for (const r of extraActivityDailyRows) {
+        getOrCreateDay(r.d).studyMs += r.study_ms
+      }
       for (const r of readingDailyRows) {
         const pt = getOrCreateDay(r.d)
         pt.readingCount += r.cnt
@@ -837,6 +946,12 @@ export function createStatsRepository(
         pt.vocabCount += r.reviews
         pt.studyMs += r.study_ms
       }
+      for (const r of wordbookDailyDates) {
+        getOrCreateDay(r.d)
+      }
+      for (const r of mockTrendRows) {
+        getOrCreateDay(r.d)
+      }
 
       const dailyActivity = Array.from(dailyMap.values()).sort((a, b) =>
         a.date.localeCompare(b.date)
@@ -849,13 +964,7 @@ export function createStatsRepository(
           : totals.total_questions > 0
             ? listeningExtra.overallAccuracy * 248.5
             : null
-      // 阅读优先用整卷均值；仅有单篇练习时用整体正确率折算，防止单篇满分偏差拉低能力值
-      const readingRadarScore =
-        readingTotals.avg_full_score !== null
-          ? readingTotals.avg_full_score
-          : readingTotals.total_questions > 0
-            ? reading.overallAccuracy * 248.5
-            : null
+      const readingRadarScore = readingAvgScaledScore
       const writingRadarScore = wtRow.avg_writing_score ?? mockRow.avg_writing
       const writingSampleCount =
         wtRow.graded_writing_count > 0
@@ -952,10 +1061,15 @@ export function createStatsRepository(
 }
 
 let singleton: StatsRepository | null = null
+let cachedDb: Database.Database | null = null
 
-/** 主进程单例。首次调用时才打开连接，保证 getDb() 里的迁移已执行。 */
+/** 主进程单例。首次调用或数据库连接重建时自动重建，保证 getDb() 迁移与热重载一致。 */
 function repo(): StatsRepository {
-  singleton ??= createStatsRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    singleton = createStatsRepository(currentDb)
+    cachedDb = currentDb
+  }
   return singleton
 }
 

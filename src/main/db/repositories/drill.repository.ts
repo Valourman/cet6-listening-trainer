@@ -1,9 +1,8 @@
 import type Database from 'better-sqlite3'
 import { getDb } from '../index'
-import { resolveAssetFile } from '../../utils/paths'
-import { buildAudioUrl } from '../../../shared/audio-url'
 import { isTopicCode } from '../../../shared/topics'
 import { ipcFail } from '../../utils/errors'
+import { clampInt } from '../../utils/numbers'
 import type {
   DrillAnswerInput,
   DrillComposeResult,
@@ -11,12 +10,10 @@ import type {
   DrillHistoryItem,
   DrillItem,
   DrillSubmitResult,
-  MasteredLevel,
   OptionItem,
-  QuestionType,
-  SectionCode,
   TopicStat
 } from '../../../shared/types/domain'
+import { parseTags, toMastered, toQuestionType, toSection } from './common'
 import {
   composeBankDrill,
   composeDrill,
@@ -44,7 +41,6 @@ interface BaseQuestionRow {
   paper_level: string
   mastered: number
   tags: string | null
-  audio_file_path: string | null
 }
 
 interface CandidateRow extends BaseQuestionRow {
@@ -62,34 +58,6 @@ interface OptionRow {
   question_id: number
   label: string
   content: string
-}
-
-function toSection(raw: string): SectionCode {
-  if (raw === 'A' || raw === 'B' || raw === 'C') return raw
-  throw new Error(`[DB] 非法 section 值：${raw}`)
-}
-
-function toQuestionType(raw: string): QuestionType {
-  if (raw === 'news' || raw === 'long_conversation' || raw === 'passage' || raw === 'lecture') {
-    return raw
-  }
-  throw new Error(`[DB] 非法 type 值：${raw}`)
-}
-
-function toMastered(raw: number): MasteredLevel {
-  if (raw === 1 || raw === 2) return raw
-  return 0
-}
-
-function parseTags(raw: string | null): string[] {
-  if (!raw) return []
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((t): t is string => typeof t === 'string' && t.length > 0)
-  } catch {
-    return []
-  }
 }
 
 function generateSessionId(): string {
@@ -112,7 +80,7 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
   )
 
   const updateSessionFinishStmt = db.prepare(
-    `UPDATE drill_sessions SET correct_count = ?, finished_at = ? WHERE id = ?`
+    `UPDATE drill_sessions SET total_count = ?, correct_count = ?, finished_at = ? WHERE id = ?`
   )
 
   const updateWrongBookCorrectStmt = db.prepare(
@@ -175,12 +143,6 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
 
     return selectedIds.map((questionId) => {
       const row = rowMap.get(questionId)!
-      let audioUrl: string | null = null
-      if (row.audio_file_path) {
-        // 优先命中真实存在的文件（用户目录 / app.asar 内置素材），按试卷级别定位
-        const resolved = resolveAssetFile(row.audio_file_path, row.paper_level)
-        if (resolved) audioUrl = buildAudioUrl(resolved)
-      }
 
       return {
         questionId: row.question_id,
@@ -190,7 +152,7 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
         type: toQuestionType(row.type),
         stem: row.stem,
         options: optionsByQuestion.get(row.question_id) ?? [],
-        audioUrl,
+        audioUrl: null,
         audioStartMs: row.audio_start_ms,
         audioEndMs: row.audio_end_ms,
         paperTitle: row.paper_title,
@@ -204,17 +166,13 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
     const sessionId = generateSessionId()
     const now = new Date().toISOString()
 
-    // 从数据库中提取所有候选错题
-    // audio_assets 与 papers 是一对多（一套卷可能有多段音频），这里必须用相关子查询
-    // 取一条，不能 LEFT JOIN——否则同一题会按音频条数膨胀成多行，组卷时重复入选。
+    // 从数据库中提取所有候选错题（音频 URL 由上层服务通过 paperRepo.getAudioSourceMap 统一装配，避免冗余子查询或 JOIN 膨胀）
     const candidateRows = db
       .prepare(
         `SELECT w.question_id, q.paper_id, q.section, q.q_no, q.type, q.stem,
                 q.audio_start_ms, q.audio_end_ms, p.title AS paper_title,
                 p.level AS paper_level,
-                w.wrong_count, w.last_wrong_at, w.mastered, w.tags,
-                (SELECT a.file_path FROM audio_assets a
-                  WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1) AS audio_file_path
+                w.wrong_count, w.last_wrong_at, w.mastered, w.tags
            FROM wrong_book w
            JOIN questions q ON q.id = w.question_id
            JOIN papers p ON p.id = q.paper_id
@@ -223,7 +181,6 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
       .all() as CandidateRow[]
 
     if (candidateRows.length === 0) {
-      insertSessionStmt.run(sessionId, JSON.stringify(filter), 0, now)
       return { sessionId, items: [] }
     }
 
@@ -244,7 +201,6 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
     // 执行纯函数组卷与加权重排算法
     const selected = composeDrill(candidateItems, filter, sessionId)
     if (selected.length === 0) {
-      insertSessionStmt.run(sessionId, JSON.stringify(filter), 0, now)
       return { sessionId, items: [] }
     }
 
@@ -284,9 +240,7 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
                 p.level AS paper_level, q.topic,
                 COALESCE(w.mastered, 0) AS mastered, w.tags AS tags,
                 COUNT(aa.id) AS attempt_count,
-                AVG(aa.is_correct) AS accuracy,
-                (SELECT a.file_path FROM audio_assets a
-                  WHERE a.paper_id = p.id ORDER BY a.id LIMIT 1) AS audio_file_path
+                AVG(aa.is_correct) AS accuracy
            FROM questions q
            JOIN papers p ON p.id = q.paper_id
            LEFT JOIN wrong_book w ON w.question_id = q.id
@@ -298,7 +252,6 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
       .all(...params) as BankCandidateRow[]
 
     if (candidateRows.length === 0) {
-      insertSessionStmt.run(sessionId, JSON.stringify(filter), 0, now)
       return { sessionId, items: [] }
     }
 
@@ -319,7 +272,6 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
 
     const selected = composeBankDrill(candidateItems, filter, sessionId)
     if (selected.length === 0) {
-      insertSessionStmt.run(sessionId, JSON.stringify(filter), 0, now)
       return { sessionId, items: [] }
     }
 
@@ -360,7 +312,7 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
       const now = new Date().toISOString()
       const questionIds = answers.map((a) => a.questionId)
       if (questionIds.length === 0) {
-        updateSessionFinishStmt.run(0, now, sessionId)
+        updateSessionFinishStmt.run(0, 0, now, sessionId)
         return { total: 0, correct: 0, perQuestion: [] }
       }
 
@@ -374,25 +326,34 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
         answerMap.set(q.id, q.answer_label)
       }
 
+      for (const answer of answers) {
+        if (!answerMap.has(answer.questionId)) {
+          ipcFail('VALIDATION', `题目 ${answer.questionId} 不存在`)
+        }
+      }
+
       const run = db.transaction((): DrillSubmitResult => {
         let correctCount = 0
         const perQuestion: DrillSubmitResult['perQuestion'] = []
 
         for (const answer of answers) {
-          const correctLabel = answerMap.get(answer.questionId) ?? ''
-          const isCorrect = Boolean(answer.selectedLabel) && answer.selectedLabel === correctLabel
+          const correctLabel = answerMap.get(answer.questionId)!.trim().toUpperCase()
+          const trimmedSelected = answer.selectedLabel ? answer.selectedLabel.trim().toUpperCase() : null
+          const normalizedSelected =
+            trimmedSelected && trimmedSelected.length > 0 ? trimmedSelected : null
+          const isCorrect = normalizedSelected !== null && normalizedSelected === correctLabel
 
           if (isCorrect) {
             correctCount++
             updateWrongBookCorrectStmt.run(now, answer.questionId)
-          } else {
+          } else if (normalizedSelected !== null) {
             upsertWrongBookIncorrectStmt.run(answer.questionId, now, now)
           }
 
           insertAnswerStmt.run(
             sessionId,
             answer.questionId,
-            answer.selectedLabel,
+            normalizedSelected,
             isCorrect ? 1 : 0,
             now
           )
@@ -401,11 +362,11 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
             questionId: answer.questionId,
             isCorrect,
             answerLabel: correctLabel,
-            selectedLabel: answer.selectedLabel
+            selectedLabel: normalizedSelected
           })
         }
 
-        updateSessionFinishStmt.run(correctCount, now, sessionId)
+        updateSessionFinishStmt.run(answers.length, correctCount, now, sessionId)
 
         return {
           total: answers.length,
@@ -418,7 +379,8 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
     },
 
     listHistory(limit = 20): DrillHistoryItem[] {
-      const rows = historyStmt.all(limit) as {
+      const safeLimit = clampInt(limit, 1, 200, 20)
+      const rows = historyStmt.all(safeLimit) as {
         id: string
         filter_json: string
         total_count: number
@@ -461,9 +423,14 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
 }
 
 let singleton: DrillRepository | null = null
+let cachedDb: Database.Database | null = null
 
 function repo(): DrillRepository {
-  singleton ??= createDrillRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    singleton = createDrillRepository(currentDb)
+    cachedDb = currentDb
+  }
   return singleton
 }
 

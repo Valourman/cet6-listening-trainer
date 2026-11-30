@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { app } from 'electron'
+import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type {
   WtDatasetMeta,
   WtSetDetail,
@@ -11,6 +10,8 @@ import type {
   WtWritingData
 } from '../../../shared/types/domain'
 import { wtSubmissionRepo } from '../../db/repositories/writing-translation.repository'
+import { ipcFail } from '../../utils/errors'
+import { resolveBundledResource } from '../../utils/paths'
 
 interface RawDatasetFile {
   version: string
@@ -22,49 +23,22 @@ interface RawDatasetFile {
 }
 
 let datasetCache: RawDatasetFile | null = null
+let warmupInFlight: Promise<void> | null = null
 
 function loadDataset(): RawDatasetFile {
   if (datasetCache) return datasetCache
 
-  const possiblePaths: string[] = []
-  let isPackaged = false
-  try {
-    isPackaged = Boolean(app?.isPackaged)
-  } catch {
-    isPackaged = false
-  }
-
-  if (isPackaged) {
-    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-      possiblePaths.push(join(process.resourcesPath, 'resources', 'cet6-writing-translation.json'))
-    }
-  } else {
-    try {
-      if (app?.getAppPath) {
-        possiblePaths.push(join(app.getAppPath(), 'resources', 'cet6-writing-translation.json'))
-      }
-    } catch {
-      // 非 Electron 环境跳过
-    }
-    possiblePaths.push(join(process.cwd(), 'resources', 'cet6-writing-translation.json'))
-    if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-      possiblePaths.push(join(process.resourcesPath, 'resources', 'cet6-writing-translation.json'))
-    }
-    possiblePaths.push(
-      join(__dirname, '../../../../resources/cet6-writing-translation.json'),
-      join(__dirname, '../../../resources/cet6-writing-translation.json')
-    )
-  }
-
-  for (const p of possiblePaths) {
-    if (existsSync(p)) {
-      const raw = readFileSync(p, 'utf-8')
-      datasetCache = JSON.parse(raw) as RawDatasetFile
+  const p = resolveBundledResource('cet6-writing-translation.json')
+  if (p) {
+    const raw = readFileSync(p, 'utf-8')
+    const parsed = JSON.parse(raw) as RawDatasetFile
+    if (parsed && Array.isArray(parsed.sets)) {
+      datasetCache = parsed
       return datasetCache
     }
   }
 
-  throw new Error('[NOT_FOUND] 未找到写作与翻译数据集 resources/cet6-writing-translation.json')
+  ipcFail('NOT_FOUND', '未找到写作与翻译数据集 resources/cet6-writing-translation.json')
 }
 
 function normalizeSetLevel(item: Pick<WtSetDetail, 'id' | 'level'>): 'CET4' | 'CET6' {
@@ -114,6 +88,30 @@ export function getWtVocabAndStrategy(): WtDatasetMeta {
     strategyGuide: dataset.strategyGuide,
     vocabGuide: dataset.vocabGuide
   }
+}
+
+/** 异步后台预热写作与翻译真题数据集缓存 */
+export async function warmupWtDatasetCache(): Promise<void> {
+  if (datasetCache) return
+  if (warmupInFlight) return warmupInFlight
+  const p = resolveBundledResource('cet6-writing-translation.json')
+  if (!p) return
+  warmupInFlight = (async () => {
+    try {
+      const raw = await readFile(p, 'utf-8')
+      if (datasetCache) return
+      const parsed = JSON.parse(raw) as RawDatasetFile
+      if (datasetCache) return
+      if (parsed && Array.isArray(parsed.sets)) {
+        datasetCache = parsed
+      }
+    } catch {
+      // 忽略异常
+    } finally {
+      warmupInFlight = null
+    }
+  })()
+  return warmupInFlight
 }
 
 export type { WtWritingData, WtTranslationData }

@@ -85,6 +85,7 @@ export function ReadingWrongPanel({
 
   const [expandedIds, setExpandedIds] = useState<Set<number>>(() => new Set())
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [batchUpdating, setBatchUpdating] = useState(false)
   const [reviewQs, setReviewQs] = useState<ReadingWrongBookItem[] | null>(null)
   const [aiTrigger, setAiTrigger] = useState<ReadingAiTrigger | null>(null)
 
@@ -105,6 +106,8 @@ export function ReadingWrongPanel({
     }),
     [mastered, level, section, source, tag]
   )
+  const queryRef = useRef(query)
+  queryRef.current = query
 
   const load = useCallback((q: ReadingWrongBookFilter) => {
     const seq = ++loadSeqRef.current
@@ -131,10 +134,15 @@ export function ReadingWrongPanel({
     void load(query)
   }, [query, load])
 
-  const updateItem = useCallback(
-    (questionId: number, input: ReadingWrongPatchInput): void => {
+  const persistItemUpdate = useCallback(
+    (
+      questionId: number,
+      input: ReadingWrongPatchInput,
+      opts: { refreshSummary?: boolean; reloadOnError?: boolean } = {}
+    ): Promise<boolean> => {
+      const { refreshSummary = true, reloadOnError = true } = opts
       const current = itemsRef.current.find((it) => it.questionId === questionId)
-      if (!current) return
+      if (!current) return Promise.resolve(false)
 
       const patch = typeof input === 'function' ? input(current) : input
       if (
@@ -143,9 +151,10 @@ export function ReadingWrongPanel({
         patch.tags === undefined &&
         !patch.incrementReview
       ) {
-        return
+        return Promise.resolve(false)
       }
 
+      const snapshot = current
       const next: ReadingWrongBookItem = {
         ...current,
         ...(patch.mastered !== undefined ? { mastered: patch.mastered } : {}),
@@ -157,17 +166,41 @@ export function ReadingWrongPanel({
       setItems(itemsRef.current)
 
       const prev = writeQueues.current.get(questionId) ?? Promise.resolve()
+      let succeeded = false
       const task = prev
         .catch(() => undefined)
         .then(() => call(() => window.api.wrongbook.updateReading(questionId, patch)))
         .then(() => {
+          succeeded = true
           setEditError(null)
-          if (patch.mastered !== undefined) onSummaryChange()
+          if (refreshSummary && patch.mastered !== undefined) onSummaryChange()
         })
-        .catch((e: unknown) => setEditError(toIpcError(e).message))
+        .catch((e: unknown) => {
+          setEditError(toIpcError(e).message)
+          itemsRef.current = itemsRef.current.map((it) =>
+            it.questionId === questionId ? snapshot : it
+          )
+          setItems(itemsRef.current)
+          if (reloadOnError) {
+            void load(queryRef.current)
+          }
+        })
+        .finally(() => {
+          if (writeQueues.current.get(questionId) === task) {
+            writeQueues.current.delete(questionId)
+          }
+        })
       writeQueues.current.set(questionId, task)
+      return task.then(() => succeeded)
     },
-    [onSummaryChange]
+    [load, onSummaryChange]
+  )
+
+  const updateItem = useCallback(
+    (questionId: number, input: ReadingWrongPatchInput): void => {
+      void persistItemUpdate(questionId, input)
+    },
+    [persistItemUpdate]
   )
 
   const availableYears = useMemo(() => {
@@ -259,14 +292,43 @@ export function ReadingWrongPanel({
     else setSelectedIds(new Set(filteredItems.map((it) => it.questionId)))
   }
 
-  const handleBatchMastered = (): void => {
-    if (selectedIds.size === 0) return
+  const handleBatchMastered = async (): Promise<void> => {
+    if (selectedIds.size === 0 || batchUpdating) return
     const targetIds = Array.from(selectedIds)
-    for (const qId of targetIds) {
-      updateItem(qId, { mastered: 2 })
+    setBatchUpdating(true)
+    try {
+      const settled = await Promise.allSettled(
+        targetIds.map((qId) =>
+          persistItemUpdate(
+            qId,
+            { mastered: 2 },
+            { refreshSummary: false, reloadOnError: false }
+          )
+        )
+      )
+      let okCount = 0
+      let failCount = 0
+      for (const r of settled) {
+        if (r.status === 'fulfilled' && r.value) okCount += 1
+        else failCount += 1
+      }
+      setSelectedIds(new Set())
+      if (okCount > 0) {
+        onSummaryChange()
+      }
+      if (failCount > 0) {
+        void load(queryRef.current)
+        if (okCount > 0) {
+          toast.warn(`已将 ${okCount} 道阅读错题标为已掌握，另有 ${failCount} 道更新失败`)
+        } else {
+          toast.error('批量标记阅读错题失败，已恢复原状态')
+        }
+      } else if (okCount > 0) {
+        toast.success(`已将 ${okCount} 道阅读错题标为已掌握`)
+      }
+    } finally {
+      setBatchUpdating(false)
     }
-    setSelectedIds(new Set())
-    toast.success(`已将 ${targetIds.length} 道阅读错题标为已掌握`)
   }
 
   const handleReviewSelected = (): void => {
@@ -288,7 +350,8 @@ export function ReadingWrongPanel({
       passageId: item.passageId,
       questionId: item.questionId,
       mode: item.passageType === 'banked_cloze' ? 'cloze_grammar' : 'question',
-      title: `第 ${item.qNo} 题 · AI 阅读深度精讲`
+      title: `第 ${item.qNo} 题 · AI 阅读深度精讲`,
+      selectedLabel: item.lastSelectedLabel
     })
   }, [])
 
@@ -511,8 +574,9 @@ export function ReadingWrongPanel({
                 size="xs"
                 variant="outline"
                 leftIcon={<CheckIcon size="xs" />}
-                disabled={selectedIds.size === 0}
-                onClick={handleBatchMastered}
+                loading={batchUpdating}
+                disabled={selectedIds.size === 0 || batchUpdating}
+                onClick={() => void handleBatchMastered()}
               >
                 批量标为已掌握
               </Button>

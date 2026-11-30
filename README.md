@@ -108,14 +108,17 @@
 
 前往 [**GitHub Releases v0.1.0**](https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0) 下载 Windows 64 位单文件安装程序：
 
-- **安装包**：[`vox-ink-0.1.0-x64-setup.exe`](https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-0.1.0-x64-setup.exe)（`707.69 MB`，内置全部离线词典、题库与历年真题音频）
+- **安装包**：[`vox-ink-0.1.0-x64-setup.exe`](https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-0.1.0-x64-setup.exe)（`707.69 MB`，内置全部离线词典、题库与历年真题音频；构建产物统一采用 ASCII 命名 `vox-ink-<version>-<arch>-setup.exe` / macOS `.dmg` / Linux `.AppImage`，确保 GitHub Releases `.blockmap` 差量更新兼容）
 - **SHA256 校验**：`1a4314bde1ac5dc1269968227f61fef02bc59cdc45334693c0f5cdfd30d4c099`
 
 > [!NOTE]
 > **关于 Windows SmartScreen 安全拦截提示**：本安装包为个人开源构建，暂未购买商业代码签名证书。首次双击 `.exe` 若弹出 **「Windows 已保护你的电脑」**，请点击 **「更多信息」→「仍要运行」** 即可正常安装。
 
 > [!TIP]
-> **关于 AI 功能与隐私安全**：全部听力精听、阅读双栏、考纲背词、客观题模考与离线查词**无需联网或 API Key 即可免费使用**。如需开启 AI 选项解析、写译批改与手写答题纸 OCR 转录，可在右上角 **「设置 → AI」** 填入自己的 OpenAI 兼容接口密钥（如 DeepSeek、通义千问、OpenAI 等），密钥经 Electron `safeStorage` 加密后仅存储在本地 SQLite 中。
+> **关于 AI 功能与隐私安全**：全部听力精听、阅读双栏、考纲背词、客观题模考与离线查词**无需联网或 API Key 即可免费使用**。如需开启 AI 选项解析、写译批改与手写答题纸 OCR 转录，可在右上角 **「设置 → AI」** 填入自己的 OpenAI 兼容接口密钥（如 DeepSeek、通义千问、OpenAI 等），密钥经 Electron `safeStorage` 加密后仅存储在本地 SQLite 中；本地部署的 Ollama / LM Studio 甚至可以直接留空密钥。
+
+> [!IMPORTANT]
+> **关于本地数据与更新**：所有作答记录、错题笔记、生词 SRS 与写译批改都存在本地 SQLite 里。**「设置 → 数据与备份」** 支持一键备份数据库（**导出副本会自动剥离加密/降级存储的 `ai.apiKey` 与 `ai.visionApiKey` 防凭据外泄**）、从备份恢复（完整性校验 + 恢复前自动滚动快照 + 失败自动回滚）、生词本导出 Anki 兼容 CSV（内置公式注入防护）、错题本导出 Markdown 复习讲义。程序内置**差量自动更新**（`electron-updater` + `.blockmap` + 严格 SemVer 校验）：真题音频不变时，代码升级只需下载数 MB 差分块，无需重下整个安装包。
 
 <details>
 <summary>⌨️ <strong>高频键盘快捷键速查</strong>（点击展开）</summary>
@@ -135,20 +138,25 @@
 
 ## 🛠️ 源码开发与工程架构
 
-### 技术栈
+### 技术栈与环境要求
 
-`Electron 45` · `React 19` · `TypeScript 5.9` · `electron-vite 6` · `SQLite (better-sqlite3)` · `Drizzle ORM` · `Tailwind CSS 4` · `wavesurfer.js 8` · `Zustand 5` · `ECharts 6`
+- **环境要求**：`Node.js >= 22.0.0`（见 `package.json` `engines.node`）
+- **核心技术栈**：`Electron 45` · `React 19` · `TypeScript 5.9` · `electron-vite 6` · `SQLite (better-sqlite3)` · `Drizzle ORM` · `Tailwind CSS 4` · `wavesurfer.js 8` · `Zustand 5` · `ECharts 6`
 
 ### 快速开始
 
 ```bash
 npm install          # 首次安装依赖（better-sqlite3 复用 N-API 预编译包，无需本地编译）
 npm run dev          # 启动 Electron + Vite 热更新开发模式
+npm run lint         # ESLint 9 分层红线与代码检查（门禁要求 0 errors, 0 warnings）
 npm run typecheck    # 主进程 + 渲染进程双端 TypeScript 类型检查
 npm run test         # 运行 Vitest 单元测试
 npm run build        # 编译产出 out/ 三端产物
-npm run dist:win     # 校验音频素材并构建 Windows NSIS 安装包
+npm run dist:win     # 校验音频与 seed.db（非 WAL）并构建 Windows NSIS 安装包
+npm run dist:mac     # 校验素材并构建 macOS dmg 安装包（arm64 / x64）
 ```
+
+> **跨平台打包支持**：`electron-builder.yml` 已按 Windows / macOS / Linux 分别保留对应平台的 `better-sqlite3` N-API 预编译二进制，并统一输出 ASCII 产物名（Windows：`vox-ink-${version}-${arch}-setup.exe`；macOS / Linux：`vox-ink-${version}-${arch}.dmg` / `.AppImage`）；Linux 可执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --linux`。
 
 ### 目录速览
 
@@ -195,6 +203,8 @@ npm run render:nobgm     # 渲染纯拟音无 BGM 版 -> out/vox-ink-promo-nobgm
 | [07 环境搭建与排错](./docs/07-环境搭建与排错.md) | 环境基线、常见踩坑与诊断命令 |
 | [08 前端视觉重构提示词](./docs/08-前端视觉重构提示词.md) | 分阶段视觉重构规范与验收标准 |
 | [09 全科扩展执行计划](./docs/09-全科扩展执行计划.md) | 写译收口、词汇中心、阅读双栏与 710 分模考落地计划 |
+| [10 综合优化方案](./docs/10-综合优化方案.md) | 分发减重、冷启动与首屏拆包、架构还债、AI 稳定性与工程化门禁（Phase 0–3） |
+| [11 全仓代码审查与修复计划](./docs/11-全仓代码审查与修复计划.md) | 全仓 5 大子系统代码审查（33 项阻塞缺陷 + 18 项建议项）与 Batch 0–3 加固方案 |
 | [设计系统与视觉交付](./docs/design/99-final-report.md) | OKLCH 三作用域 Token、动效规范与终验报告 |
 | [架构债登记](./docs/架构债.md) & [ADR](./docs/adr/) | 已知技术债登记及自定义音频协议 / asar 关键决策记录 |
 
@@ -204,11 +214,11 @@ npm run render:nobgm     # 渲染纯拟音无 BGM 版 -> out/vox-ink-promo-nobgm
 ### 工程重要约定
 
 1. **数据库只在主进程**：渲染进程禁止 import `better-sqlite3`，一切读写经由 IPC。
-2. **API Key 只在主进程**：`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文或密文。
-3. **音频走自定义协议 `cet6-audio://`**：支持 Range 流式播放与路径穿越校验，不走 `file://`，不经 IPC 搬运。
+2. **API Key 只在主进程**：`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文或密文；导出 `.db` 备份会自动剥离 `ai.apiKey` / `ai.visionApiKey`。
+3. **音频走自定义协议 `cet6-audio://`**：支持 Range 流式播放、扩展名白名单与路径穿越校验，不走 `file://`，不经 IPC 搬运。
 4. **作答过程不落库**：交卷时单事务写入本地 SQLite。
 5. **估算分必须标注「估算」**：模考/练习推算得分不等同于官方成绩。
-6. **每次修改后重建程序并更新桌面快捷方式**：完成代码修改并通过 `npm run typecheck`、`npm run test` 后，重新执行打包构建（如 `node scripts/check-assets.mjs && npm run build && npx electron-builder --win --dir --config.directories.output=release/latest`，若 `release/latest` 被占用则输出到新的 `release/<目录>`），并通过 `[Environment]::GetFolderPath('Desktop')` 获取系统真实桌面路径，将桌面快捷方式 `声墨四六级.lnk` 指向最新产出的 `win-unpacked/声墨四六级.exe`（工作目录同步指向该 `win-unpacked` 目录；应用图标位于 `resources/icon.{svg,png,ico}`）。
+6. **每次修改后重建程序并更新桌面快捷方式**：完成代码修改并通过 `npm run lint`（0 errors / 0 warnings）、`npm run typecheck`、`npm run test` 后，直接执行 `npm run rebuild:local`（内部串联 `scripts/check-assets.mjs` 音频与 `seed.db` 非 WAL 校验、`npm run build`、`electron-builder --win --dir` 打包、更新真实桌面路径下的快捷方式 `声墨四六级.lnk` 及滚动清理旧构建目录）。
 
 ### 素材导入与清洗说明
 

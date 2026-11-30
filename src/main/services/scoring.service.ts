@@ -54,8 +54,11 @@ export function scoreAttempt(input: ScoringInput): ScoringOutput {
 
   for (const question of ordered) {
     const answered = answerMap.get(question.id)
-    const selectedLabel = answered?.selectedLabel ?? null
-    const isCorrect = selectedLabel !== null && selectedLabel === question.answerLabel
+    const rawSelected = answered?.selectedLabel ?? null
+    const trimmedSelected = rawSelected !== null ? rawSelected.trim().toUpperCase() : null
+    const selectedLabel = trimmedSelected && trimmedSelected.length > 0 ? trimmedSelected : null
+    const normalizedAnswer = question.answerLabel.trim().toUpperCase()
+    const isCorrect = selectedLabel !== null && selectedLabel === normalizedAnswer
 
     if (isCorrect) correctCount += 1
 
@@ -69,23 +72,26 @@ export function scoreAttempt(input: ScoringInput): ScoringOutput {
       questionId: question.id,
       qNo: question.qNo,
       selectedLabel,
-      answerLabel: question.answerLabel,
+      answerLabel: normalizedAnswer,
       isCorrect,
       explanation: null
     })
   }
 
+  const totalCount = input.questions.length
   return {
-    totalCount: input.questions.length,
+    totalCount,
     correctCount,
-    scaledScore: toScaledScore(correctCount),
+    scaledScore: toScaledScore(correctCount, totalCount),
     sectionStats,
     items
   }
 }
 
-/** 线性近似换算，保留 1 位小数（不用 toFixed，避免返回字符串） */
-function toScaledScore(correctCount: number): number {
-  const raw = (correctCount / FULL_QUESTION_COUNT) * FULL_SCORE
-  return Math.round(raw * 10) / 10
+/** 线性近似换算，保留 1 位小数（不用 toFixed，避免返回字符串）；按实际题数/25 题防超 248.5 溢出 */
+function toScaledScore(correctCount: number, totalCount: number): number {
+  if (totalCount <= 0 || correctCount <= 0) return 0
+  const denominator = Math.max(FULL_QUESTION_COUNT, totalCount)
+  const raw = (correctCount / denominator) * FULL_SCORE
+  return Math.min(FULL_SCORE, Math.max(0, Math.round(raw * 10) / 10))
 }

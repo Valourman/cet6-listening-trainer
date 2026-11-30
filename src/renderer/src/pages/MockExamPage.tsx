@@ -24,6 +24,8 @@ interface MockExamPageProps {
   onIncompleteStatusChange?: (title: string | null) => void
   onOpenSettings?: () => void
   onWorkspaceActiveChange?: (active: boolean) => void
+  onGoWrongBook?: () => void
+  onGoWritingTranslation?: () => void
 }
 
 export default function MockExamPage({
@@ -32,18 +34,29 @@ export default function MockExamPage({
   onEnterArena,
   onIncompleteStatusChange,
   onOpenSettings,
-  onWorkspaceActiveChange
+  onWorkspaceActiveChange,
+  onGoWrongBook,
+  onGoWritingTranslation
 }: MockExamPageProps): React.JSX.Element {
   const [overview, setOverview] = useState<MockLobbyOverview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [scoreReport, setScoreReport] = useState<MockScoreReportData | null>(() => initialReport)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const busyActionRef = useRef(false)
+  const mountedRef = useRef(true)
+  const overviewSeqRef = useRef(0)
 
   const onConsumeInitialReportRef = useRef(onConsumeInitialReport)
   onConsumeInitialReportRef.current = onConsumeInitialReport
   const onIncompleteStatusChangeRef = useRef(onIncompleteStatusChange)
   onIncompleteStatusChangeRef.current = onIncompleteStatusChange
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const [listeningReview, setListeningReview] = useState<{
     result: AttemptResult
@@ -55,12 +68,15 @@ export default function MockExamPage({
   } | null>(null)
 
   const loadOverview = useCallback(async () => {
+    const seq = ++overviewSeqRef.current
     setError(null)
     try {
       const res = await call(() => window.api.mock.listPapers())
+      if (!mountedRef.current || seq !== overviewSeqRef.current) return
       setOverview(res)
       onIncompleteStatusChangeRef.current?.(res.incompleteSession?.title ?? null)
     } catch (e) {
+      if (!mountedRef.current || seq !== overviewSeqRef.current) return
       setError(e instanceof Error ? e.message : String(e))
     }
   }, [])
@@ -90,7 +106,9 @@ export default function MockExamPage({
         await task()
       } finally {
         busyActionRef.current = false
-        setBusyAction(null)
+        if (mountedRef.current) {
+          setBusyAction(null)
+        }
       }
     },
     []
@@ -114,9 +132,11 @@ export default function MockExamPage({
               mode
             })
           )
+          if (!mountedRef.current) return
           setScoreReport(null)
           onEnterArena(payload)
         } catch (e) {
+          if (!mountedRef.current) return
           toast.error(`开考失败：${e instanceof Error ? e.message : String(e)}`)
         }
       }
@@ -136,9 +156,11 @@ export default function MockExamPage({
             mode
           })
         )
+        if (!mountedRef.current) return
         setScoreReport(null)
         onEnterArena(payload)
       } catch (e) {
+        if (!mountedRef.current) return
         toast.error(`智能组卷开考失败：${e instanceof Error ? e.message : String(e)}`)
       }
     })
@@ -155,9 +177,11 @@ export default function MockExamPage({
             resumeSessionId: session.sessionId
           })
         )
+        if (!mountedRef.current) return
         setScoreReport(null)
         onEnterArena(payload)
       } catch (e) {
+        if (!mountedRef.current) return
         toast.error(`恢复考场失败：${e instanceof Error ? e.message : String(e)}`)
       }
     })
@@ -167,10 +191,12 @@ export default function MockExamPage({
     await runExclusiveAction(`abandon:${sessionId}`, async () => {
       try {
         await call(() => window.api.mock.abandon(sessionId))
+        if (!mountedRef.current) return
         toast.info('已放弃未完成的模考会话')
         onIncompleteStatusChangeRef.current?.(null)
         await loadOverview()
       } catch (e) {
+        if (!mountedRef.current) return
         toast.error(`操作失败：${e instanceof Error ? e.message : String(e)}`)
       }
     })
@@ -180,8 +206,10 @@ export default function MockExamPage({
     await runExclusiveAction(`report:${sessionId}`, async () => {
       try {
         const res = await call(() => window.api.mock.getResult(sessionId))
+        if (!mountedRef.current) return
         setScoreReport(res)
       } catch (e) {
+        if (!mountedRef.current) return
         toast.error(`加载成绩单失败：${e instanceof Error ? e.message : String(e)}`)
       }
     })
@@ -194,11 +222,13 @@ export default function MockExamPage({
           call(() => window.api.paper.detail(paperId)),
           call(() => window.api.attempt.result(attemptId))
         ])
+        if (!mountedRef.current) return
         setListeningReview({
           result,
           questions: detail.sections.flatMap((s) => s.questions)
         })
       } catch (e) {
+        if (!mountedRef.current) return
         toast.error(`加载听力复盘失败：${e instanceof Error ? e.message : String(e)}`)
       }
     })
@@ -247,6 +277,8 @@ export default function MockExamPage({
         onReviewReading={(paperId, attemptId) =>
           setReadingReview({ paperId, attemptId })
         }
+        onGoWrongBook={onGoWrongBook}
+        onGoWritingTranslation={onGoWritingTranslation}
       />
     )
   }

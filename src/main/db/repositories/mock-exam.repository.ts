@@ -35,6 +35,7 @@ import {
 } from '../../services/mock/mock-exam-composer.service'
 import { getWtSetById, listWtSets } from '../../services/writing-translation/dataset.service'
 import { ipcFail } from '../../utils/errors'
+import { clampFinite, clampInt } from '../../utils/numbers'
 
 interface MockSessionRow {
   id: string
@@ -287,6 +288,8 @@ export function createMockExamRepository(
         if (s.total_score !== null && (bestTotalScore === null || s.total_score > bestTotalScore)) {
           bestTotalScore = s.total_score
         }
+        // 仅官方整卷计入官方卷卡片战绩，避免智能拼装卷污染同阅读卷的官方战绩
+        if (s.source_type !== 'official') continue
         const rp = rPaperMap.get(s.reading_paper_id)
         if (!rp) continue
         const key = `${rp.level}-${rp.year}-${rp.month}-${rp.setNo}`
@@ -306,13 +309,8 @@ export function createMockExamRepository(
         )
         .get()
 
-      const allRecent = db
-        .prepare<[], MockSessionRow>(
-          `SELECT * FROM mock_exam_sessions WHERE status = 'submitted' ORDER BY finished_at DESC LIMIT 15`
-        )
-        .all()
-
-      const recentSessions: MockSessionSummaryItem[] = allRecent.map((s) => ({
+      // 直接切片复用已按 finished_at DESC 查出的 submittedRows，避免重复查库
+      const recentSessions: MockSessionSummaryItem[] = submittedRows.slice(0, 15).map((s) => ({
         id: s.id,
         level: toLevel(s.level),
         mode: toMode(s.mode),
@@ -483,14 +481,10 @@ export function createMockExamRepository(
       const finishedAt = nowFn()
       const finishedIso = finishedAt.toISOString()
       const draft = input.draft
-      const totalDurationMs = Math.max(
-        0,
-        Math.round(
-          (draft.stageElapsedMs.writing || 0) +
-            (draft.stageElapsedMs.listening || 0) +
-            (draft.stageElapsedMs.reading_translation || 0)
-        )
-      )
+      const writingDurMs = clampInt(draft.stageElapsedMs?.writing ?? 0, 0, 86_400_000, 0)
+      const listenDurMs = clampInt(draft.stageElapsedMs?.listening ?? 0, 0, 86_400_000, 0)
+      const readDurMs = clampInt(draft.stageElapsedMs?.reading_translation ?? 0, 0, 86_400_000, 0)
+      const totalDurationMs = clampInt(writingDurMs + listenDurMs + readDurMs, 0, 259_200_000, 0)
 
       const listenQuestions = db
         .prepare<
@@ -562,7 +556,6 @@ export function createMockExamRepository(
 
       const tx = db.transaction(() => {
         // 1. 写入听力 attempts + attempt_answers + wrong_book
-        const listenDurMs = Math.max(0, Math.round(draft.stageElapsedMs.listening || 0))
         const lAttemptInfo = db
           .prepare(
             `INSERT INTO attempts (paper_id, mode, status, started_at, finished_at, duration_ms, total_count, correct_count, scaled_score)
@@ -599,7 +592,6 @@ export function createMockExamRepository(
         }
 
         // 2. 写入阅读 reading_attempts + reading_attempt_answers
-        const readDurMs = Math.max(0, Math.round(draft.stageElapsedMs.reading_translation || 0))
         const rAttemptInfo = db
           .prepare(
             `INSERT INTO reading_attempts (paper_id, scope, mode, duration_ms, total_count, correct_count, scaled_score, started_at, finished_at)
@@ -627,7 +619,7 @@ export function createMockExamRepository(
           }
         }
 
-        // 3. 写入写作与翻译草稿记录
+        // 3. 仅在写作/翻译草稿非空时写入 writing_translation_submissions，与复盘/统计过滤口径一致
         const insertWt = db.prepare(
           `INSERT INTO writing_translation_submissions
              (set_key, task_type, content, word_count, duration_ms, created_at, updated_at)
@@ -635,27 +627,33 @@ export function createMockExamRepository(
         )
         const wText = draft.writingText ?? ''
         const tText = draft.translationText ?? ''
-        const wSubInfo = insertWt.run(
-          session.wt_set_key,
-          'writing',
-          wText,
-          countWords(wText),
-          Math.max(0, Math.round(draft.stageElapsedMs.writing || 0)),
-          finishedIso,
-          finishedIso
-        )
-        const writingSubmissionId = Number(wSubInfo.lastInsertRowid)
+        let writingSubmissionId: number | null = null
+        if (wText.trim()) {
+          const wSubInfo = insertWt.run(
+            session.wt_set_key,
+            'writing',
+            wText,
+            countWords(wText),
+            writingDurMs,
+            finishedIso,
+            finishedIso
+          )
+          writingSubmissionId = Number(wSubInfo.lastInsertRowid)
+        }
 
-        const tSubInfo = insertWt.run(
-          session.wt_set_key,
-          'translation',
-          tText,
-          countWords(tText),
-          0,
-          finishedIso,
-          finishedIso
-        )
-        const translationSubmissionId = Number(tSubInfo.lastInsertRowid)
+        let translationSubmissionId: number | null = null
+        if (tText.trim()) {
+          const tSubInfo = insertWt.run(
+            session.wt_set_key,
+            'translation',
+            tText,
+            countWords(tText),
+            0,
+            finishedIso,
+            finishedIso
+          )
+          translationSubmissionId = Number(tSubInfo.lastInsertRowid)
+        }
 
         // 4. 写入统一行为日志 activity_log (kind = 'mock_exam')
         db.prepare(
@@ -789,13 +787,13 @@ export function createMockExamRepository(
         input.writingScore !== undefined
           ? input.writingScore === null
             ? null
-            : round1(Math.max(0, Math.min(106.5, input.writingScore)))
+            : round1(clampFinite(input.writingScore, 0, 106.5, s.writing_score ?? 0))
           : s.writing_score
       const nextT =
         input.translationScore !== undefined
           ? input.translationScore === null
             ? null
-            : round1(Math.max(0, Math.min(106.5, input.translationScore)))
+            : round1(clampFinite(input.translationScore, 0, 106.5, s.translation_score ?? 0))
           : s.translation_score
 
       const nextTotal = recomputeTotal(s.listening_score, s.reading_score, nextW, nextT)
@@ -821,16 +819,26 @@ export function createMockExamRepository(
       const subId =
         params.taskType === 'writing' ? s.writing_submission_id : s.translation_submission_id
 
+      const validScore =
+        params.score !== null && Number.isFinite(params.score)
+          ? round1(clampFinite(params.score, 0, 106.5, 0))
+          : null
+
       const tx = db.transaction(() => {
         if (subId) {
           db.prepare(
             `UPDATE writing_translation_submissions
-                SET ai_feedback = ?, ai_score = ?, ai_model = ?, updated_at = ?
+                SET ai_feedback = ?, ai_score = COALESCE(?, ai_score), ai_model = ?, updated_at = ?
               WHERE id = ?`
-          ).run(params.feedback, params.score, params.model, nowIso, subId)
+          ).run(params.feedback, validScore, params.model, nowIso, subId)
         }
-        const nextW = params.taskType === 'writing' ? params.score : s.writing_score
-        const nextT = params.taskType === 'translation' ? params.score : s.translation_score
+        // 当 AI 未解析出有效分数（null/NaN）时保留原分（含用户离线自评分），绝不清空总分
+        const nextW =
+          params.taskType === 'writing' ? (validScore ?? s.writing_score) : s.writing_score
+        const nextT =
+          params.taskType === 'translation'
+            ? (validScore ?? s.translation_score)
+            : s.translation_score
         const nextTotal = recomputeTotal(s.listening_score, s.reading_score, nextW, nextT)
 
         db.prepare(
@@ -853,9 +861,14 @@ export function createMockExamRepository(
 }
 
 let singleton: MockExamRepository | null = null
+let cachedDb: Database.Database | null = null
 
 function repo(): MockExamRepository {
-  singleton ??= createMockExamRepository(getDb())
+  const currentDb = getDb()
+  if (!singleton || cachedDb !== currentDb) {
+    singleton = createMockExamRepository(currentDb)
+    cachedDb = currentDb
+  }
   return singleton
 }
 

@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AppHealth, AttemptMode, PaperSummary, StatsOverview } from '@shared/types/domain'
+import { formatLocalDate } from '@shared/date'
+import type {
+  AppHealth,
+  AttemptMode,
+  DrillComposeResult,
+  PaperSummary,
+  StatsOverview
+} from '@shared/types/domain'
 import type { LastPracticeRecord } from '../stores/settings.store'
+import { TodayDashboardBar } from '../components/library/TodayDashboardBar'
 import { cn } from '../lib/cn'
 import { call } from '../lib/ipc'
 import { runViewTransition } from '../lib/view-transition'
@@ -293,6 +301,9 @@ export interface PaperLibraryPageProps {
   lastPractice: LastPracticeRecord | null
   onReload: () => void
   onStartSession: (paperId: number, mode: AttemptMode, options?: StartSessionOptions) => void
+  onNavigateTab?: (tab: 'vocab' | 'wrongbook' | 'topic') => void
+  onOpenGoalSettings?: () => void
+  onStartSmartDrill?: (result: DrillComposeResult) => void
 }
 
 export default function PaperLibraryPage({
@@ -307,7 +318,10 @@ export default function PaperLibraryPage({
   statsOverview,
   lastPractice,
   onReload,
-  onStartSession
+  onStartSession,
+  onNavigateTab,
+  onOpenGoalSettings,
+  onStartSmartDrill
 }: PaperLibraryPageProps): React.JSX.Element {
   const resumeTitleRef = useRef<HTMLSpanElement | null>(null)
   const [appHealth, setAppHealth] = useState<AppHealth | null>(null)
@@ -364,10 +378,10 @@ export default function PaperLibraryPage({
 
   const todayPracticeCount = useMemo(() => {
     if (!statsOverview?.accuracyTrend?.length) return 0
-    const todayUtc = new Date().toISOString().slice(0, 10)
+    const todayLocal = formatLocalDate()
     let count = 0
     for (const pt of statsOverview.accuracyTrend) {
-      if (pt.date === todayUtc) {
+      if (pt.date === todayLocal) {
         count += pt.count
       }
     }
@@ -561,6 +575,16 @@ export default function PaperLibraryPage({
           </Surface>
         )}
       </section>
+
+      {onNavigateTab && onOpenGoalSettings && onStartSmartDrill && (
+        <TodayDashboardBar
+          statsOverview={statsOverview}
+          hasPapers={Boolean(papers && papers.length > 0)}
+          onNavigateTab={onNavigateTab}
+          onOpenGoalSettings={onOpenGoalSettings}
+          onStartSmartDrill={onStartSmartDrill}
+        />
+      )}
 
       {/* 三维筛选工具条（级别 × 完成状态 × 年份） */}
       {papers && papers.length > 0 && (

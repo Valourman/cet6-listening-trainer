@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { settingsRepo } from '../db/repositories/settings.repository'
 import { guard, ipcFail } from '../utils/errors'
+import { parseOrFail } from './helpers'
 import type { AiConfigInput } from '../../shared/types/domain'
 
 /**
@@ -21,79 +22,154 @@ const DIRECT_WRITABLE_KEYS = new Set([
   'vocab.activeBook',
   'vocab.dailyNewLimit'
 ])
-const UI_KEY_PREFIX = 'ui.'
+const UI_KEY_RE = /^ui\.[a-zA-Z0-9._-]+$/
+const MAX_KEY_LENGTH = 64
+const MAX_UI_VALUE_LENGTH = 16384
 
-function assertValidHttpUrl(raw: string, fieldName: string): void {
+function validateHttpUrlReason(raw: string, fieldName: string): string | null {
   const trimmed = raw.trim()
-  if (!trimmed) return
+  if (!trimmed) return null
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    ipcFail('VALIDATION', `${fieldName} 不是合法的 URL`)
+    return `${fieldName} 不是合法的 URL`
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    ipcFail('VALIDATION', `${fieldName} 仅支持 http/https 协议`)
+    return `${fieldName} 仅支持 http/https 协议`
   }
+  return null
 }
+
+function assertValidHttpUrl(raw: string, fieldName: string): void {
+  const err = validateHttpUrlReason(raw, fieldName)
+  if (err) ipcFail('VALIDATION', err)
+}
+
+const settingsGetSchema = z
+  .object({
+    key: z.string().min(1).max(MAX_KEY_LENGTH)
+  })
+  .superRefine(({ key }, ctx) => {
+    if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: `${key} 不允许直读，请使用 settings:getPublicAiConfig`
+      })
+    }
+  })
+
+const settingsSetSchema = z
+  .object({
+    key: z.string().min(1).max(MAX_KEY_LENGTH),
+    value: z.string().max(MAX_UI_VALUE_LENGTH)
+  })
+  .superRefine(({ key, value }, ctx) => {
+    if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: `${key} 不允许直写，请使用 settings:setAiConfig`
+      })
+      return
+    }
+
+    const isUiKey = UI_KEY_RE.test(key)
+    if (!DIRECT_WRITABLE_KEYS.has(key) && !isUiKey) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: `不允许写入设置项：${key}`
+      })
+      return
+    }
+
+    if (key === 'ai.baseUrl' || key === 'ai.visionBaseUrl') {
+      if (value.length > 512) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['value'],
+          message: `${key} 长度不能超过 512`
+        })
+        return
+      }
+      const urlErr = validateHttpUrlReason(value, key)
+      if (urlErr) {
+        ctx.addIssue({ code: 'custom', path: ['value'], message: urlErr })
+      }
+      return
+    }
+
+    if (key === 'ai.model' || key === 'ai.visionModel') {
+      const limit = key === 'ai.visionModel' ? 512 : 128
+      if (value.length > limit) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['value'],
+          message: `${key} 长度不能超过 ${limit}`
+        })
+      }
+      return
+    }
+
+    if (key === 'ai.temperature') {
+      const trimmed = value.trim()
+      const num = Number(trimmed)
+      if (!trimmed || !Number.isFinite(num) || num < 0 || num > 2) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['value'],
+          message: 'ai.temperature 必须是 0 到 2 之间的有限数字'
+        })
+      }
+      return
+    }
+
+    if (key === 'vocab.dailyNewLimit') {
+      const trimmed = value.trim()
+      const num = Number(trimmed)
+      if (!/^\d+$/.test(trimmed) || !Number.isInteger(num) || num < 5 || num > 200) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['value'],
+          message: 'vocab.dailyNewLimit 必须是 5 到 200 之间的整数'
+        })
+      }
+      return
+    }
+
+    if (key === 'vocab.activeBook' && value.length > 64) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: 'vocab.activeBook 长度不能超过 64'
+      })
+    }
+  })
 
 const aiConfigInputSchema = z.object({
-  baseUrl: z.string().optional(),
-  apiKey: z.string().optional(),
-  model: z.string().optional(),
+  baseUrl: z.string().max(512).optional(),
+  apiKey: z.string().max(512).optional(),
+  model: z.string().max(128).optional(),
   temperature: z.number().finite().min(0).max(2).optional(),
-  visionModel: z.string().optional(),
-  visionBaseUrl: z.string().optional(),
-  visionApiKey: z.string().optional()
+  visionModel: z.string().max(512).optional(),
+  visionBaseUrl: z.string().max(512).optional(),
+  visionApiKey: z.string().max(512).optional()
 })
 
-function assertReadableSetting(key: unknown): asserts key is string {
-  if (typeof key !== 'string' || key.length === 0) {
-    ipcFail('VALIDATION', 'settings:get 需要非空字符串 key')
-  }
-  if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
-    ipcFail('VALIDATION', `${key} 不允许直读，请使用 settings:getPublicAiConfig`)
-  }
-}
-
-function assertWritableSetting(key: string, value: unknown): void {
-  if (typeof key !== 'string' || key.length === 0) {
-    ipcFail('VALIDATION', 'settings:set 需要非空字符串 key')
-  }
-  if (key === 'ai.apiKey' || key === 'ai.visionApiKey') {
-    ipcFail('VALIDATION', `${key} 不允许直写，请使用 settings:setAiConfig`)
-  }
-  const isUiKey = key.startsWith(UI_KEY_PREFIX) && key.length > UI_KEY_PREFIX.length
-  if (!DIRECT_WRITABLE_KEYS.has(key) && !isUiKey) {
-    ipcFail('VALIDATION', `不允许写入设置项：${key}`)
-  }
-  if (typeof value !== 'string') {
-    ipcFail('VALIDATION', `设置项 ${key} 的值必须是字符串`)
-  }
-  if (key === 'ai.baseUrl' || key === 'ai.visionBaseUrl') {
-    assertValidHttpUrl(value, key)
-  }
-}
-
 export function registerSettingsIpc(): void {
-  ipcMain.handle(IPC.SETTINGS_GET, (_e, raw: { key?: unknown } | undefined) =>
+  ipcMain.handle(IPC.SETTINGS_GET, (_e, raw: unknown) =>
     guard(() => {
-      assertReadableSetting(raw?.key)
-      return settingsRepo.get(raw.key)
+      const { key } = parseOrFail(settingsGetSchema, raw, 'settings:get 参数不合法')
+      return settingsRepo.get(key)
     })
   )
 
   ipcMain.handle(IPC.SETTINGS_SET, (_e, raw: unknown) =>
     guard(() => {
-      if (!raw || typeof raw !== 'object') {
-        ipcFail('VALIDATION', 'settings:set 需要包含 key 与 value 的对象')
-      }
-      const { key, value } = raw as { key?: unknown; value?: unknown }
-      if (typeof key !== 'string') {
-        ipcFail('VALIDATION', 'settings:set 需要非空字符串 key')
-      }
-      assertWritableSetting(key, value)
-      settingsRepo.set(key, value as string)
+      const { key, value } = parseOrFail(settingsSetSchema, raw, 'settings:set 参数不合法')
+      settingsRepo.set(key, value)
     })
   )
 
@@ -103,11 +179,7 @@ export function registerSettingsIpc(): void {
 
   ipcMain.handle(IPC.SETTINGS_SET_AI_CONFIG, (_e, raw: unknown) =>
     guard(() => {
-      const parsed = aiConfigInputSchema.safeParse(raw)
-      if (!parsed.success) {
-        ipcFail('VALIDATION', 'AI 配置参数不合法')
-      }
-      const input: AiConfigInput = parsed.data
+      const input: AiConfigInput = parseOrFail(aiConfigInputSchema, raw, 'AI 配置参数不合法')
       if (input.baseUrl !== undefined) {
         assertValidHttpUrl(input.baseUrl, 'baseUrl')
       }

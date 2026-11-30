@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { cn } from '../../lib/cn'
 import { resolveActiveTheme, setThemePreview } from '../../lib/theme'
 import {
@@ -325,7 +326,19 @@ export function ThemeSettingsSection({
     createCustomTheme,
     updateCustomTheme,
     deleteCustomTheme
-  } = useSettingsStore()
+  } = useSettingsStore(
+    useShallow((s) => ({
+      themeMode: s.themeMode,
+      preferredLightThemeId: s.preferredLightThemeId,
+      preferredDarkThemeId: s.preferredDarkThemeId,
+      customThemes: s.customThemes,
+      setThemeMode: s.setThemeMode,
+      selectTheme: s.selectTheme,
+      createCustomTheme: s.createCustomTheme,
+      updateCustomTheme: s.updateCustomTheme,
+      deleteCustomTheme: s.deleteCustomTheme
+    }))
+  )
 
   const [draft, setDraft] = useState<ThemeDraft | null>(null)
   const [editorError, setEditorError] = useState<string | null>(null)

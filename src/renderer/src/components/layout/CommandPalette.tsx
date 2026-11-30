@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
-import type { AttemptMode, PaperSummary } from '@shared/types/domain'
+import type {
+  AttemptMode,
+  PaperSummary,
+  ReadingPaperSummary,
+  VocabLookupResult,
+  WtSetSummary
+} from '@shared/types/domain'
 import { cn } from '../../lib/cn'
+import { call } from '../../lib/ipc'
 import type { ResolvedThemeEntry } from '../../lib/theme-presets'
-import { Badge, EmptyState, Kbd } from '../ui'
+import { Badge, EmptyState, Kbd, toast } from '../ui'
 import {
+  BookOpenIcon,
   CloseIcon,
+  FileTextIcon,
   HeadphonesIcon,
   HelpCircleIcon,
   KeyboardIcon,
   LibraryIcon,
   MoonIcon,
+  PenLineIcon,
   SearchIcon,
   SettingsIcon,
   SidebarToggleIcon,
@@ -39,6 +49,8 @@ export interface CommandPaletteProps {
   mockLocked?: boolean
   onNavigateTab: (tabId: string) => void
   onStartPaper: (paperId: number, mode: AttemptMode) => void
+  onOpenReadingPaper?: (paperId: number) => void
+  onOpenWtSet?: (setKey: string) => void
   onCycleThemeMode: () => void
   themeModeLabel: string
   themes: readonly ResolvedThemeEntry[]
@@ -54,7 +66,7 @@ export interface CommandPaletteProps {
 
 interface PaletteEntry {
   id: string
-  group: 'pages' | 'papers' | 'actions'
+  group: 'vocab' | 'pages' | 'papers' | 'reading' | 'wt' | 'actions'
   title: string
   subtitle?: string
   badge?: string
@@ -65,10 +77,15 @@ interface PaletteEntry {
 }
 
 const GROUP_META: Record<PaletteEntry['group'], string> = {
+  vocab: '快捷查词',
   pages: '页面导航',
-  papers: '真题套卷',
+  papers: '听力真题',
+  reading: '阅读套卷',
+  wt: '写作与翻译',
   actions: '常用操作'
 }
+
+const ENGLISH_WORD_QUERY_RE = /^[a-zA-Z][a-zA-Z\s'-]{1,40}$/
 
 let cachedSupportsTopLayerExit: boolean | undefined
 
@@ -82,7 +99,7 @@ function canAnimateTopLayerClose(): boolean {
   const probe = document.createElement('div')
   probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;'
   document.body.appendChild(probe)
-  getComputedStyle(probe).display
+  void getComputedStyle(probe).display
   probe.style.display = 'none'
   cachedSupportsTopLayerExit = getComputedStyle(probe).display === 'block'
   probe.remove()
@@ -134,6 +151,8 @@ export function CommandPalette({
   mockLocked,
   onNavigateTab,
   onStartPaper,
+  onOpenReadingPaper,
+  onOpenWtSet,
   onCycleThemeMode,
   themeModeLabel,
   themes,
@@ -165,12 +184,115 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [readingPapers, setReadingPapers] = useState<ReadingPaperSummary[] | null>(null)
+  const [wtSets, setWtSets] = useState<WtSetSummary[] | null>(null)
+  const [quickWord, setQuickWord] = useState<VocabLookupResult | null>(null)
+
+  const mountedRef = useRef(true)
+  const readingLoadingRef = useRef(false)
+  const wtLoadingRef = useRef(false)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const isMockLocked = Boolean(mockLocked) || (inPlayer && activeSessionMode === 'mock')
+
+  // 首次打开时懒加载全科目录（阅读 + 写译），支持全局超级搜索
+  useEffect(() => {
+    if (!open || isMockLocked) return
+    if (readingPapers === null && !readingLoadingRef.current) {
+      readingLoadingRef.current = true
+      call(() => window.api.reading.listPapers())
+        .then((list) => {
+          if (mountedRef.current) setReadingPapers(list)
+        })
+        .catch(() => {})
+        .finally(() => {
+          readingLoadingRef.current = false
+        })
+    }
+    if (wtSets === null && !wtLoadingRef.current) {
+      wtLoadingRef.current = true
+      call(() => window.api.writingTranslation.listSets())
+        .then((list) => {
+          if (mountedRef.current) setWtSets(list)
+        })
+        .catch(() => {})
+        .finally(() => {
+          wtLoadingRef.current = false
+        })
+    }
+  }, [open, isMockLocked, readingPapers, wtSets])
+
+  // 输入纯英文词/短语时实时查词（180ms 防抖；模考锁定时彻底短路）
+  useEffect(() => {
+    if (!open || isMockLocked) {
+      setQuickWord(null)
+      return
+    }
+    const trimmed = query.trim()
+    if (!ENGLISH_WORD_QUERY_RE.test(trimmed)) {
+      setQuickWord(null)
+      return
+    }
+    // 查询变化后先清空上一词结果，防止 180ms 防抖窗口内按 Enter 误加旧词
+    setQuickWord(null)
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      call(() => window.api.vocab.lookup(trimmed))
+        .then((res) => {
+          if (!cancelled) setQuickWord(res.found ? res : null)
+        })
+        .catch(() => {
+          if (!cancelled) setQuickWord(null)
+        })
+    }, 180)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, query, isMockLocked])
 
   // 构建可搜索条目
   const filteredEntries = useMemo<PaletteEntry[]>(() => {
     const q = query.trim()
+
+    const vocabEntries: PaletteEntry[] =
+      !isMockLocked && quickWord && quickWord.found
+        ? [
+            {
+              id: `vocab-lookup-${quickWord.word}`,
+              group: 'vocab',
+              title: `${quickWord.word}${quickWord.phonetic ? ` ${quickWord.phonetic}` : ''}`,
+              subtitle: quickWord.definition || '',
+              badge: quickWord.personal
+                ? quickWord.personal.mastered
+                  ? '生词本 · 已掌握'
+                  : '已在生词本'
+                : '点按回车加入生词本',
+              shortcut: 'Enter 加入生词本',
+              icon: <BookOpenIcon size="sm" />,
+              searchText: quickWord.word,
+              run: () => {
+                void call(() =>
+                  window.api.vocab.add({
+                    word: quickWord.word,
+                    phonetic: quickWord.phonetic ?? null,
+                    definition: quickWord.definition || ''
+                  })
+                )
+                  .then(() => toast.success(`已将 "${quickWord.word}" 加入生词本`))
+                  .catch((e) =>
+                    toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+                  )
+              }
+            }
+          ]
+        : []
 
     const pageEntries: PaletteEntry[] = isMockLocked
       ? []
@@ -217,6 +339,52 @@ export function CommandPalette({
           .filter((item) => matchesQuery(item.searchText, q))
           .slice(0, q ? 24 : 8)
 
+    const readingEntries: PaletteEntry[] =
+      isMockLocked || !q
+        ? []
+        : (readingPapers ?? [])
+            .map((rp) => {
+              const levelLabel = rp.level === 'CET4' ? 'CET-4' : 'CET-6'
+              const mm = String(rp.month).padStart(2, '0')
+              const searchText = `reading 阅读 ${rp.year} ${rp.month} ${mm} ${rp.year}.${mm} 第${rp.setNo}套 ${rp.title} ${levelLabel}`
+              return {
+                id: `reading-${rp.id}`,
+                group: 'reading' as const,
+                title: `${rp.year}.${mm} · 阅读第 ${rp.setNo} 套`,
+                subtitle: rp.title,
+                badge: levelLabel,
+                shortcut: 'Enter 打开双栏阅读',
+                icon: <FileTextIcon size="sm" />,
+                searchText,
+                run: () =>
+                  onOpenReadingPaper ? onOpenReadingPaper(rp.id) : onNavigateTab('reading')
+              }
+            })
+            .filter((item) => matchesQuery(item.searchText, q))
+            .slice(0, 8)
+
+    const wtEntries: PaletteEntry[] =
+      isMockLocked || !q
+        ? []
+        : (wtSets ?? [])
+            .map((ws) => {
+              const levelLabel = ws.level === 'CET4' ? 'CET-4' : 'CET-6'
+              const searchText = `writing translation 写作 翻译 ${ws.year} ${ws.month} ${ws.title} ${ws.writingTopicSummary} ${ws.translationCategory} ${ws.translationTopicSummary} ${levelLabel}`
+              return {
+                id: `wt-${ws.id}`,
+                group: 'wt' as const,
+                title: `${ws.title} · 写译工作台`,
+                subtitle: `写作：${ws.writingTopicSummary} ｜ 翻译：${ws.translationTopicSummary}`,
+                badge: levelLabel,
+                shortcut: 'Enter 打开写译',
+                icon: <PenLineIcon size="sm" />,
+                searchText,
+                run: () => (onOpenWtSet ? onOpenWtSet(ws.id) : onNavigateTab('writing-translation'))
+              }
+            })
+            .filter((item) => matchesQuery(item.searchText, q))
+            .slice(0, 8)
+
     const themeEntries: PaletteEntry[] = themes.map((t) => {
       const baseKw = t.recipe.base === 'light' ? '浅色 light 日间 护眼' : '深色 dark 暗色 夜间'
       const customKw = t.isCustom ? 'custom 自定义 我的主题' : 'preset 内置 预设'
@@ -253,7 +421,7 @@ export function CommandPalette({
         run: () => onOpenAppearanceSettings()
       },
       ...themeEntries,
-      ...(!inPlayer
+      ...(!inPlayer && !isMockLocked
         ? [
             {
               id: 'action-sidebar',
@@ -285,7 +453,7 @@ export function CommandPalette({
         searchText: 'shortcuts 快捷键 帮助 help ?',
         run: () => onOpenShortcuts()
       },
-      ...(onOpenDevGallery
+      ...(onOpenDevGallery && !isMockLocked
         ? [
             {
               id: 'action-dev-gallery',
@@ -301,20 +469,32 @@ export function CommandPalette({
         : [])
     ].filter((item) => matchesQuery(item.searchText, q))
 
-    return [...pageEntries, ...matchedPapers, ...actionEntries]
+    return [
+      ...vocabEntries,
+      ...pageEntries,
+      ...matchedPapers,
+      ...readingEntries,
+      ...wtEntries,
+      ...actionEntries
+    ]
   }, [
     query,
+    quickWord,
     isMockLocked,
     tabs,
     inPlayer,
     activeTab,
     papers,
+    readingPapers,
+    wtSets,
     themeModeLabel,
     themes,
     activeThemeId,
     sidebarCollapsed,
     onNavigateTab,
     onStartPaper,
+    onOpenReadingPaper,
+    onOpenWtSet,
     onCycleThemeMode,
     onSelectTheme,
     onOpenAppearanceSettings,
@@ -460,7 +640,7 @@ export function CommandPalette({
 
   // 分组渲染索引映射
   const groupedSections = useMemo(() => {
-    const order: PaletteEntry['group'][] = ['pages', 'papers', 'actions']
+    const order: PaletteEntry['group'][] = ['vocab', 'pages', 'papers', 'reading', 'wt', 'actions']
     const sections: Array<{
       group: PaletteEntry['group']
       label: string
@@ -514,7 +694,7 @@ export function CommandPalette({
             placeholder={
               isMockLocked
                 ? '模考进行中（已锁定跳转），可搜索主题或设置…'
-                : '输入页面名、真题年份/套次（如 2023 6月 CET4）或操作…'
+                : '搜页面 / 听力・阅读・写译套卷（如 2024 6月 CET6），或直接输英文单词快查…'
             }
             className="selectable min-w-0 flex-1 bg-transparent text-body text-ink placeholder:text-ink-4 focus:outline-none"
           />

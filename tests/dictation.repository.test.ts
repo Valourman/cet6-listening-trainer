@@ -10,7 +10,6 @@ import {
   createDictationRepository,
   type DictationRepository
 } from '../src/main/db/repositories/dictation.repository'
-import { createPaperRepository } from '../src/main/db/repositories/paper.repository'
 
 describe('DictationRepository 集成测试', () => {
   let tempDir: string

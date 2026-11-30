@@ -14,7 +14,12 @@ import { speakUSWord, stopPronunciation, warmupUSVoices } from '../lib/pronounce
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
 import { runViewTransition } from '../lib/view-transition'
 import { useSettingsStore } from '../stores/settings.store'
-import { ContentContainer, PageHeader, PageLoadingState } from '../components/layout'
+import {
+  ContentContainer,
+  PageErrorState,
+  PageHeader,
+  PageLoadingState
+} from '../components/layout'
 import {
   ArrowLeftIcon,
   Badge,
@@ -176,6 +181,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [ratingSubmitting, setRatingSubmitting] = useState(false)
   const lastAutoSpokenReviewKeyRef = useRef<string>('')
   const lastReviewCardKeyRef = useRef<string>('')
+  const reviewCardStartedAtRef = useRef<number>(0)
 
   /** 删除确认原生 Dialog */
   const [pendingDeleteItem, setPendingDeleteItem] = useState<VocabItem | null>(null)
@@ -262,9 +268,13 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   }
 
   const handleChangeDailyLimit = async (limit: number): Promise<void> => {
-    await call(() => window.api.settings.set('vocab.dailyNewLimit', String(limit)))
-    toast.success(`已设置每日新词目标为 ${limit} 词`)
-    loadBooks()
+    try {
+      await call(() => window.api.settings.set('vocab.dailyNewLimit', String(limit)))
+      toast.success(`已设置每日新词目标为 ${limit} 词`)
+      loadBooks()
+    } catch (e) {
+      toast.error(`设置每日新词目标失败：${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   const handleStartBookSession = async (
@@ -362,6 +372,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
         setReviewIndex(0)
         setIsFlipped(false)
         setRatingSubmitting(false)
+        reviewCardStartedAtRef.current = Date.now()
         setReviewing(true)
       }
     })
@@ -387,8 +398,14 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       if (!current) return
 
       setRatingSubmitting(true)
+      const nowMs = Date.now()
+      const durationMs =
+        reviewCardStartedAtRef.current > 0
+          ? Math.max(0, Math.min(600_000, nowMs - reviewCardStartedAtRef.current))
+          : 0
       try {
-        await call(() => window.api.vocab.review({ id: current.id, rating }))
+        await call(() => window.api.vocab.review({ id: current.id, rating, durationMs }))
+        reviewCardStartedAtRef.current = Date.now()
         if (reviewIndex + 1 < reviewQueue.length) {
           setReviewIndex((idx) => idx + 1)
           setIsFlipped(false)
@@ -698,7 +715,11 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
             }
           />
         ) : (
-          <EmptyState title="词书资源加载失败" hint="请重启应用或检查 resources/wordbooks.json。" />
+          <PageErrorState
+            title="词书资源加载失败"
+            message="请检查词书文件完整性后重试加载。"
+            onRetry={loadBooks}
+          />
         )
       ) : (
       <div className="space-y-6">

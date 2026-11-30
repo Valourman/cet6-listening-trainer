@@ -42,7 +42,7 @@ export const DUPLICATE_MIN_BLOCK_WORDS = 15
 /** 单次比对的最大块长，避免在超长 Section 上做无谓的全量 DP */
 const DUPLICATE_MAX_BLOCK = 40
 
-const SENTENCE_END = /(?<=[.!?]|[.!?]["'”’)\]])\s+(?=[A-Z"'“‘(\[])/
+const SENTENCE_END = /(?<=[.!?]|[.!?]["'”’)\]])\s+(?=[A-Z"'“‘([])/
 /** 缩写里的点先用占位符挡住，避免被当句末 */
 const ABBREVIATION =
   /\b(?:Mr|Mrs|Ms|Dr|Prof|St|Jr|Sr|etc|vs|No|e\.g|i\.e|a\.m|p\.m|U\.S|U\.K|U\.N|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec)\./g
