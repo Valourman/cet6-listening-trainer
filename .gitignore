@@ -9,7 +9,7 @@ release/
 *.tsbuildinfo
 
 # 数据库与运行时数据（不入库）
-data/
+/data/
 *.db
 *.db-shm
 *.db-wal
