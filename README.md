@@ -5,7 +5,7 @@
   <p>纯本地离线 · 零弹窗零广告 · 录音棚暗场精听 × 出版级纸墨阅读</p>
 
   <p>
-    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0">
+    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.2.0">
       <img src="https://img.shields.io/github/v/release/Valourman/vox-ink-cet?style=flat-square&amp;label=Release&amp;color=F59E0B" alt="Latest Release" />
     </a>
     <a href="./LICENSE">
@@ -43,7 +43,7 @@
   <p>
     <a href="https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-promo.mp4"><strong>▶ 点击播放 / 下载 40s 1080p 完整有声宣传片（120 BPM 定制配乐 + 拟音）</strong></a>
     &nbsp;·&nbsp;
-    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0"><strong>📦 前往 Release v0.1.0 下载应用</strong></a>
+    <a href="https://github.com/Valourman/vox-ink-cet/releases/tag/v0.2.0"><strong>📦 前往 Release v0.2.0 下载应用</strong></a>
   </p>
 </div>
 
@@ -106,10 +106,10 @@
 
 ## 📦 下载与快速上手
 
-前往 [**GitHub Releases v0.1.0**](https://github.com/Valourman/vox-ink-cet/releases/tag/v0.1.0) 下载 Windows 64 位单文件安装程序：
+前往 [**GitHub Releases v0.2.0**](https://github.com/Valourman/vox-ink-cet/releases/tag/v0.2.0) 下载 Windows 64 位单文件安装程序：
 
-- **安装包**：[`vox-ink-0.1.0-x64-setup.exe`](https://github.com/Valourman/vox-ink-cet/releases/download/v0.1.0/vox-ink-0.1.0-x64-setup.exe)（`707.69 MB`，内置全部离线词典、题库与历年真题音频；构建产物统一采用 ASCII 命名 `vox-ink-<version>-<arch>-setup.exe` / macOS `.dmg` / Linux `.AppImage`，确保 GitHub Releases `.blockmap` 差量更新兼容）
-- **SHA256 校验**：`1a4314bde1ac5dc1269968227f61fef02bc59cdc45334693c0f5cdfd30d4c099`
+- **安装包**：[`vox-ink-0.2.0-x64-setup.exe`](https://github.com/Valourman/vox-ink-cet/releases/download/v0.2.0/vox-ink-0.2.0-x64-setup.exe)（`468.43 MB`，内置全部离线词典、题库与历年真题音频；构建产物统一采用 ASCII 命名 `vox-ink-<version>-<arch>-setup.exe` / macOS `.dmg` / Linux `.AppImage`，确保 GitHub Releases `.blockmap` 差量更新兼容）
+- **SHA256 校验**：`da624bb1cfe44c72b3d6a05dd99b4140cfb0c56470a2967c92e433a09fc6afc5`
 
 > [!NOTE]
 > **关于 Windows SmartScreen 安全拦截提示**：本安装包为个人开源构建，暂未购买商业代码签名证书。首次双击 `.exe` 若弹出 **「Windows 已保护你的电脑」**，请点击 **「更多信息」→「仍要运行」** 即可正常安装。

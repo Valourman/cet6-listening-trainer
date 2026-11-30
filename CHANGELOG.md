@@ -4,11 +4,13 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.2.0] - 2026-11-30
 
 按 `docs/10-综合优化方案.md` 执行的全维度优化（Phase 0 → Phase 3），以及按 `docs/11-全仓代码审查与修复计划.md` 完成的全仓安全、稳定性与交互加固（Batch 0 → Batch 3）。
 
 ### Added
+
+- **阅读排版自由定制**：阅读做题页新增快捷「字号」调节浮层（`ReadingTypographyPopover`）与设置页同步选项，支持文章正文、阅读题干、阅读选项三项独立无级缩放（含「标准 / 舒适 / 大字 / 特大」一键预设），并同步生效于阅读错题复习。
 
 - **工程化**：`.github/workflows/ci.yml`（lint → typecheck → test → build → 打包冒烟，显式 `--publish=never`）、`eslint.config.mjs`（ESLint 9 Flat Config，把分层边界落成机器规则）、`npm run rebuild:local` 一键重建并更新桌面快捷方式；`scripts/check-assets.mjs` 新增 `resources/seed.db` 合法性与非 WAL 模式强制校验。
 - **共享基础工具**：新增 `src/shared/date.ts`（本机本地自然日格式化与无夏令时偏移日差计算）、`src/shared/grading-meta-strip.ts`（写译批改机器评分元数据块剥离与前后端统一分值提取）、`src/main/utils/numbers.ts`（`clampFinite` / `clampInt` 防 `NaN` / `Infinity` 穿透 SQLite 约束）。
@@ -53,6 +55,7 @@
 - **模考防作弊与考场状态机**：模考期间彻底屏蔽 `Ctrl+K` 快查词、切页切卷、`Ctrl+Shift+G` 与设置页数据恢复/重启/更新，并将阅读 40m 模考纳入同等锁定；阶段强切与收卷自动关闭手写上传弹窗防止已锁答题卡被回写篡改；修复关窗确认守卫重入叠弹、退出后守卫卡死及 `MockScoreReport` 卸载回写竞态；修复模考主观题 AI 批改取消信号未接入与空分覆写用户自评分问题。
 - **统计、生词本与判分边界**：修复「学习统计 → 全真模考」Tab 710 分曲线恒为空态；修复生词本「已掌握」查询 `OR` 缺括号致搜索失效与大小写查重重复入库；修复自适应组卷交卷将未作答题误入错题本、阅读得分浮点舍入误差与 `NaN` 穿透 SQLite `NOT NULL` 约束。
 - **LLM 与前端核心交互**：修复 `readErrorText` 二次消费响应体丢失非 JSON 错误详情；修复推理模型（`o1/o3/o4/gpt-5` 等）`max_completion_tokens` 参数；修复 `SpellingTrainer` 队列末词答错死循环、听写首字母提示含说话人前缀及引号/连字符泄题、阅读 Section B `J/K` 键盘焦点失效、写译切题型异步覆盖、`Dialog` 拦截关闭失步、并发 View Transition 泄漏、`WrongItemCard` 音频叠加、错题笔记按 `Esc` 误保存及 `SettingsModal` 切 Tab 静默丢 AI 修改与重启横幅；修复 `reencode-opus.ps1` 空格路径与断点续跑失效。
+- **打包白名单修复**：将 `better-sqlite3` 跨平台 prebuild 过滤收敛至顶层 `files`（使用 `${platform}*-${arch}.node` 宏），移除 `win/mac/linux` 下的局部 `files` 覆盖，彻底避免 `electron-builder` 隐式注入 `**/*` 导致安装包体积异常膨胀与 NSIS mmap 失败。
 
 ## [0.1.0] - 2026-11-22
 
