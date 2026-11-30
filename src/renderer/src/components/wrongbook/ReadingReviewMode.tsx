@@ -240,7 +240,7 @@ export function ReadingReviewMode({
                 <p
                   key={`${p.label ?? idx}`}
                   lang="en"
-                  className="font-serif text-fine leading-[1.72] text-ink-2"
+                  className="font-serif text-reading leading-[1.72] text-ink-2"
                 >
                   {p.label && (
                     <span className="mr-1.5 font-mono text-caption font-semibold text-accent">
@@ -254,7 +254,7 @@ export function ReadingReviewMode({
           )}
 
           <div className="px-5 py-5">
-            <p className="max-w-[70ch] text-reading leading-[1.7] text-ink">
+            <p className="max-w-[70ch] font-serif text-reading-stem leading-[1.7] text-ink">
               <LookupableText text={current.stem || `第 ${current.qNo} 题`} clickLookup />
             </p>
 
@@ -311,7 +311,7 @@ export function ReadingReviewMode({
                           text={o.content}
                           clickLookup
                           className={cn(
-                            'max-w-[68ch] flex-1 text-reading leading-[1.68]',
+                            'max-w-[68ch] flex-1 font-serif text-reading-option leading-[1.68]',
                             revealed && isAnswer ? 'font-medium text-ok' : 'text-ink-2'
                           )}
                         />
@@ -345,7 +345,7 @@ export function ReadingReviewMode({
                       )}
                     >
                       <span className="font-mono font-semibold">{lbl})</span>
-                      <span className="truncate font-serif">{wb.word}</span>
+                      <span className="font-serif text-reading-option break-words">{wb.word}</span>
                     </button>
                   )
                 })}
@@ -422,7 +422,7 @@ export function ReadingReviewMode({
                   <div className="mb-1 text-micro font-semibold text-accent uppercase">
                     原文定位 · Paragraph {current.locatePara}
                   </div>
-                  <p lang="en" className="font-serif text-fine leading-[1.7] text-ink">
+                  <p lang="en" className="font-serif text-reading leading-[1.7] text-ink">
                     {current.locateParagraphText}
                   </p>
                 </div>

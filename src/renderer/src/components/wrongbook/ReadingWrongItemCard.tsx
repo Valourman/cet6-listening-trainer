@@ -232,7 +232,7 @@ export function ReadingWrongItemCard({
             </div>
           )}
 
-          <p className="max-w-[72ch] text-reading leading-[1.7] text-ink">
+          <p className="max-w-[72ch] font-serif text-reading-stem leading-[1.7] text-ink">
             <LookupableText text={item.stem || `第 ${item.qNo} 题`} clickLookup />
           </p>
 
@@ -283,7 +283,9 @@ export function ReadingWrongItemCard({
                       >
                         {isAnswer ? <CheckIcon size="xs" /> : label}
                       </span>
-                      <span className="min-w-0 flex-1 text-reading leading-[1.65]">{o.content}</span>
+                      <span className="min-w-0 flex-1 font-serif text-reading-option leading-[1.65]">
+                        {o.content}
+                      </span>
                     </button>
                   </li>
                 )
@@ -333,7 +335,7 @@ export function ReadingWrongItemCard({
                         )}
                       >
                         <span className="font-mono font-semibold">{label})</span>
-                        <span className="truncate font-serif text-fine">{wb.word}</span>
+                        <span className="font-serif text-reading-option break-words">{wb.word}</span>
                         {revealed && wb.posHint && (
                           <span className="ml-auto shrink-0 text-micro text-ink-3">{wb.posHint}</span>
                         )}
@@ -368,7 +370,7 @@ export function ReadingWrongItemCard({
                       disabled={revealed}
                       onClick={() => handleTryPick(lbl)}
                       className={cn(
-                        'flex h-8 min-w-8 items-center justify-center rounded-ctl border px-2 font-mono text-fine font-semibold transition-colors',
+                        'flex min-h-8 min-w-8 items-center justify-center rounded-ctl border px-2 font-mono text-reading-option leading-none font-semibold transition-colors',
                         !revealed &&
                           'cursor-pointer border-line bg-surface-sunken text-ink-2 hover:border-accent hover:text-accent',
                         isAnswer && 'border-ok bg-ok text-ok-ink',
@@ -471,7 +473,7 @@ export function ReadingWrongItemCard({
                       </button>
                     )}
                   </div>
-                  <p lang="en" className="font-serif text-fine leading-[1.72] text-ink">
+                  <p lang="en" className="font-serif text-reading leading-[1.72] text-ink">
                     <LookupableText text={item.locateParagraphText} clickLookup />
                   </p>
                   {showLocateZh && item.locateParagraphZh && (

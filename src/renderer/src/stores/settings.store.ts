@@ -23,6 +23,12 @@ export const MAX_UI_FONT_SCALE = 125
 export const DEFAULT_READING_FONT_SCALE = 100
 export const MIN_READING_FONT_SCALE = 85
 export const MAX_READING_FONT_SCALE = 140
+export const DEFAULT_READING_STEM_FONT_SCALE = 100
+export const MIN_READING_STEM_FONT_SCALE = 85
+export const MAX_READING_STEM_FONT_SCALE = 150
+export const DEFAULT_READING_OPTION_FONT_SCALE = 100
+export const MIN_READING_OPTION_FONT_SCALE = 85
+export const MAX_READING_OPTION_FONT_SCALE = 150
 export const FONT_SCALE_STEP = 5
 export const DEFAULT_DAILY_GOAL_MINUTES = 30
 
@@ -57,6 +63,10 @@ export interface SettingsState {
   uiFontScale: number
   /** 阅读/做题正文区域字体缩放百分比（85 ~ 140，默认 100） */
   readingFontScale: number
+  /** 阅读理解题干字体缩放百分比（85 ~ 150，默认 100） */
+  readingStemFontScale: number
+  /** 阅读理解选项字体缩放百分比（85 ~ 150，默认 100） */
+  readingOptionFontScale: number
   /** 最近一次进卷练习记录（渲染端本地持久化，与模考偏好锁定相互独立） */
   lastPractice: LastPracticeRecord | null
   /** 四六级目标考试日期（YYYY-MM-DD，空串表示未设置） */
@@ -84,6 +94,9 @@ export interface SettingsState {
   toggleSidebar: () => void
   setUiFontScale: (scale: number) => void
   setReadingFontScale: (scale: number) => void
+  setReadingStemFontScale: (scale: number) => void
+  setReadingOptionFontScale: (scale: number) => void
+  resetReadingFontScales: () => void
   resetFontScales: () => void
   setLastPractice: (record: LastPracticeRecord | null) => void
   setExamTargetDate: (date: string) => void
@@ -257,6 +270,18 @@ export function mergeSettingsState(
     MAX_READING_FONT_SCALE,
     currentState.readingFontScale
   )
+  const readingStemFontScale = clampFontScale(
+    raw.readingStemFontScale,
+    MIN_READING_STEM_FONT_SCALE,
+    MAX_READING_STEM_FONT_SCALE,
+    currentState.readingStemFontScale
+  )
+  const readingOptionFontScale = clampFontScale(
+    raw.readingOptionFontScale,
+    MIN_READING_OPTION_FONT_SCALE,
+    MAX_READING_OPTION_FONT_SCALE,
+    currentState.readingOptionFontScale
+  )
   const examTargetDate =
     typeof raw.examTargetDate === 'string' && (/^\d{4}-\d{2}-\d{2}$/.test(raw.examTargetDate) || raw.examTargetDate === '')
       ? raw.examTargetDate
@@ -291,6 +316,8 @@ export function mergeSettingsState(
         : currentState.sidebarCollapsed,
     uiFontScale,
     readingFontScale,
+    readingStemFontScale,
+    readingOptionFontScale,
     lastPractice,
     examTargetDate,
     dailyGoalMinutes
@@ -341,6 +368,8 @@ export const useSettingsStore = create<SettingsState>()(
       sidebarCollapsed: false,
       uiFontScale: DEFAULT_UI_FONT_SCALE,
       readingFontScale: DEFAULT_READING_FONT_SCALE,
+      readingStemFontScale: DEFAULT_READING_STEM_FONT_SCALE,
+      readingOptionFontScale: DEFAULT_READING_OPTION_FONT_SCALE,
       lastPractice: null,
       examTargetDate: '',
       dailyGoalMinutes: DEFAULT_DAILY_GOAL_MINUTES,
@@ -470,10 +499,36 @@ export const useSettingsStore = create<SettingsState>()(
             DEFAULT_READING_FONT_SCALE
           )
         }),
+      setReadingStemFontScale: (scale) =>
+        set({
+          readingStemFontScale: clampFontScale(
+            scale,
+            MIN_READING_STEM_FONT_SCALE,
+            MAX_READING_STEM_FONT_SCALE,
+            DEFAULT_READING_STEM_FONT_SCALE
+          )
+        }),
+      setReadingOptionFontScale: (scale) =>
+        set({
+          readingOptionFontScale: clampFontScale(
+            scale,
+            MIN_READING_OPTION_FONT_SCALE,
+            MAX_READING_OPTION_FONT_SCALE,
+            DEFAULT_READING_OPTION_FONT_SCALE
+          )
+        }),
+      resetReadingFontScales: () =>
+        set({
+          readingFontScale: DEFAULT_READING_FONT_SCALE,
+          readingStemFontScale: DEFAULT_READING_STEM_FONT_SCALE,
+          readingOptionFontScale: DEFAULT_READING_OPTION_FONT_SCALE
+        }),
       resetFontScales: () =>
         set({
           uiFontScale: DEFAULT_UI_FONT_SCALE,
-          readingFontScale: DEFAULT_READING_FONT_SCALE
+          readingFontScale: DEFAULT_READING_FONT_SCALE,
+          readingStemFontScale: DEFAULT_READING_STEM_FONT_SCALE,
+          readingOptionFontScale: DEFAULT_READING_OPTION_FONT_SCALE
         }),
       setLastPractice: (lastPractice) => set({ lastPractice }),
       setExamTargetDate: (date) =>

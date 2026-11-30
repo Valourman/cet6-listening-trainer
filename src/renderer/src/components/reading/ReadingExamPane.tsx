@@ -10,6 +10,7 @@ import { cn } from '../../lib/cn'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 import { Badge, Button, Collapsible, FlagIcon, MarkdownView, Surface } from '../ui'
+import { ReadingTypographyPopover } from './ReadingTypographyPopover'
 
 export interface ReadingExamPaneProps {
   passages: ReadingPassageDetail[]
@@ -356,7 +357,7 @@ export default function ReadingExamPane({
                         type="button"
                         onClick={() => setActiveBlankQNo(qNo)}
                         className={cn(
-                          'mx-1 inline-flex items-center gap-1 rounded-ctl border px-2 py-0.5 font-mono text-fine align-baseline transition-colors',
+                          'mx-1 inline-flex items-center gap-1 rounded-ctl border px-2 py-0.5 font-mono text-[0.88em] align-baseline transition-colors',
                           res
                             ? res.isCorrect
                               ? 'border-ok bg-ok-soft text-ok'
@@ -368,14 +369,14 @@ export default function ReadingExamPane({
                                 : 'border-dashed border-line-strong bg-canvas text-ink-3 hover:border-accent'
                         )}
                       >
-                        <span className="text-micro opacity-75">{qNo}</span>
+                        <span className="text-[0.75em] opacity-75">{qNo}</span>
                         <span>
                           {selectedWord
                             ? `${selectedLbl}) ${selectedWord}`
                             : '______'}
                         </span>
                         {res && !res.isCorrect && (
-                          <span className="ml-1 text-micro font-semibold text-ok">
+                          <span className="ml-1 text-[0.78em] font-semibold text-ok">
                             → {res.answerLabel}) {wordByLabel.get(res.answerLabel)}
                           </span>
                         )}
@@ -470,10 +471,13 @@ export default function ReadingExamPane({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-caption font-bold text-ink-3">
+                        <span className="font-mono text-fine font-bold text-ink-3">
                           {item.label})
                         </span>
-                        <span lang="en" className="truncate font-serif text-body font-medium text-ink">
+                        <span
+                          lang="en"
+                          className="font-serif text-reading-option font-medium leading-snug break-words text-ink"
+                        >
                           {item.word}
                         </span>
                         {showPosHints && !examStrictMode && item.posHint && (
@@ -483,7 +487,7 @@ export default function ReadingExamPane({
                         )}
                       </div>
                       {showPosHints && !examStrictMode && item.meaningHint && (
-                        <p className="mt-0.5 truncate text-micro text-ink-3">{item.meaningHint}</p>
+                        <p className="mt-0.5 truncate text-caption text-ink-3">{item.meaningHint}</p>
                       )}
                     </div>
                     {usedBy.length > 0 && (
@@ -667,7 +671,7 @@ export default function ReadingExamPane({
                 </div>
               </div>
 
-              <p className="font-serif text-body leading-relaxed text-ink">
+              <p className="font-serif text-reading-stem leading-[1.68] text-ink">
                 <LookupableText
                   text={q.stem}
                   questionId={q.id}
@@ -688,7 +692,7 @@ export default function ReadingExamPane({
                       disabled={readonly}
                       onClick={() => onSelectAnswer(q.id, isPicked ? null : lbl)}
                       className={cn(
-                        'min-h-7 min-w-7 rounded-sm border px-1.5 font-mono text-caption font-semibold transition-colors',
+                        'min-h-8 min-w-8 rounded-sm border px-2 font-mono text-reading-option leading-none font-semibold transition-colors',
                         res
                           ? isAnswer
                             ? 'border-ok bg-ok text-ok-ink'
@@ -851,7 +855,7 @@ export default function ReadingExamPane({
                 )}
               </div>
 
-              <p className="font-serif text-body font-medium leading-relaxed text-ink">
+              <p className="font-serif text-reading-stem font-medium leading-[1.65] text-ink">
                 <LookupableText
                   text={q.stem}
                   questionId={q.id}
@@ -859,7 +863,7 @@ export default function ReadingExamPane({
                   clickLookup={!examStrictMode}
                 />
               </p>
-              {readonly && q.stemZh && <p className="text-caption text-ink-3">{q.stemZh}</p>}
+              {readonly && q.stemZh && <p className="text-fine leading-relaxed text-ink-3">{q.stemZh}</p>}
 
               <div className="space-y-1.5">
                 {opts.map((opt) => {
@@ -875,7 +879,7 @@ export default function ReadingExamPane({
                         onSelectAnswer(q.id, isPicked ? null : opt.label)
                       }}
                       className={cn(
-                        'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2 text-left transition-colors',
+                        'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2.5 text-left transition-colors',
                         res
                           ? isAnswer
                             ? 'border-ok bg-ok-soft text-ok'
@@ -889,7 +893,7 @@ export default function ReadingExamPane({
                     >
                       <span
                         className={cn(
-                          'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm font-mono text-caption font-semibold',
+                          'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm font-mono text-fine font-semibold',
                           isPicked && !res
                             ? 'bg-accent text-accent-ink'
                             : 'bg-surface-sunken text-ink-2'
@@ -897,7 +901,7 @@ export default function ReadingExamPane({
                       >
                         {opt.label}
                       </span>
-                      <span className="flex-1 font-serif text-fine leading-relaxed text-ink">
+                      <span className="flex-1 font-serif text-reading-option leading-[1.65] text-ink">
                         <LookupableText
                           text={opt.content}
                           questionId={q.id}
@@ -953,34 +957,46 @@ export default function ReadingExamPane({
     </div>
   )
 
+  const currentAnsweredCount = currentQuestions.filter((q) => Boolean(answers[q.id])).length
+
   return (
     <div className="space-y-3">
-      {passages.length > 1 && onChangeSection && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {passages.map((p) => {
-            const answeredCount = p.questions.filter((q) => Boolean(answers[q.id])).length
-            const isCur = p.sectionCode === currentPassage.sectionCode
-            return (
-              <button
-                key={p.sectionCode}
-                type="button"
-                onClick={() => onChangeSection(p.sectionCode)}
-                className={cn(
-                  'inline-flex min-h-8 items-center gap-2 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
-                  isCur
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-line bg-surface text-ink-2 hover:bg-surface-sunken'
-                )}
-              >
-                <span>{SECTION_LABELS[p.sectionCode]}</span>
-                <span className="tnum font-mono text-caption opacity-80">
-                  {answeredCount}/{p.questions.length}
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {passages.length > 1 && onChangeSection ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {passages.map((p) => {
+              const answeredCount = p.questions.filter((q) => Boolean(answers[q.id])).length
+              const isCur = p.sectionCode === currentPassage.sectionCode
+              return (
+                <button
+                  key={p.sectionCode}
+                  type="button"
+                  onClick={() => onChangeSection(p.sectionCode)}
+                  className={cn(
+                    'inline-flex min-h-8 items-center gap-2 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
+                    isCur
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-line bg-surface text-ink-2 hover:bg-surface-sunken'
+                  )}
+                >
+                  <span>{SECTION_LABELS[p.sectionCode]}</span>
+                  <span className="tnum font-mono text-caption opacity-80">
+                    {answeredCount}/{p.questions.length}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <span className="tnum text-caption text-ink-3">
+            本篇已答 {currentAnsweredCount}/{currentQuestions.length} 题
+            {!readonly &&
+              ` · J/K 切题${currentPassage.passageType === 'careful' ? ' · A–D 选答' : ''}`}
+          </span>
+        )}
+
+        <ReadingTypographyPopover />
+      </div>
 
       {currentPassage.passageType === 'banked_cloze' && renderSectionA()}
       {currentPassage.passageType === 'matching' && renderSectionB()}

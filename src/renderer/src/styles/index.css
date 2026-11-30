@@ -152,6 +152,8 @@
   --text-fine: 0.8125rem;
   --text-body: 0.875rem;
   --text-reading: calc(clamp(1rem, 0.95rem + 0.22vw, 1.0625rem) * var(--reading-font-scale, 1));
+  --text-reading-stem: calc(1rem * var(--reading-stem-font-scale, 1));
+  --text-reading-option: calc(0.9375rem * var(--reading-option-font-scale, 1));
   --text-title: 1rem;
   --text-heading: 1.25rem;
   --text-display: 1.75rem;
@@ -191,6 +193,8 @@
   /* 排版缩放默认因子（由 typography.ts 实时更新） */
   --ui-font-scale: 1;
   --reading-font-scale: 1;
+  --reading-stem-font-scale: 1;
+  --reading-option-font-scale: 1;
 
   /* 4pt 间距阶梯参考变量 */
   --space-1: 4px;
