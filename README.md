@@ -27,8 +27,7 @@
     <a href="#-核心功能一览">核心功能</a> ·
     <a href="#-实机界面画廊">界面画廊</a> ·
     <a href="#-下载与快速上手">立即下载</a> ·
-    <a href="#-源码开发与工程架构">源码开发</a> ·
-    <a href="#-架构与设计文档">文档索引</a>
+    <a href="#-从源码运行">源码运行</a>
   </p>
 </div>
 
@@ -136,100 +135,18 @@
 
 ---
 
-## 🛠️ 源码开发与工程架构
+## 🛠️ 从源码运行
 
-### 技术栈与环境要求
-
-- **环境要求**：`Node.js >= 22.0.0`（见 `package.json` `engines.node`）
-- **核心技术栈**：`Electron 45` · `React 19` · `TypeScript 5.9` · `electron-vite 6` · `SQLite (better-sqlite3)` · `Drizzle ORM` · `Tailwind CSS 4` · `wavesurfer.js 8` · `Zustand 5` · `ECharts 6`
-
-### 快速开始
+环境要求：`Node.js >= 22.0.0` · 核心栈：`Electron 45` · `React 19` · `TypeScript 5.9` · `SQLite` · `Tailwind CSS 4`
 
 ```bash
-npm install          # 首次安装依赖（better-sqlite3 复用 N-API 预编译包，无需本地编译）
+npm install          # 安装依赖（better-sqlite3 复用 N-API 预编译包，无需本地编译）
 npm run dev          # 启动 Electron + Vite 热更新开发模式
-npm run lint         # ESLint 9 分层红线与代码检查（门禁要求 0 errors, 0 warnings）
-npm run typecheck    # 主进程 + 渲染进程双端 TypeScript 类型检查
-npm run test         # 运行 Vitest 单元测试
-npm run build        # 编译产出 out/ 三端产物
-npm run dist:win     # 校验音频与 seed.db（非 WAL）并构建 Windows NSIS 安装包
-npm run dist:mac     # 校验素材并构建 macOS dmg 安装包（arm64 / x64）
+npm run build        # 类型检查并编译三端产物
+npm run dist:win     # 构建 Windows NSIS 安装包（macOS 可执行 npm run dist:mac）
 ```
 
-> **跨平台打包支持**：`electron-builder.yml` 已按 Windows / macOS / Linux 分别保留对应平台的 `better-sqlite3` N-API 预编译二进制，并统一输出 ASCII 产物名（Windows：`vox-ink-${version}-${arch}-setup.exe`；macOS / Linux：`vox-ink-${version}-${arch}.dmg` / `.AppImage`）；Linux 可执行 `node scripts/check-assets.mjs && npm run build && npx electron-builder --linux`。
-
-### 目录速览
-
-```text
-src/main/       主进程：窗口管理、IPC 路由、SQLite 数据库、safeStorage 与 LLM 服务
-src/preload/    contextBridge 安全预加载脚本，只暴露具名方法
-src/renderer/   React 19 + Tailwind CSS 4 界面与状态管理
-src/shared/     主/渲染进程共用类型与通道常量（禁止 import electron）
-scripts/        真题抓取、音频预处理、ASR 转写与词库构建脚本（不参与打包）
-assets/raw/     原始音频素材目录（体积较大，不入 Git）
-docs/           完整架构、数据模型、接口契约与视觉重构文档
-promo-video/    独立 40 秒 Remotion 4 宣传片工程（1920×1080 @ 30fps）
-```
-
-### 软件宣传片独立工程 (`promo-video/`)
-
-仓库内附带完整的 40 秒产品宣传片源码（基于实机截图与 2.5D 运镜，与主应用代码完全隔离）：
-
-```bash
-cd promo-video
-npm install              # 安装 Remotion 依赖
-npm run dev              # 打开 Remotion Studio 实时预览与逐帧调试
-npm run render           # 渲染带 120 BPM BGM 主成片 -> out/vox-ink-promo.mp4
-npm run render:nobgm     # 渲染纯拟音无 BGM 版 -> out/vox-ink-promo-nobgm.mp4
-```
-
-- 质检抽帧拼图与逐项审核报告位于 `promo-video/out/qa/`（渲染产物目录默认被 `.gitignore` 忽略）。
-
----
-
-## 📚 架构与设计文档
-
-全部设计文档位于 [`docs/`](./docs/)，按工程演进脉络组织：
-
-| 文档 | 内容说明 |
-|---|---|
-| [00 文档索引](./docs/00-README.md) | 文档地图与推荐阅读顺序 |
-| [01 技术架构](./docs/01-技术架构.md) | 选型理由、多进程模型、数据流与密钥安全 |
-| [02 数据模型](./docs/02-数据模型.md) | E-R 关系、12 张核心表 DDL、索引与迁移机制 |
-| [03 接口契约](./docs/03-接口契约.md) | IPC 通道全表、核心类型与 Repository 契约 |
-| [04 目录规范](./docs/04-目录规范.md) | 目录树、分层依赖约束与命名约定 |
-| [05 开发路线图](./docs/05-开发路线图.md) | M0–M6 里程碑与验收标准 |
-| [06 数据导入与清洗规范](./docs/06-数据导入与清洗规范.md) | 素材格式、音频预处理与时间戳对齐方案 |
-| [07 环境搭建与排错](./docs/07-环境搭建与排错.md) | 环境基线、常见踩坑与诊断命令 |
-| [08 前端视觉重构提示词](./docs/08-前端视觉重构提示词.md) | 分阶段视觉重构规范与验收标准 |
-| [09 全科扩展执行计划](./docs/09-全科扩展执行计划.md) | 写译收口、词汇中心、阅读双栏与 710 分模考落地计划 |
-| [10 综合优化方案](./docs/10-综合优化方案.md) | 分发减重、冷启动与首屏拆包、架构还债、AI 稳定性与工程化门禁（Phase 0–3） |
-| [11 全仓代码审查与修复计划](./docs/11-全仓代码审查与修复计划.md) | 全仓 5 大子系统代码审查（33 项阻塞缺陷 + 18 项建议项）与 Batch 0–3 加固方案 |
-| [设计系统与视觉交付](./docs/design/99-final-report.md) | OKLCH 三作用域 Token、动效规范与终验报告 |
-| [架构债登记](./docs/架构债.md) & [ADR](./docs/adr/) | 已知技术债登记及自定义音频协议 / asar 关键决策记录 |
-
-<details>
-<summary>⚙️ <strong>工程重要约定 &amp; 素材导入/清洗管线说明</strong>（开发者必读，点击展开）</summary>
-
-### 工程重要约定
-
-1. **数据库只在主进程**：渲染进程禁止 import `better-sqlite3`，一切读写经由 IPC。
-2. **API Key 只在主进程**：`safeStorage` 加密后存 `settings` 表，渲染进程拿不到明文或密文；导出 `.db` 备份会自动剥离 `ai.apiKey` / `ai.visionApiKey`。
-3. **音频走自定义协议 `cet6-audio://`**：支持 Range 流式播放、扩展名白名单与路径穿越校验，不走 `file://`，不经 IPC 搬运。
-4. **作答过程不落库**：交卷时单事务写入本地 SQLite。
-5. **估算分必须标注「估算」**：模考/练习推算得分不等同于官方成绩。
-6. **每次修改后重建程序并更新桌面快捷方式**：完成代码修改并通过 `npm run lint`（0 errors / 0 warnings）、`npm run typecheck`、`npm run test` 后，直接执行 `npm run rebuild:local`（内部串联 `scripts/check-assets.mjs` 音频与 `seed.db` 非 WAL 校验、`npm run build`、`electron-builder --win --dir` 打包、更新真实桌面路径下的快捷方式 `声墨四六级.lnk` 及滚动清理旧构建目录）。
-
-### 素材导入与清洗说明
-
-- **CET-6 听力**：按 `docs/06-数据导入与清洗规范.md` 放入 `assets/raw/cet6/` 后执行 `npm run ingest`，再执行 `npx tsx scripts/ingest/to-db.ts` 入库。
-- **CET-4 听力**：可执行 `npm run fetch:cet4` 抓取近年四级真题，执行 `npm run ingest:cet4` 解析后，通过 `npx tsx scripts/ingest/to-db.ts --level cet4` 入库；可执行 `npm run tag:topics` 为题库生成 10 大主题标签。
-- **无原文真题（ASR 转写 + LLM 精修）**：执行 `npm run asr:batch -- --refine`（`faster-whisper` 产出时间骨架 + 大模型校对错词、标定 `M`/`W` 说话人角色与中文翻译），或单卷执行 `npm run asr:refine -- --paper <YYYY-MM-setN> --write-db`；纯本地基于基频 F0 标定男女声可执行 `npm run asr:speakers`。
-- **CET-4/6 写作与翻译**：已收录 140 套真题至 `resources/cet6-writing-translation.json`（可通过 `npm run ingest:wt -- --source <目录>` 无损合并更新）。
-- **离线词典与考纲词书**：内置 `resources/dict-core.json`（~3.79 万词条）与 `resources/wordbooks.json`（可通过 `npx tsx scripts/build-wordbooks.ts` 重建）。
-- **四六级阅读理解真题库**：内置 `resources/reading-bank.json`（79 套、2,370 题），启动时自动无损同步至本地 SQLite。
-
-</details>
+> 更多架构设计、数据模型、IPC 契约与排错说明，请参阅 [开发文档索引](./docs/00-README.md)；完整版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 

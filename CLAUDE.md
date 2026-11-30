@@ -61,7 +61,7 @@ src/renderer/src/   pages / components / stores / lib/ipc.ts（IPC 调用与错�
 src/shared/         ipc-channels.ts、ipc-contract.ts、types/、key-sanitizer.ts、date.ts（本地自然日工具）、grading-meta-strip.ts（写译元数据剥离与估分提取） —— 主/渲染共用
 scripts/            ingest（素材→DB）、audio（探测/归一化/切片/reencode-opus.ps1）、check-assets.mjs（音频 + seed.db 非 WAL 校验），不参与打包
 tests/              *.test.ts，node 环境
-docs/design/        前端视觉规范（tokens.md / components.md / motion.md / 99-final-report.md）
+docs/design/        前端视觉规范（tokens.md / components.md / motion.md）
 ```
 
 ## 编码约定

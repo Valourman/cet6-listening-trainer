@@ -75,3 +75,16 @@ promo-video/public/textures/
 # 开源展示媒体（保留 README 用 GIF 与 WebP 截图）
 !docs/media/**
 
+# 内部过程性开发文档（仅本地留存，不入公开仓库）
+docs/08-前端视觉重构提示词.md
+docs/09-全科扩展执行计划.md
+docs/10-综合优化方案.md
+docs/11-全仓代码审查与修复计划.md
+docs/架构债.md
+docs/archive/
+docs/superpowers/
+docs/design/00-audit.md
+docs/design/01-directions.md
+docs/design/99-final-report.md
+docs/design/prototypes/
+
