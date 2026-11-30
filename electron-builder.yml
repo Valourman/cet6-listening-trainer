@@ -28,6 +28,10 @@ files:
   - assets/raw/cet6/**/*.m4a
   - assets/raw/cet6/**/*.mp3
   - assets/raw/cet6/**/*.opus
+  # 内置白噪音与环境声场音频（打进 app.asar）
+  - assets/ambient/**/*.opus
+  - assets/ambient/**/*.mp3
+  - assets/ambient/**/*.m4a
 
 extraResources:
   # 迁移 SQL 必须随包分发，运行时从 process.resourcesPath/migrations 读取

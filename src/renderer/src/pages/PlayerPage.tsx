@@ -42,7 +42,7 @@ import {
   Surface,
   toast
 } from '../components/ui'
-import { ContentContainer } from '../components/layout'
+import { AmbientMixerPopover, ContentContainer } from '../components/layout'
 import OptionVocabModal from '../components/vocab/OptionVocabModal'
 import AiOptionPreview from '../components/ai/AiOptionPreview'
 import ResultPage from './ResultPage'
@@ -654,6 +654,8 @@ export default function PlayerPage({
           )}
 
           <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
+            <AmbientMixerPopover compact />
+
             <Button
               variant="outline"
               size="sm"

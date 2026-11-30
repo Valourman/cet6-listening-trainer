@@ -8,6 +8,7 @@ import type {
   AiPreviewOptionsInput,
   AiPublicConfig,
   AiTestConnectionInput,
+  AmbientListResult,
   AppHealth,
   AttemptMode,
   AttemptResult,
@@ -48,6 +49,7 @@ import type {
   VocabAddInput,
   VocabBatchAddResult,
   VocabItem,
+  VocabLookupAiInput,
   VocabLookupResult,
   VocabQuery,
   VocabReviewInput,
@@ -152,6 +154,7 @@ export interface IpcInvokeMap {
   [IPC.VOCAB_ADD_BATCH]: { input: { items: VocabAddInput[] }; output: VocabBatchAddResult }
   [IPC.VOCAB_LIST]: { input: VocabQuery | undefined; output: VocabItem[] }
   [IPC.VOCAB_LOOKUP]: { input: { word: string }; output: VocabLookupResult }
+  [IPC.VOCAB_LOOKUP_AI]: { input: VocabLookupAiInput; output: VocabLookupResult }
   [IPC.VOCAB_SCAN_OPTIONS]: { input: { paperId: number }; output: PaperOptionScanResult }
   [IPC.VOCAB_REVIEW]: { input: VocabReviewInput; output: VocabItem }
   [IPC.VOCAB_DELETE]: { input: { id: number }; output: void }
@@ -251,6 +254,10 @@ export interface IpcInvokeMap {
   [IPC.UPDATE_CHECK]: { input: void; output: UpdateStatus }
   [IPC.UPDATE_DOWNLOAD]: { input: void; output: UpdateStatus }
   [IPC.UPDATE_INSTALL]: { input: void; output: void }
+
+  // ---- Ambient ----
+  [IPC.AMBIENT_LIST]: { input: void; output: AmbientListResult }
+  [IPC.AMBIENT_OPEN_FOLDER]: { input: void; output: { path: string } }
 }
 
 export type IpcInvokeChannel = keyof IpcInvokeMap

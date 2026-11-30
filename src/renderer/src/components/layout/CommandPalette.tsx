@@ -7,7 +7,7 @@ import type {
   WtSetSummary
 } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
-import { call } from '../../lib/ipc'
+import { call, IpcError } from '../../lib/ipc'
 import type { ResolvedThemeEntry } from '../../lib/theme-presets'
 import { Badge, EmptyState, Kbd, toast } from '../ui'
 import {
@@ -73,6 +73,7 @@ interface PaletteEntry {
   shortcut?: string
   icon: ReactNode
   searchText: string
+  keepOpen?: boolean
   run: (shiftKey?: boolean) => void
 }
 
@@ -187,17 +188,29 @@ export function CommandPalette({
   const [readingPapers, setReadingPapers] = useState<ReadingPaperSummary[] | null>(null)
   const [wtSets, setWtSets] = useState<WtSetSummary[] | null>(null)
   const [quickWord, setQuickWord] = useState<VocabLookupResult | null>(null)
+  const [quickWordAiLoading, setQuickWordAiLoading] = useState(false)
 
   const mountedRef = useRef(true)
   const readingLoadingRef = useRef(false)
   const wtLoadingRef = useRef(false)
+  const quickAiReqIdRef = useRef<string | null>(null)
+  const queryRef = useRef(query)
+  queryRef.current = query
+
+  const abortQuickWordAi = useCallback(() => {
+    const reqId = quickAiReqIdRef.current
+    if (!reqId) return
+    quickAiReqIdRef.current = null
+    void window.api.ai.abort(reqId).catch(() => {})
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      abortQuickWordAi()
     }
-  }, [])
+  }, [abortQuickWordAi])
 
   const isMockLocked = Boolean(mockLocked) || (inPlayer && activeSessionMode === 'mock')
 
@@ -230,6 +243,8 @@ export function CommandPalette({
 
   // 输入纯英文词/短语时实时查词（180ms 防抖；模考锁定时彻底短路）
   useEffect(() => {
+    abortQuickWordAi()
+    setQuickWordAiLoading(false)
     if (!open || isMockLocked) {
       setQuickWord(null)
       return
@@ -245,7 +260,7 @@ export function CommandPalette({
     const timer = window.setTimeout(() => {
       call(() => window.api.vocab.lookup(trimmed))
         .then((res) => {
-          if (!cancelled) setQuickWord(res.found ? res : null)
+          if (!cancelled) setQuickWord(res.found || res.aiAvailable ? res : null)
         })
         .catch(() => {
           if (!cancelled) setQuickWord(null)
@@ -254,44 +269,100 @@ export function CommandPalette({
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      abortQuickWordAi()
     }
-  }, [open, query, isMockLocked])
+  }, [open, query, isMockLocked, abortQuickWordAi])
+
+  const runQuickWordAiLookup = useCallback(
+    async (targetWord: string): Promise<void> => {
+      const q = targetWord.trim()
+      if (!q) return
+      abortQuickWordAi()
+      const reqId = `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      quickAiReqIdRef.current = reqId
+      setQuickWordAiLoading(true)
+      try {
+        const res = await call(() => window.api.vocab.lookupAi({ word: q, requestId: reqId }))
+        if (!mountedRef.current || quickAiReqIdRef.current !== reqId || queryRef.current.trim() !== q) {
+          return
+        }
+        setQuickWord(res)
+      } catch (e) {
+        if (!mountedRef.current || quickAiReqIdRef.current !== reqId || queryRef.current.trim() !== q) {
+          return
+        }
+        if (e instanceof IpcError && e.code === 'ABORTED') return
+        toast.error(`AI 查词失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        if (quickAiReqIdRef.current === reqId) {
+          quickAiReqIdRef.current = null
+        }
+        if (mountedRef.current && queryRef.current.trim() === q) {
+          setQuickWordAiLoading(false)
+        }
+      }
+    },
+    [abortQuickWordAi]
+  )
 
   // 构建可搜索条目
   const filteredEntries = useMemo<PaletteEntry[]>(() => {
     const q = query.trim()
 
     const vocabEntries: PaletteEntry[] =
-      !isMockLocked && quickWord && quickWord.found
-        ? [
-            {
-              id: `vocab-lookup-${quickWord.word}`,
-              group: 'vocab',
-              title: `${quickWord.word}${quickWord.phonetic ? ` ${quickWord.phonetic}` : ''}`,
-              subtitle: quickWord.definition || '',
-              badge: quickWord.personal
-                ? quickWord.personal.mastered
-                  ? '生词本 · 已掌握'
-                  : '已在生词本'
-                : '点按回车加入生词本',
-              shortcut: 'Enter 加入生词本',
-              icon: <BookOpenIcon size="sm" />,
-              searchText: quickWord.word,
-              run: () => {
-                void call(() =>
-                  window.api.vocab.add({
-                    word: quickWord.word,
-                    phonetic: quickWord.phonetic ?? null,
-                    definition: quickWord.definition || ''
-                  })
-                )
-                  .then(() => toast.success(`已将 "${quickWord.word}" 加入生词本`))
-                  .catch((e) =>
-                    toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+      !isMockLocked && quickWord
+        ? quickWord.found
+          ? [
+              {
+                id: `vocab-lookup-${quickWord.word}`,
+                group: 'vocab',
+                title: `${quickWord.word}${quickWord.phonetic ? ` ${quickWord.phonetic}` : ''}`,
+                subtitle: quickWord.definition || '',
+                badge: quickWord.personal
+                  ? quickWord.personal.mastered
+                    ? '生词本 · 已掌握'
+                    : '已在生词本'
+                  : quickWord.source === 'ai'
+                    ? 'AI 词条'
+                    : '点按回车加入生词本',
+                shortcut: 'Enter 加入生词本',
+                icon: <BookOpenIcon size="sm" />,
+                searchText: quickWord.word,
+                run: () => {
+                  void call(() =>
+                    window.api.vocab.add({
+                      word: quickWord.word,
+                      phonetic: quickWord.phonetic ?? null,
+                      definition: quickWord.definition || ''
+                    })
                   )
+                    .then(() => toast.success(`已将 "${quickWord.word}" 加入生词本`))
+                    .catch((e) =>
+                      toast.error(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`)
+                    )
+                }
               }
-            }
-          ]
+            ]
+          : quickWord.aiAvailable && q
+            ? [
+                {
+                  id: `vocab-ai-lookup-${q}`,
+                  group: 'vocab',
+                  title: quickWordAiLoading ? `正在使用 AI 查询 "${q}"…` : `使用 AI 查词："${q}"`,
+                  subtitle: quickWordAiLoading
+                    ? '正在请求大模型并自动缓存释义，请稍候'
+                    : '本地词典暂未收录，按 Enter 调用 AI 查词并缓存',
+                  badge: quickWordAiLoading ? '查询中' : 'AI 查词',
+                  shortcut: quickWordAiLoading ? undefined : 'Enter AI 查词',
+                  icon: <SparklesIcon size="sm" />,
+                  searchText: q,
+                  keepOpen: true,
+                  run: () => {
+                    if (!quickWordAiLoading) void runQuickWordAiLookup(q)
+                  }
+                }
+              ]
+            : []
         : []
 
     const pageEntries: PaletteEntry[] = isMockLocked
@@ -480,6 +551,8 @@ export function CommandPalette({
   }, [
     query,
     quickWord,
+    quickWordAiLoading,
+    runQuickWordAiLookup,
     isMockLocked,
     tabs,
     inPlayer,
@@ -599,6 +672,10 @@ export function CommandPalette({
   const executeEntry = useCallback(
     (entry: PaletteEntry | undefined, shiftKey = false) => {
       if (!entry) return
+      if (entry.keepOpen) {
+        entry.run(shiftKey)
+        return
+      }
       requestClose()
       // 等顶层面板开始退场再触发执行，防止操作弹出的新 Dialog 与关闭竞争
       queueMicrotask(() => {

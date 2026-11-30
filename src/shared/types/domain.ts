@@ -248,6 +248,8 @@ export interface VocabLookupWordbookHit {
   srsIntervalDays: number
 }
 
+export type VocabLookupSource = 'dict' | 'ai'
+
 export interface VocabLookupResult {
   found: boolean
   word: string
@@ -255,10 +257,23 @@ export interface VocabLookupResult {
   definition?: string | null
   level?: VocabLevel | null
   matchedFrom?: string | null
+  source?: VocabLookupSource
+  contextNote?: string | null
+  exampleEn?: string | null
+  exampleZh?: string | null
+  aiCached?: boolean
+  aiAvailable?: boolean
   /** 该词在个人生词本中的熟练度（已在生词本时才有） */
   personal?: { mastered: boolean; srsReps: number; srsIntervalDays: number } | null
   /** 该词命中的考纲词书与进度（词书与生词本双向互通） */
   wordbooks?: VocabLookupWordbookHit[]
+}
+
+export interface VocabLookupAiInput {
+  word: string
+  context?: string | null
+  requestId?: string
+  forceRefresh?: boolean
 }
 
 export interface OptionScanWord {
@@ -1398,4 +1413,26 @@ export interface UpdateStatus {
   transferred?: number
   total?: number
   message?: string
+}
+
+// ---- 白噪音与环境声场 ----
+
+export type AmbientDuckingMode = 'duck' | 'pause' | 'mix'
+
+export interface AmbientTrack {
+  /** 稳定标识（基于文件名主干生成，用于状态持久化与去重覆盖） */
+  id: string
+  /** 界面展示名称 */
+  name: string
+  /** 原始文件名（含扩展名） */
+  fileName: string
+  /** 是否来自用户扩展目录 */
+  isCustom: boolean
+  /** 协议 URL（cet6-audio://local/?p=...） */
+  audioUrl: string
+}
+
+export interface AmbientListResult {
+  tracks: AmbientTrack[]
+  userDir: string
 }

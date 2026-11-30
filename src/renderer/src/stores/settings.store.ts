@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
-import type { AttemptMode } from '@shared/types/domain'
+import type { AmbientDuckingMode, AttemptMode } from '@shared/types/domain'
 import {
   normalizeRecipe,
   type ThemeBase,
@@ -31,6 +31,21 @@ export const MIN_READING_OPTION_FONT_SCALE = 85
 export const MAX_READING_OPTION_FONT_SCALE = 150
 export const FONT_SCALE_STEP = 5
 export const DEFAULT_DAILY_GOAL_MINUTES = 30
+export const DEFAULT_AMBIENT_MASTER_VOLUME = 60
+export const DEFAULT_AMBIENT_DUCKING_MODE: AmbientDuckingMode = 'duck'
+export const DEFAULT_AMBIENT_TRACK_VOLUME = 35
+
+export interface AmbientTrackPreference {
+  enabled: boolean
+  volume: number
+}
+
+export const DEFAULT_AMBIENT_TRACKS: Record<string, AmbientTrackPreference> = {
+  '01-pink-noise': { enabled: false, volume: 40 },
+  '02-light-rain': { enabled: false, volume: 50 },
+  '03-study-room': { enabled: false, volume: 35 },
+  '04-exam-hall': { enabled: false, volume: 35 }
+}
 
 export interface LastPracticeRecord {
   paperId: number
@@ -73,6 +88,12 @@ export interface SettingsState {
   examTargetDate: string
   /** 每日学习时长目标（分钟，10 ~ 240） */
   dailyGoalMinutes: number
+  /** 白噪音总音量（0 ~ 100） */
+  ambientMasterVolume: number
+  /** 白噪音与前台听力/发音联动模式 */
+  ambientDuckingMode: AmbientDuckingMode
+  /** 白噪音各音轨启用状态与独立音量配置 */
+  ambientTracks: Record<string, AmbientTrackPreference>
   setHideTranscript: (hide: boolean) => void
   setHideStem: (hide: boolean) => void
   setHighlightOptionFocus: (enabled: boolean) => void
@@ -101,6 +122,9 @@ export interface SettingsState {
   setLastPractice: (record: LastPracticeRecord | null) => void
   setExamTargetDate: (date: string) => void
   setDailyGoalMinutes: (minutes: number) => void
+  setAmbientMasterVolume: (volume: number) => void
+  setAmbientDuckingMode: (mode: AmbientDuckingMode) => void
+  setAmbientTrackState: (trackId: string, patch: Partial<AmbientTrackPreference>) => void
 }
 
 let customIdSeq = 0
@@ -219,6 +243,48 @@ export function clampFontScale(raw: unknown, min: number, max: number, fallback:
   return rounded
 }
 
+function clampAmbientVolume(raw: unknown, fallback: number): number {
+  return clampFontScale(raw, 0, 100, fallback)
+}
+
+function isAmbientDuckingMode(val: unknown): val is AmbientDuckingMode {
+  return val === 'duck' || val === 'pause' || val === 'mix'
+}
+
+function cloneDefaultAmbientTracks(): Record<string, AmbientTrackPreference> {
+  const result: Record<string, AmbientTrackPreference> = {}
+  for (const [id, pref] of Object.entries(DEFAULT_AMBIENT_TRACKS)) {
+    result[id] = { ...pref }
+  }
+  return result
+}
+
+function sanitizeAmbientTracks(
+  raw: unknown,
+  currentTracks: Record<string, AmbientTrackPreference>
+): Record<string, AmbientTrackPreference> {
+  const base = cloneDefaultAmbientTracks()
+  for (const [id, pref] of Object.entries(currentTracks)) {
+    if (!base[id]) {
+      base[id] = { ...pref }
+    }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
+
+  const result: Record<string, AmbientTrackPreference> = { ...base }
+  for (const [rawId, value] of Object.entries(raw as Record<string, unknown>)) {
+    const id = rawId.trim()
+    if (!id || !value || typeof value !== 'object' || Array.isArray(value)) continue
+    const candidate = value as Record<string, unknown>
+    const fallback = base[id] ?? { enabled: false, volume: DEFAULT_AMBIENT_TRACK_VOLUME }
+    result[id] = {
+      enabled: typeof candidate.enabled === 'boolean' ? candidate.enabled : fallback.enabled,
+      volume: clampAmbientVolume(candidate.volume, fallback.volume)
+    }
+  }
+  return result
+}
+
 export function mergeSettingsState(
   persistedState: unknown,
   currentState: SettingsState
@@ -290,6 +356,17 @@ export function mergeSettingsState(
     typeof raw.dailyGoalMinutes === 'number' && Number.isFinite(raw.dailyGoalMinutes)
       ? Math.max(10, Math.min(240, Math.round(raw.dailyGoalMinutes)))
       : currentState.dailyGoalMinutes
+  const ambientMasterVolume = clampAmbientVolume(
+    raw.ambientMasterVolume,
+    currentState.ambientMasterVolume
+  )
+  const ambientDuckingMode: AmbientDuckingMode = isAmbientDuckingMode(raw.ambientDuckingMode)
+    ? raw.ambientDuckingMode
+    : currentState.ambientDuckingMode
+  const ambientTracks =
+    raw.ambientTracks !== undefined
+      ? sanitizeAmbientTracks(raw.ambientTracks, currentState.ambientTracks)
+      : currentState.ambientTracks
 
   return {
     ...currentState,
@@ -320,7 +397,10 @@ export function mergeSettingsState(
     readingOptionFontScale,
     lastPractice,
     examTargetDate,
-    dailyGoalMinutes
+    dailyGoalMinutes,
+    ambientMasterVolume,
+    ambientDuckingMode,
+    ambientTracks
   }
 }
 
@@ -373,6 +453,9 @@ export const useSettingsStore = create<SettingsState>()(
       lastPractice: null,
       examTargetDate: '',
       dailyGoalMinutes: DEFAULT_DAILY_GOAL_MINUTES,
+      ambientMasterVolume: DEFAULT_AMBIENT_MASTER_VOLUME,
+      ambientDuckingMode: DEFAULT_AMBIENT_DUCKING_MODE,
+      ambientTracks: cloneDefaultAmbientTracks(),
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
@@ -540,7 +623,37 @@ export const useSettingsStore = create<SettingsState>()(
           dailyGoalMinutes: Number.isFinite(minutes)
             ? Math.max(10, Math.min(240, Math.round(minutes)))
             : DEFAULT_DAILY_GOAL_MINUTES
+        }),
+      setAmbientMasterVolume: (volume) =>
+        set((state) => ({
+          ambientMasterVolume: clampAmbientVolume(volume, state.ambientMasterVolume)
+        })),
+      setAmbientDuckingMode: (mode) => {
+        if (!isAmbientDuckingMode(mode)) return
+        set({ ambientDuckingMode: mode })
+      },
+      setAmbientTrackState: (trackId, patch) => {
+        const id = trackId.trim()
+        if (!id) return
+        set((state) => {
+          const prev = state.ambientTracks[id] ?? {
+            enabled: false,
+            volume: DEFAULT_AMBIENT_TRACK_VOLUME
+          }
+          const nextEnabled = typeof patch.enabled === 'boolean' ? patch.enabled : prev.enabled
+          const nextVolume =
+            patch.volume !== undefined ? clampAmbientVolume(patch.volume, prev.volume) : prev.volume
+          return {
+            ambientTracks: {
+              ...state.ambientTracks,
+              [id]: {
+                enabled: nextEnabled,
+                volume: nextVolume
+              }
+            }
+          }
         })
+      }
     }),
     {
       name: SETTINGS_STORAGE_KEY,

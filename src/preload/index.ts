@@ -23,6 +23,7 @@ import type {
   SubmitAnswer,
   UpdateStatus,
   VocabAddInput,
+  VocabLookupAiInput,
   VocabQuery,
   VocabReviewInput,
   WordbookId,
@@ -111,6 +112,7 @@ const api = {
     addBatch: (items: VocabAddInput[]) => typedInvoke(IPC.VOCAB_ADD_BATCH, { items }),
     list: (q?: VocabQuery) => typedInvoke(IPC.VOCAB_LIST, q ?? {}),
     lookup: (word: string) => typedInvoke(IPC.VOCAB_LOOKUP, { word }),
+    lookupAi: (input: VocabLookupAiInput) => typedInvoke(IPC.VOCAB_LOOKUP_AI, input),
     scanOptions: (paperId: number) => typedInvoke(IPC.VOCAB_SCAN_OPTIONS, { paperId }),
     review: (input: VocabReviewInput) => typedInvoke(IPC.VOCAB_REVIEW, input),
     delete: (id: number) => typedInvoke(IPC.VOCAB_DELETE, { id }),
@@ -277,6 +279,11 @@ const api = {
         ipcRenderer.removeListener(IPC_EVENTS.UPDATE_STATUS, handler)
       }
     }
+  },
+
+  ambient: {
+    list: () => typedInvoke(IPC.AMBIENT_LIST),
+    openFolder: () => typedInvoke(IPC.AMBIENT_OPEN_FOLDER)
   }
 }
 

@@ -39,6 +39,7 @@ export const IPC = {
   VOCAB_ADD_BATCH: 'vocab:add-batch',
   VOCAB_LIST: 'vocab:list',
   VOCAB_LOOKUP: 'vocab:lookup',
+  VOCAB_LOOKUP_AI: 'vocab:lookup-ai',
   VOCAB_SCAN_OPTIONS: 'vocab:scan-options',
   VOCAB_REVIEW: 'vocab:review',
   VOCAB_DELETE: 'vocab:delete',
@@ -116,7 +117,11 @@ export const IPC = {
   // ---- 自动更新（差量） ----
   UPDATE_CHECK: 'update:check',
   UPDATE_DOWNLOAD: 'update:download',
-  UPDATE_INSTALL: 'update:install'
+  UPDATE_INSTALL: 'update:install',
+
+  // ---- 白噪音与环境声场 ----
+  AMBIENT_LIST: 'ambient:list',
+  AMBIENT_OPEN_FOLDER: 'ambient:open-folder'
 } as const
 
 /**

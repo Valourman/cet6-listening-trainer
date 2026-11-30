@@ -67,6 +67,23 @@ function countAudioFiles(dir) {
   return count
 }
 
+/** 校验内置白噪音目录存在且至少含 1 个 .opus 音频 */
+function checkAmbientAssets(problems) {
+  const ambientDir = join(PROJECT_ROOT, 'assets', 'ambient')
+  if (!existsSync(ambientDir)) {
+    problems.push('缺失内置白噪音目录：assets/ambient')
+    return 0
+  }
+  const opusCount = readdirSync(ambientDir, { withFileTypes: true }).filter(
+    (entry) => entry.isFile() && extname(entry.name).toLowerCase() === '.opus'
+  ).length
+  if (opusCount === 0) {
+    problems.push('内置白噪音目录为空：assets/ambient（期望至少 1 个 .opus 文件）')
+    return 0
+  }
+  return opusCount
+}
+
 const counts = {}
 const problems = []
 
@@ -87,16 +104,19 @@ for (const level of LEVELS) {
   counts[level] = count
 }
 
+const ambientCount = checkAmbientAssets(problems)
 checkSeedDatabase(problems)
 
 if (problems.length > 0) {
   for (const problem of problems) {
     console.error(`[check-assets] ${problem}`)
   }
-  console.error('[check-assets] 期望：assets/raw/cet4 与 assets/raw/cet6 均存在且各含音频文件')
+  console.error('[check-assets] 期望：assets/raw/cet4、assets/raw/cet6 与 assets/ambient 均存在且含音频文件')
   console.error('[check-assets] 打包中止：缺素材会产出没有音频的安装包')
   process.exit(1)
 }
 
-console.log(LEVELS.map((level) => `${level}: ${counts[level]} 个`).join(' / '))
+console.log(
+  `${LEVELS.map((level) => `${level}: ${counts[level]} 个`).join(' / ')} / ambient: ${ambientCount} 个`
+)
 process.exit(0)

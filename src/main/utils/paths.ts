@@ -65,6 +65,7 @@ export function toLevelDir(level?: string | null): string | null {
  * 打开素材目录后主动 invalidate。
  */
 const assetRootsCache = new Map<string, string[]>()
+let ambientRootsCache: string[] | null = null
 
 /** 上次因未命中而重扫的时间戳，用于 1s 节流 */
 let lastRescanAt = 0
@@ -76,6 +77,12 @@ const rootsLoggedFor = new Set<string>()
 /** 清空根目录缓存；下一个请求会按当前 cwd / userData / env 重算 */
 export function invalidateAssetRoots(): void {
   assetRootsCache.clear()
+  ambientRootsCache = null
+}
+
+/** 清空白噪音根目录缓存 */
+export function invalidateAmbientRoots(): void {
+  ambientRootsCache = null
 }
 
 function computeAssetRoots(lv: string | null, app: ElectronAppLike | null): string[] {
@@ -234,9 +241,62 @@ export function resolveAssetFile(
   return retried
 }
 
-/** 音频协议放行名单：两个级别的所有候选根目录 */
+/** 用户可写的白噪音扩展目录，打包态与开发态均可写 */
+export function getUserAmbientDir(app?: ElectronAppLike | null): string {
+  const resolvedApp = app !== undefined ? app : loadElectronApp()
+  return resolvedApp
+    ? join(resolvedApp.getPath('userData'), 'assets', 'ambient')
+    : join(process.cwd(), 'assets', 'ambient')
+}
+
+function computeAmbientRoots(app: ElectronAppLike | null): string[] {
+  const roots: string[] = []
+  const push = (p: string): void => {
+    if (!roots.includes(p)) roots.push(p)
+  }
+
+  if (app) {
+    push(join(app.getPath('userData'), 'assets', 'ambient'))
+    if (typeof process !== 'undefined' && process.resourcesPath) {
+      push(join(process.resourcesPath, 'assets', 'ambient'))
+    }
+    try {
+      const exeDir = dirname(app.getPath('exe'))
+      push(join(exeDir, 'resources', 'assets', 'ambient'))
+      push(join(exeDir, 'assets', 'ambient'))
+    } catch {
+      // ignore
+    }
+    push(join(app.getAppPath(), 'assets', 'ambient'))
+  }
+
+  // 开发态回退：仅非打包态探测源码目录，打包态绝不回退到开发机工作区
+  if (!app || !app.isPackaged) {
+    const cwd = process.cwd()
+    push(join(cwd, 'assets', 'ambient'))
+    push(resolve(cwd, '../../..', 'assets', 'ambient'))
+  }
+
+  return roots
+}
+
+/** 白噪音音频候选根目录（用户扩展目录优先，内置目录随包兜底） */
+export function getAmbientRoots(app?: ElectronAppLike | null): string[] {
+  if (app !== undefined) return computeAmbientRoots(app)
+
+  if (ambientRootsCache) return [...ambientRootsCache]
+  const roots = computeAmbientRoots(loadElectronApp())
+  ambientRootsCache = [...roots]
+  return roots
+}
+
+/** 音频协议放行名单：两个级别的所有候选根目录 + 白噪音根目录 */
 export function getAllowedAssetsRoots(): string[] {
-  const roots = new Set<string>([...getAssetRoots('CET4'), ...getAssetRoots('CET6')])
+  const roots = new Set<string>([
+    ...getAssetRoots('CET4'),
+    ...getAssetRoots('CET6'),
+    ...getAmbientRoots()
+  ])
   return Array.from(roots).filter((p) => existsSync(p))
 }
 

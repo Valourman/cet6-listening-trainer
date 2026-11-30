@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { WRONGBOOK_PRESET_TAGS, type MasteredLevel } from '@shared/types/domain'
 import type { ListeningWrongBookItem } from '@shared/types/wrongbook'
 import { cn } from '../../lib/cn'
+import { setForegroundAudioActive } from '../../lib/audio-ducking'
 import { formatClock } from '../../lib/format'
 import {
   Badge,
@@ -34,6 +35,11 @@ const LEVEL_OPTIONS: SegmentedOption<MasteredLevel>[] = [
 
 /** 模块级音频互斥：任意一张错题卡片开始播放原音时，自动停掉上一张卡片 */
 let activeClipStopper: (() => void) | null = null
+const activeClipCards = new Set<symbol>()
+
+function syncWrongbookDucking(): void {
+  setForegroundAudioActive('wrongbook', activeClipCards.size > 0)
+}
 
 function detachAudioHandlers(audio: HTMLAudioElement): void {
   audio.onloadedmetadata = null
@@ -68,6 +74,24 @@ export function WrongItemCard({
   const [clipError, setClipError] = useState<string | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const stopperRef = useRef<(() => void) | null>(null)
+  const cardTokenRef = useRef<symbol | null>(null)
+  if (!cardTokenRef.current) {
+    cardTokenRef.current = Symbol('wrong-card')
+  }
+
+  useEffect(() => {
+    const token = cardTokenRef.current!
+    if (clipPlaying) {
+      activeClipCards.add(token)
+    } else {
+      activeClipCards.delete(token)
+    }
+    syncWrongbookDucking()
+    return () => {
+      activeClipCards.delete(token)
+      syncWrongbookDucking()
+    }
+  }, [clipPlaying])
 
   const stopAudio = (): void => {
     const audio = audioRef.current

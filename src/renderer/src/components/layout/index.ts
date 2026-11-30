@@ -1,4 +1,8 @@
 export {
+  AmbientMixerPopover,
+  type AmbientMixerPopoverProps
+} from './AmbientMixerPopover'
+export {
   AppShell,
   ContentContainer,
   type AppShellProps,

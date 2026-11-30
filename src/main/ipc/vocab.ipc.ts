@@ -3,9 +3,10 @@ import { z } from 'zod'
 import { IPC } from '../../shared/ipc-channels'
 import { vocabRepo } from '../db/repositories/vocab.repository'
 import { wordbookRepo } from '../db/repositories/wordbook.repository'
-import { lookupWordEnriched } from '../services/vocab/vocab-lookup.service'
+import { lookupWordAiEnriched, lookupWordEnriched } from '../services/vocab/vocab-lookup.service'
+import { isAborted, toAiFailure } from '../services/agent/agent-runtime'
 import { scanPaperOptions } from '../services/vocab/option-scan.service'
-import { guard } from '../utils/errors'
+import { IpcFailure, guard, guardAsync } from '../utils/errors'
 import { parseOrFail } from './helpers'
 import type { WordbookId } from '../../shared/types/domain'
 
@@ -34,6 +35,13 @@ const listInputSchema = z
 
 const lookupInputSchema = z.object({
   word: z.string().trim().min(1).max(120)
+})
+
+const lookupAiInputSchema = z.object({
+  word: z.string().trim().min(1).max(120),
+  context: z.string().max(800).nullable().optional(),
+  requestId: z.string().trim().min(1).max(128).optional(),
+  forceRefresh: z.boolean().optional()
 })
 
 const reviewInputSchema = z.object({
@@ -82,6 +90,21 @@ export function registerVocabIpc(): void {
 
   ipcMain.handle(IPC.VOCAB_LOOKUP, (_e, raw: unknown) =>
     guard(() => lookupWordEnriched(parseOrFail(lookupInputSchema, raw, '查词参数不合法').word))
+  )
+
+  ipcMain.handle(IPC.VOCAB_LOOKUP_AI, (_e, raw: unknown) =>
+    guardAsync(async () => {
+      const parsed = parseOrFail(lookupAiInputSchema, raw, 'AI 查词参数不合法')
+      try {
+        return await lookupWordAiEnriched(parsed)
+      } catch (error) {
+        if (isAborted(error)) {
+          throw new IpcFailure('ABORTED', '已取消 AI 查词')
+        }
+        const failure = toAiFailure(error)
+        throw failure ?? new IpcFailure('ABORTED', '已取消 AI 查词')
+      }
+    }, 'UNKNOWN')
   )
 
   ipcMain.handle(IPC.VOCAB_SCAN_OPTIONS, (_e, raw: unknown) =>

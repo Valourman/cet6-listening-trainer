@@ -9,13 +9,18 @@ import type {
 } from '@shared/types/domain'
 import { useShallow } from 'zustand/react/shallow'
 import { call } from './lib/ipc'
+import { ambientEngine } from './lib/ambient-engine'
+import { resolveAmbientDuckScale, setForegroundAudioActive, subscribeForegroundAudio } from './lib/audio-ducking'
 import { hasOpenModal } from './lib/shortcuts'
 import { bindVtNode, releaseVtNodes, resolveTabDirection, runViewTransition } from './lib/view-transition'
 import { useThemeTransition } from './hooks/useThemeTransition'
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
 import { TAB_WIDTH, TABS, isTabId, type Tab } from './navigation/tabs'
-import { useSettingsStore } from './stores/settings.store'
+import { useAmbientStore } from './stores/ambient.store'
+import { usePlayerStore } from './stores/player.store'
+import { DEFAULT_AMBIENT_TRACK_VOLUME, useSettingsStore } from './stores/settings.store'
 import {
+  AmbientMixerPopover,
   AppShell,
   CommandPalette,
   ErrorBoundary,
@@ -23,7 +28,7 @@ import {
   ShortcutsHelpDialog,
   ThemeQuickSwitcher
 } from './components/layout'
-import { Button, ToastProvider } from './components/ui'
+import { Button, ToastProvider, toast } from './components/ui'
 import PaperLibraryPage, {
   type LevelFilter,
   type StartSessionOptions,
@@ -100,7 +105,11 @@ export default function App(): React.JSX.Element {
     readingFontScale,
     setReadingFontScale,
     lastPractice,
-    setLastPractice
+    setLastPractice,
+    ambientMasterVolume,
+    ambientDuckingMode,
+    ambientTracks,
+    setAmbientTrackState
   } = useSettingsStore(
     useShallow((s) => ({
       sidebarCollapsed: s.sidebarCollapsed,
@@ -108,9 +117,73 @@ export default function App(): React.JSX.Element {
       readingFontScale: s.readingFontScale,
       setReadingFontScale: s.setReadingFontScale,
       lastPractice: s.lastPractice,
-      setLastPractice: s.setLastPractice
+      setLastPractice: s.setLastPractice,
+      ambientMasterVolume: s.ambientMasterVolume,
+      ambientDuckingMode: s.ambientDuckingMode,
+      ambientTracks: s.ambientTracks,
+      setAmbientTrackState: s.setAmbientTrackState
     }))
   )
+
+  const playerPlaying = usePlayerStore((s) => s.playing)
+  const {
+    tracks: ambientTrackList,
+    playing: ambientPlaying,
+    foregroundActive: ambientForegroundActive,
+    syncDuckingState: syncAmbientDuckingState
+  } = useAmbientStore(
+    useShallow((s) => ({
+      tracks: s.tracks,
+      playing: s.playing,
+      foregroundActive: s.foregroundActive,
+      syncDuckingState: s.syncDuckingState
+    }))
+  )
+
+  useEffect(() => {
+    setForegroundAudioActive('player', playerPlaying)
+    return () => {
+      setForegroundAudioActive('player', false)
+    }
+  }, [playerPlaying])
+
+  useEffect(() => {
+    const unsub = subscribeForegroundAudio(syncAmbientDuckingState)
+    return () => {
+      unsub()
+      ambientEngine.dispose()
+    }
+  }, [syncAmbientDuckingState])
+
+  useEffect(() => {
+    ambientEngine.syncState({
+      playing: ambientPlaying,
+      masterVolume: ambientMasterVolume,
+      duckScale: resolveAmbientDuckScale(ambientDuckingMode, ambientForegroundActive),
+      tracks: ambientTrackList.map((track) => {
+        const pref = ambientTracks[track.id]
+        return {
+          id: track.id,
+          name: track.name,
+          audioUrl: track.audioUrl,
+          enabled: pref?.enabled ?? false,
+          volume: pref?.volume ?? DEFAULT_AMBIENT_TRACK_VOLUME
+        }
+      }),
+      onTrackError: (trackId, trackName, message) => {
+        setAmbientTrackState(trackId, { enabled: false })
+        toast.error(`环境音「${trackName}」加载失败（${message}），已自动关闭`)
+      }
+    })
+  }, [
+    ambientPlaying,
+    ambientMasterVolume,
+    ambientDuckingMode,
+    ambientForegroundActive,
+    ambientTrackList,
+    ambientTracks,
+    setAmbientTrackState
+  ])
 
   const {
     themeMode,
@@ -382,6 +455,7 @@ export default function App(): React.JSX.Element {
         settingsOpen={isSettingsOpen}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
+        ambientSwitcher={<AmbientMixerPopover />}
         themeSwitcher={
           <ThemeQuickSwitcher
             themeMode={themeMode}

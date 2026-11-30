@@ -8,7 +8,7 @@ import type {
   WordbookStudyMode,
   WordbookSummary
 } from '@shared/types/domain'
-import { call } from '../lib/ipc'
+import { call, IpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { speakUSWord, stopPronunciation, warmupUSVoices } from '../lib/pronounce'
 import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
@@ -33,6 +33,8 @@ import {
   Kbd,
   SearchIcon,
   Segmented,
+  SparklesIcon,
+  Spinner,
   Surface,
   TrashIcon,
   toast,
@@ -193,8 +195,21 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [quickResult, setQuickResult] = useState<VocabLookupResult | null>(null)
   const [quickCustomDef, setQuickCustomDef] = useState('')
   const [quickAdding, setQuickAdding] = useState(false)
+  const [quickAiLoading, setQuickAiLoading] = useState(false)
+  const [quickAiError, setQuickAiError] = useState<string | null>(null)
 
   const loadSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  const quickAiReqIdRef = useRef<string | null>(null)
+  const quickQueryRef = useRef(quickQuery)
+  quickQueryRef.current = quickQuery
+
+  const abortQuickAi = useCallback(() => {
+    const reqId = quickAiReqIdRef.current
+    if (!reqId) return
+    quickAiReqIdRef.current = null
+    void window.api.ai.abort(reqId).catch(() => {})
+  }, [])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 200)
@@ -246,13 +261,16 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   }, [])
 
   useEffect(() => {
+    mountedRef.current = true
     warmupUSVoices()
     return () => {
+      mountedRef.current = false
+      abortQuickAi()
       stopPronunciation()
       lastAutoSpokenReviewKeyRef.current = ''
       lastReviewCardKeyRef.current = ''
     }
-  }, [])
+  }, [abortQuickAi])
 
   useEffect(() => {
     loadWords()
@@ -315,18 +333,73 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     }
   }
 
+  const handleQuickAiLookup = useCallback(
+    async (targetWord: string, forceRefresh = false): Promise<void> => {
+      const q = targetWord.trim()
+      if (!q) return
+      abortQuickAi()
+      const reqId = `vocab_quick_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      quickAiReqIdRef.current = reqId
+      setQuickAiLoading(true)
+      setQuickAiError(null)
+      try {
+        const res = await call(() =>
+          window.api.vocab.lookupAi({
+            word: q,
+            requestId: reqId,
+            forceRefresh
+          })
+        )
+        if (
+          !mountedRef.current ||
+          quickAiReqIdRef.current !== reqId ||
+          quickQueryRef.current.trim() !== q
+        ) {
+          return
+        }
+        setQuickResult(res)
+        setQuickCustomDef(res.definition || '')
+      } catch (e) {
+        if (
+          !mountedRef.current ||
+          quickAiReqIdRef.current !== reqId ||
+          quickQueryRef.current.trim() !== q
+        ) {
+          return
+        }
+        if (e instanceof IpcError && e.code === 'ABORTED') return
+        setQuickAiError(e instanceof Error ? e.message : String(e))
+      } finally {
+        if (quickAiReqIdRef.current === reqId) {
+          quickAiReqIdRef.current = null
+        }
+        if (mountedRef.current && quickQueryRef.current.trim() === q) {
+          setQuickAiLoading(false)
+        }
+      }
+    },
+    [abortQuickAi]
+  )
+
   const handleQuickLookup = async (): Promise<void> => {
     const q = quickQuery.trim()
     if (!q || quickLoading) return
+    abortQuickAi()
+    setQuickAiLoading(false)
+    setQuickAiError(null)
     setQuickLoading(true)
     try {
       const res = await call(() => window.api.vocab.lookup(q))
+      if (!mountedRef.current || quickQueryRef.current.trim() !== q) return
       setQuickResult(res)
       setQuickCustomDef(res.definition || '')
+      if (!res.found && res.aiAvailable) {
+        void handleQuickAiLookup(q, false)
+      }
     } catch (e) {
       toast.error(`查词失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
-      setQuickLoading(false)
+      if (mountedRef.current) setQuickLoading(false)
     }
   }
 
@@ -752,7 +825,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           <Collapsible open={quickResult !== null} unmountOnClose>
             {quickResult && (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5">
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <strong lang="en" className="selectable font-serif text-body font-semibold text-ink">
                     {quickResult.word}
@@ -763,6 +836,11 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     </span>
                   )}
                   <USPronounceButton word={quickResult.word} compact />
+                  {quickResult.source === 'ai' && (
+                    <Badge tone="brand" className="text-micro">
+                      {quickResult.aiCached ? 'AI 词条' : 'AI 释义'}
+                    </Badge>
+                  )}
                   {quickResult.matchedFrom && (
                     <span className="text-micro text-ink-3">
                       原形：{quickResult.matchedFrom} → {quickResult.word}
@@ -770,30 +848,92 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                   )}
                 </div>
 
-                {quickResult.found ? (
-                  <p className="selectable text-fine text-ink-2">{quickResult.definition}</p>
+                {quickAiLoading ? (
+                  <div className="flex items-center gap-2 text-fine text-ink-3">
+                    <Spinner size="sm" />
+                    <span>本地词典暂未收录，正在使用 AI 查词…</span>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        abortQuickAi()
+                        setQuickAiLoading(false)
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                ) : quickResult.found ? (
+                  <div className="space-y-1">
+                    <p className="selectable text-fine text-ink-2">{quickResult.definition}</p>
+                    {quickResult.exampleEn && (
+                      <p className="selectable text-caption text-ink-3">
+                        <span lang="en" className="font-serif text-ink-2">
+                          {quickResult.exampleEn}
+                        </span>
+                        {quickResult.exampleZh ? ` · ${quickResult.exampleZh}` : ''}
+                      </p>
+                    )}
+                  </div>
                 ) : (
-                  <Input
-                    size="sm"
-                    value={quickCustomDef}
-                    onChange={(e) => setQuickCustomDef(e.target.value)}
-                    placeholder="词典未收录，请输入中文释义（如 n. 概念）"
-                    aria-label="自定义中文释义"
-                  />
+                  <div className="space-y-1.5">
+                    {quickAiError && <p className="text-caption text-bad">{quickAiError}</p>}
+                    <Input
+                      size="sm"
+                      value={quickCustomDef}
+                      onChange={(e) => setQuickCustomDef(e.target.value)}
+                      placeholder={
+                        quickResult.aiAvailable
+                          ? '词典未收录，可点击右侧「AI 查词」或手动输入中文释义'
+                          : '词典未收录，请输入中文释义（在设置中配置 AI 后可自动查词）'
+                      }
+                      aria-label="自定义中文释义"
+                    />
+                  </div>
                 )}
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
+                {quickResult.aiAvailable && !quickAiLoading && (
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    leftIcon={<SparklesIcon size="xs" />}
+                    onClick={() =>
+                      void handleQuickAiLookup(
+                        quickQuery.trim() || quickResult.word,
+                        quickResult.source === 'ai'
+                      )
+                    }
+                  >
+                    {quickResult.found
+                      ? quickResult.source === 'ai'
+                        ? 'AI 重查'
+                        : 'AI 精解'
+                      : quickAiError
+                        ? '重试 AI 查词'
+                        : 'AI 查词'}
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="primary"
                   loading={quickAdding}
-                  disabled={quickAdding}
+                  disabled={quickAdding || quickAiLoading}
                   onClick={() => void handleQuickAdd()}
                 >
                   + 加入生词本
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setQuickResult(null)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    abortQuickAi()
+                    setQuickAiLoading(false)
+                    setQuickAiError(null)
+                    setQuickResult(null)
+                  }}
+                >
                   收起
                 </Button>
               </div>

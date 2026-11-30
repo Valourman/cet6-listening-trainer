@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { VocabLevel, VocabLookupResult } from '@shared/types/domain'
-import { call } from '../../lib/ipc'
+import { call, IpcError } from '../../lib/ipc'
 import { speakUSWord } from '../../lib/pronounce'
 
 const LEVEL_LABELS: Record<VocabLevel, { text: string; tone: 'neutral' | 'brand' | 'warn' | 'ok' }> = {
@@ -16,6 +16,7 @@ import {
   CloseIcon,
   IconButton,
   Input,
+  SparklesIcon,
   Spinner,
   toast,
   VolumeIcon
@@ -63,16 +64,27 @@ export default function WordLookupPopover({
   const currentWordRef = useRef(word)
   currentWordRef.current = word
   const addSeqRef = useRef(0)
+  const aiReqIdRef = useRef<string | null>(null)
+
+  const abortPendingAi = useCallback(() => {
+    const reqId = aiReqIdRef.current
+    if (!reqId) return
+    aiReqIdRef.current = null
+    void window.api.ai.abort(reqId).catch(() => {})
+  }, [])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       addSeqRef.current += 1
+      abortPendingAi()
     }
-  }, [])
+  }, [abortPendingAi])
 
   const [loading, setLoading] = useState(true)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
   const [result, setResult] = useState<VocabLookupResult | null>(null)
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState(false)
@@ -141,10 +153,52 @@ export default function WordLookupPopover({
     }
   }, [word, rect.left, rect.top])
 
+  const runAiLookup = useCallback(
+    async (targetWord: string, forceRefresh = false): Promise<void> => {
+      abortPendingAi()
+      const reqId = `pop_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+      aiReqIdRef.current = reqId
+      setAiLoading(true)
+      setAiError(null)
+      try {
+        const res = await call(() =>
+          window.api.vocab.lookupAi({
+            word: targetWord,
+            context: sourceContext ?? null,
+            requestId: reqId,
+            forceRefresh
+          })
+        )
+        if (!mountedRef.current || currentWordRef.current !== targetWord || aiReqIdRef.current !== reqId) {
+          return
+        }
+        setResult(res)
+        setCustomDef(res.definition || '')
+      } catch (err) {
+        if (!mountedRef.current || currentWordRef.current !== targetWord || aiReqIdRef.current !== reqId) {
+          return
+        }
+        if (err instanceof IpcError && err.code === 'ABORTED') return
+        setAiError(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (aiReqIdRef.current === reqId) {
+          aiReqIdRef.current = null
+        }
+        if (mountedRef.current && currentWordRef.current === targetWord) {
+          setAiLoading(false)
+        }
+      }
+    },
+    [abortPendingAi, sourceContext]
+  )
+
   useEffect(() => {
     let active = true
     addSeqRef.current += 1
+    abortPendingAi()
     setLoading(true)
+    setAiLoading(false)
+    setAiError(null)
     setAdding(false)
     setAdded(false)
     call(() => window.api.vocab.lookup(word))
@@ -152,6 +206,9 @@ export default function WordLookupPopover({
         if (!active) return
         setResult(res)
         setCustomDef(res.definition || '')
+        if (!res.found && res.aiAvailable) {
+          void runAiLookup(word, false)
+        }
       })
       .catch((err) => {
         console.error('查词失败', err)
@@ -162,8 +219,9 @@ export default function WordLookupPopover({
 
     return () => {
       active = false
+      abortPendingAi()
     }
-  }, [word])
+  }, [word, abortPendingAi, runAiLookup])
 
   const requestClose = useCallback(() => {
     const el = popoverRef.current as (HTMLDivElement & { hidePopover?: () => void }) | null
@@ -222,8 +280,8 @@ export default function WordLookupPopover({
         position: 'fixed',
         inset: 'auto',
         margin: 0,
-        top: Math.max(12, Math.min(rect.top + rect.height + 8, window.innerHeight - 240)) - fixedOffset.top,
-        left: Math.max(16, Math.min(rect.left + rect.width / 2 - 144, window.innerWidth - 304)) - fixedOffset.left
+        top: Math.max(12, Math.min(rect.top + rect.height + 8, window.innerHeight - 280)) - fixedOffset.top,
+        left: Math.max(16, Math.min(rect.left + rect.width / 2 - 160, window.innerWidth - 336)) - fixedOffset.left
       }
 
   return (
@@ -253,7 +311,7 @@ export default function WordLookupPopover({
         role="region"
         aria-label={`词汇释义：${word}`}
         style={fallbackStyle}
-        className="ui-popover ui-popover-anchored my-1.5 w-72 rounded-card border border-line-strong bg-surface p-4 text-ink shadow-float"
+        className="ui-popover ui-popover-anchored my-1.5 w-80 rounded-card border border-line-strong bg-surface p-4 text-ink shadow-float"
       >
         <div className="flex items-start justify-between gap-2 border-b border-line pb-2.5">
           <div className="min-w-0">
@@ -267,6 +325,11 @@ export default function WordLookupPopover({
               {result?.level && LEVEL_LABELS[result.level] && (
                 <Badge tone={LEVEL_LABELS[result.level].tone} className="text-micro">
                   {LEVEL_LABELS[result.level].text}
+                </Badge>
+              )}
+              {result?.source === 'ai' && (
+                <Badge tone="brand" className="text-micro">
+                  {result.aiCached ? 'AI 词条' : 'AI 释义'}
                 </Badge>
               )}
             </div>
@@ -300,19 +363,109 @@ export default function WordLookupPopover({
           </IconButton>
         </div>
 
-        <div className="mt-3 min-h-12">
+        <div className="mt-3 min-h-12 space-y-2.5">
           {loading ? (
             <div className="flex items-center justify-center gap-1.5 py-3 text-fine text-ink-3">
               <Spinner size="sm" />
               正在查询词典…
             </div>
-          ) : result?.found ? (
-            <div className="selectable whitespace-pre-wrap text-body leading-relaxed text-ink-2">
-              {result.definition}
+          ) : aiLoading ? (
+            <div className="flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface-sunken/70 px-3 py-2.5 text-fine text-ink-2">
+              <span className="flex items-center gap-1.5">
+                <Spinner size="sm" />
+                正在使用 AI 查词…
+              </span>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  abortPendingAi()
+                  setAiLoading(false)
+                }}
+              >
+                取消
+              </Button>
             </div>
+          ) : result?.found ? (
+            <>
+              <div className="selectable whitespace-pre-wrap text-body leading-relaxed text-ink-2">
+                {result.definition}
+              </div>
+
+              {result.contextNote && (
+                <div className="rounded-ctl border border-accent/25 bg-accent-soft/45 px-2.5 py-2 text-fine leading-relaxed text-ink-2">
+                  <span className="font-medium text-accent">本句语境：</span>
+                  <span className="selectable">{result.contextNote}</span>
+                </div>
+              )}
+
+              {result.exampleEn && (
+                <div className="rounded-ctl border border-line bg-surface-sunken/60 px-2.5 py-2 text-caption leading-relaxed">
+                  <p lang="en" className="selectable font-serif text-fine text-ink">
+                    {result.exampleEn}
+                  </p>
+                  {result.exampleZh && (
+                    <p className="selectable mt-0.5 text-ink-3">{result.exampleZh}</p>
+                  )}
+                </div>
+              )}
+
+              {aiError && <p className="text-caption text-bad">{aiError}</p>}
+
+              {result.aiAvailable && (
+                <div className="flex justify-end">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    leftIcon={<SparklesIcon size="xs" />}
+                    onClick={() =>
+                      void runAiLookup(
+                        word,
+                        Boolean(result.source === 'ai' && (!sourceContext || result.contextNote))
+                      )
+                    }
+                  >
+                    {sourceContext && !result.contextNote ? 'AI 语境精解' : 'AI 重新查词'}
+                  </Button>
+                </div>
+              )}
+            </>
           ) : (
             <div className="space-y-2">
-              <p className="text-fine text-ink-4">词典中暂未收录该词，可手动输入释义：</p>
+              {aiError ? (
+                <div className="space-y-1.5 rounded-ctl border border-bad/30 bg-bad-soft/60 px-2.5 py-2">
+                  <p className="text-caption text-bad">{aiError}</p>
+                  {result?.aiAvailable && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      leftIcon={<SparklesIcon size="xs" />}
+                      onClick={() => void runAiLookup(word, false)}
+                    >
+                      重试 AI 查词
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-fine text-ink-4">
+                    {result?.aiAvailable
+                      ? '词典暂未收录，可手动输入或启用 AI 查词：'
+                      : '词典暂未收录，可手动输入释义（配置 AI 后支持自动查词）：'}
+                  </p>
+                  {result?.aiAvailable && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      leftIcon={<SparklesIcon size="xs" />}
+                      onClick={() => void runAiLookup(word, false)}
+                      className="shrink-0"
+                    >
+                      AI 查词
+                    </Button>
+                  )}
+                </div>
+              )}
               <Input
                 size="sm"
                 value={customDef}
@@ -332,7 +485,7 @@ export default function WordLookupPopover({
               variant="primary"
               size="sm"
               onClick={() => void handleAddToVocab()}
-              disabled={loading || adding}
+              disabled={loading || aiLoading || adding}
               loading={adding}
               className="w-full"
             >

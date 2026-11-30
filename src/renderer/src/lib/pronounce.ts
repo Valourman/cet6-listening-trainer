@@ -9,6 +9,7 @@
  * 5. 保存活跃 utterance 引用防止被 GC 截断；
  * 6. 提供基于 key 的自动播放短窗口去重，避免 React StrictMode 双挂载或非切词重渲染导致重复朗读。
  */
+import { setForegroundAudioActive } from './audio-ducking'
 
 export interface SpeakUSOptions {
   /** 语速，默认 0.95（略慢于正常语速，便于背词听清重音与音节） */
@@ -167,6 +168,7 @@ export function stopPronunciation(): void {
   activeUtterance = null
   lastAutoKey = ''
   lastAutoAt = 0
+  setForegroundAudioActive('speech', false)
 
   const synth = getSynth()
   if (!synth) return
@@ -204,15 +206,23 @@ function dispatchUtterance(
 
   activeUtterance = utterance
 
+  utterance.onstart = () => {
+    if (activeUtterance === utterance) {
+      setForegroundAudioActive('speech', true)
+    }
+  }
+
   utterance.onend = () => {
     if (activeUtterance === utterance) {
       activeUtterance = null
+      setForegroundAudioActive('speech', false)
     }
   }
 
   utterance.onerror = (ev) => {
     if (activeUtterance === utterance) {
       activeUtterance = null
+      setForegroundAudioActive('speech', false)
     }
     if (requestSeq !== speakRequestSeq) return
     const errCode = (ev as SpeechSynthesisErrorEvent | undefined)?.error
@@ -232,6 +242,7 @@ function dispatchUtterance(
   } catch {
     if (activeUtterance === utterance) {
       activeUtterance = null
+      setForegroundAudioActive('speech', false)
     }
   }
 }

@@ -13,6 +13,7 @@ import { useSettingsStore } from '../../stores/settings.store'
 import { ContentContainer, PageHeader } from '../layout'
 import {
   ArrowLeftIcon,
+  ArrowRightIcon,
   Badge,
   Button,
   CheckCircleIcon,
@@ -101,7 +102,7 @@ export default function VocabSessionPlayer({
   })
 
   const cardStartedAtRef = useRef<number>(Date.now())
-  const choiceTimerRef = useRef<number | null>(null)
+  const submittingRef = useRef(false)
   const lastAutoSpokenKeyRef = useRef<string>('')
   const lastCardKeyRef = useRef<string>('')
   const addedToPersonalRef = useRef<Set<string>>(new Set())
@@ -109,29 +110,21 @@ export default function VocabSessionPlayer({
   const sessionSeqRef = useRef(0)
   const mountedRef = useRef(true)
 
-  const clearChoiceTimer = useCallback(() => {
-    if (choiceTimerRef.current !== null) {
-      window.clearTimeout(choiceTimerRef.current)
-      choiceTimerRef.current = null
-    }
-  }, [])
-
   useEffect(() => {
     mountedRef.current = true
     warmupUSVoices()
     return () => {
       mountedRef.current = false
       sessionSeqRef.current += 1
-      clearChoiceTimer()
       stopPronunciation()
       lastAutoSpokenKeyRef.current = ''
       lastCardKeyRef.current = ''
     }
-  }, [clearChoiceTimer])
+  }, [])
 
   useEffect(() => {
     sessionSeqRef.current += 1
-    clearChoiceTimer()
+    submittingRef.current = false
     stopPronunciation()
     lastAutoSpokenKeyRef.current = ''
     lastCardKeyRef.current = ''
@@ -146,7 +139,7 @@ export default function VocabSessionPlayer({
     setSubmitting(false)
     setStats({ reviewed: 0, masteredOrCorrect: 0, requeued: 0, autoAddedWrong: 0 })
     cardStartedAtRef.current = Date.now()
-  }, [initialSession, clearChoiceTimer])
+  }, [initialSession])
 
   const sessionId = getSessionId(initialSession)
   const currentCard = queue[index]
@@ -191,11 +184,12 @@ export default function VocabSessionPlayer({
 
   const submitReview = useCallback(
     async (rating: number, requeueOnFail = false) => {
-      if (!currentCard || submitting) return
+      if (!currentCard || submittingRef.current || submitting) return
       const reqSeq = sessionSeqRef.current
       const card = currentCard
+      submittingRef.current = true
       setSubmitting(true)
-      const elapsed = Math.max(1000, Date.now() - cardStartedAtRef.current)
+      const elapsed = Math.min(600_000, Math.max(1000, Date.now() - cardStartedAtRef.current))
       try {
         await call(() =>
           window.api.vocab.submitBookReview({
@@ -222,6 +216,9 @@ export default function VocabSessionPlayer({
           toast.error(`提交学习进度失败：${e instanceof Error ? e.message : String(e)}`)
         }
       } finally {
+        if (sessionSeqRef.current === reqSeq) {
+          submittingRef.current = false
+        }
         if (mountedRef.current && sessionSeqRef.current === reqSeq) {
           setSubmitting(false)
         }
@@ -231,9 +228,10 @@ export default function VocabSessionPlayer({
   )
 
   const handleMarkFamiliar = useCallback(async () => {
-    if (!currentCard || submitting) return
+    if (!currentCard || submittingRef.current || submitting) return
     const reqSeq = sessionSeqRef.current
     const card = currentCard
+    submittingRef.current = true
     setSubmitting(true)
     try {
       await call(() => window.api.vocab.markFamiliar(card.bookId, card.word))
@@ -250,6 +248,9 @@ export default function VocabSessionPlayer({
         toast.error(`标熟失败：${e instanceof Error ? e.message : String(e)}`)
       }
     } finally {
+      if (sessionSeqRef.current === reqSeq) {
+        submittingRef.current = false
+      }
       if (mountedRef.current && sessionSeqRef.current === reqSeq) {
         setSubmitting(false)
       }
@@ -300,20 +301,20 @@ export default function VocabSessionPlayer({
 
   const handlePickChoice = useCallback(
     (chosenWord: string) => {
-      if (!currentCard || selectedChoice !== null || submitting) return
-      clearChoiceTimer()
+      if (!currentCard || selectedChoice !== null || submittingRef.current || submitting) return
       setSelectedChoice(chosenWord)
-      const isRight = chosenWord === currentCard.word
-      if (!isRight) {
+      if (chosenWord !== currentCard.word) {
         void addCardToPersonal(currentCard, 'choice-wrong')
       }
-      choiceTimerRef.current = window.setTimeout(() => {
-        choiceTimerRef.current = null
-        void submitReview(isRight ? 4 : 1, !isRight)
-      }, isRight ? 420 : 950)
     },
-    [currentCard, selectedChoice, submitting, submitReview, clearChoiceTimer, addCardToPersonal]
+    [currentCard, selectedChoice, submitting, addCardToPersonal]
   )
+
+  const handleConfirmChoiceNext = useCallback(() => {
+    if (!currentCard || selectedChoice === null || submittingRef.current || submitting) return
+    const isRight = selectedChoice === currentCard.word
+    void submitReview(isRight ? 4 : 1, !isRight)
+  }, [currentCard, selectedChoice, submitting, submitReview])
 
   // 键盘快捷键支持
   useEffect(() => {
@@ -350,11 +351,20 @@ export default function VocabSessionPlayer({
             void submitReview(hit.rating, hit.rating === 0)
           }
         }
-      } else if (initialSession.mode === 'choice' && currentCard.choices) {
-        const idx = ['1', '2', '3', '4'].indexOf(e.key)
-        if (idx >= 0 && currentCard.choices[idx]) {
-          e.preventDefault()
-          handlePickChoice(currentCard.choices[idx]!.word)
+      } else if (initialSession.mode === 'choice') {
+        if (selectedChoice !== null) {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') {
+            e.preventDefault()
+            handleConfirmChoiceNext()
+          }
+          return
+        }
+        if (currentCard.choices) {
+          const idx = ['1', '2', '3', '4'].indexOf(e.key)
+          if (idx >= 0 && currentCard.choices[idx]) {
+            e.preventDefault()
+            handlePickChoice(currentCard.choices[idx]!.word)
+          }
         }
       }
     }
@@ -365,9 +375,11 @@ export default function VocabSessionPlayer({
     currentCard,
     initialSession.mode,
     isFlipped,
+    selectedChoice,
     handleMarkFamiliar,
     submitReview,
-    handlePickChoice
+    handlePickChoice,
+    handleConfirmChoiceNext
   ])
 
   return (
@@ -588,11 +600,6 @@ export default function VocabSessionPlayer({
                   {currentCard.phonetic && (
                     <p className="mt-1 font-mono text-body text-ink-3">{currentCard.phonetic}</p>
                   )}
-                  {currentCard.exampleEn && selectedChoice !== null && (
-                    <p lang="en" className="mx-auto mt-3 max-w-lg text-fine text-ink-3">
-                      {currentCard.exampleEn}
-                    </p>
-                  )}
                 </div>
 
                 <div className="space-y-2.5">
@@ -623,9 +630,66 @@ export default function VocabSessionPlayer({
                       </button>
                     )
                   })}
-                  <p className="pt-1 text-center text-caption text-ink-3">
-                    按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答（答错自动入生词本） · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
-                  </p>
+
+                  {selectedChoice === null ? (
+                    <p className="pt-1 text-center text-caption text-ink-3">
+                      按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答（答错自动入生词本） · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
+                    </p>
+                  ) : (
+                    <div className="space-y-3 pt-2">
+                      {currentCard.exampleEn && (
+                        <div className="rise-subtle space-y-1 rounded-ctl border border-line bg-surface-sunken/70 p-3.5 text-left">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-micro uppercase tracking-wider text-accent">
+                              真题原句语境
+                            </span>
+                            {currentCard.sourcePaper && (
+                              <span className="text-micro text-ink-3">{currentCard.sourcePaper}</span>
+                            )}
+                          </div>
+                          <p lang="en" className="selectable font-serif text-body leading-relaxed text-ink">
+                            {currentCard.exampleEn}
+                          </p>
+                          {currentCard.exampleZh && (
+                            <p className="selectable text-fine text-ink-3">{currentCard.exampleZh}</p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="rise-subtle flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+                        <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+                          {selectedChoice === currentCard.word ? (
+                            <>
+                              <Badge tone="ok">回答正确</Badge>
+                              <span className="text-caption text-ink-3">
+                                按 <Kbd>Enter</Kbd> / <Kbd>Space</Kbd> 进入下一个
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Badge tone="bad">回答有误</Badge>
+                              <span className="text-caption text-ink-3">
+                                已安排本轮重刷 · 按 <Kbd>Enter</Kbd> / <Kbd>Space</Kbd> 继续
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <Button
+                          variant="primary"
+                          size="md"
+                          loading={submitting}
+                          disabled={submitting}
+                          rightIcon={<ArrowRightIcon size="sm" />}
+                          onClick={handleConfirmChoiceNext}
+                        >
+                          {selectedChoice === currentCard.word && index + 1 >= queue.length
+                            ? '完成本轮'
+                            : '下一个'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

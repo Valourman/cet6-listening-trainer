@@ -248,6 +248,7 @@ export interface SwitchProps {
   disabled?: boolean
   id?: string
   className?: string
+  'aria-label'?: string
 }
 
 export function Switch({
@@ -257,7 +258,8 @@ export function Switch({
   description,
   disabled = false,
   id,
-  className
+  className,
+  'aria-label': ariaLabel
 }: SwitchProps): React.JSX.Element {
   const autoId = useId()
   const switchId = id ?? autoId
@@ -270,6 +272,7 @@ export function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={!label ? ariaLabel : undefined}
       aria-labelledby={labelId}
       aria-describedby={descId}
       disabled={disabled}
@@ -334,6 +337,7 @@ export interface SliderProps {
   disabled?: boolean
   id?: string
   className?: string
+  'aria-label'?: string
 }
 
 export function Slider({
@@ -346,7 +350,8 @@ export function Slider({
   valueText,
   disabled = false,
   id,
-  className
+  className,
+  'aria-label': ariaLabel
 }: SliderProps): React.JSX.Element {
   const autoId = useId()
   const sliderId = id ?? autoId
@@ -374,7 +379,7 @@ export function Slider({
         step={step}
         value={value}
         disabled={disabled}
-        aria-label={label ?? '滑块'}
+        aria-label={ariaLabel ?? label ?? '滑块'}
         aria-valuetext={displayVal}
         onChange={(e) => onValueChange(Number(e.target.value))}
         className="ui-slider"

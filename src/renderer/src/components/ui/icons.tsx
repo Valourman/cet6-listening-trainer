@@ -783,3 +783,24 @@ export function PlatformToolIcon(props: IconProps): React.JSX.Element {
     </StrokeIcon>
   )
 }
+
+export function AmbientSoundIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M4 13v-2" />
+      <path d="M8 16V8" />
+      <path d="M12 19V5" />
+      <path d="M16 16V8" />
+      <path d="M20 13v-2" />
+    </StrokeIcon>
+  )
+}
+
+export function FolderOpenIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2v1" />
+      <path d="M3 10h16.5a1.5 1.5 0 0 1 1.45 1.88l-1.5 5.62A2 2 0 0 1 17.52 19H4.8A1.8 1.8 0 0 1 3 17.2V7z" />
+    </StrokeIcon>
+  )
+}

@@ -17,6 +17,8 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { setForegroundAudioActive } from '../../lib/audio-ducking'
+import { AmbientMixerPopover } from '../layout'
 import ReadingExamPane from '../reading/ReadingExamPane'
 import HandwritingUploadModal from '../writing-translation/HandwritingUploadModal'
 import {
@@ -512,6 +514,7 @@ export default function MockExamArena({
     setHandwritingTarget(null)
     setDrawerOpen(false)
     audioRef.current?.pause()
+    setAudioPlaying(false)
     try {
       const report = await call(() =>
         window.api.mock.submit({
@@ -537,6 +540,7 @@ export default function MockExamArena({
     (nextStage: MockExamStage) => {
       if (nextStage !== 'listening') {
         audioRef.current?.pause()
+        setAudioPlaying(false)
       }
       setConfirmAction(null)
       setHandwritingTarget(null)
@@ -546,6 +550,13 @@ export default function MockExamArena({
     },
     [persistCheckpoint]
   )
+
+  useEffect(() => {
+    setForegroundAudioActive('mock', stage === 'listening' && audioPlaying)
+    return () => {
+      setForegroundAudioActive('mock', false)
+    }
+  }, [stage, audioPlaying])
 
   const audioUrl = payload.listening.audio?.audioUrl ?? null
   const audioUnavailable = !audioUrl || Boolean(audioError)
@@ -628,6 +639,8 @@ export default function MockExamArena({
         </div>
 
         <div className="app-no-drag flex flex-wrap items-center gap-2">
+          <AmbientMixerPopover compact />
+
           <MockExamTimer
             ref={timerRef}
             stage={stage}

@@ -82,6 +82,8 @@ export interface AppShellProps<T extends string = string> {
   settingsOpen?: boolean
   sidebarCollapsed?: boolean
   onToggleSidebar?: () => void
+  /** 顶栏白噪音环境声场速选插槽 */
+  ambientSwitcher?: ReactNode
   /** 顶栏主题速选插槽 */
   themeSwitcher?: ReactNode
   onGoHome?: () => void
@@ -104,6 +106,7 @@ export function AppShell<T extends string = string>({
   settingsOpen = false,
   sidebarCollapsed = false,
   onToggleSidebar,
+  ambientSwitcher,
   themeSwitcher,
   onGoHome,
   width = 'default',
@@ -195,6 +198,8 @@ export function AppShell<T extends string = string>({
               </Kbd>
             </button>
           )}
+
+          {ambientSwitcher}
 
           {themeSwitcher}
 
