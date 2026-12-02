@@ -4,348 +4,317 @@ import {
   Easing,
   Img,
   interpolate,
-  spring,
   staticFile,
-  useCurrentFrame,
-  useVideoConfig,
 } from 'remotion';
-import { PageCam } from '../lib/PageCam';
-import { EDITORIAL, FONTS } from '../theme';
+import { EDITORIAL, FONTS, MOTION_TOKENS } from '../theme';
+import { useFrame30 } from '../timeline';
 
-/**
- * S4: 双栏精读 · 段落证据与离线查词浮窗（local 0–120f）
- * 严格正视可读性优先机位（无 3D 倾斜），f0–30 左右两栏错峰滑入落定，
- * f45–75 模拟真人划词高亮并弹出出版级离线词典 Popover 浮窗，f85–120 稳态阅读呼吸。
- */
-export const S4_ReadingSplit: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+export const S4_DEFAULTS = {
+  pill1: '79 套阅读真题库',
+  pill2: '左文右题 · 同屏对照',
+  pill3: '段落证据 · 一键高亮定位',
+  sub1: '真题原文持续可读 · 不离视野',
+  sub2: '题干与段落同步对照 · 告别翻页',
+  sub3: '精准定位答题句 · 复盘一目了然',
+  captionText: '79 套双栏精读 · 原文证据一键高亮联动',
+  captionSubtext: 'SPLIT READING',
+  accentColor: EDITORIAL.accent,
+  captionSize: MOTION_TOKENS.subtitleSizeMain,
+  duration: 135,
+} as const;
 
-  // f0–30 左右两栏微错峰滑入
-  const leftColSlide = interpolate(frame, [0, 26], [-34, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
-  });
-  const rightColSlide = interpolate(frame, [6, 32], [38, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
-  });
-  const splitFade = interpolate(frame, [0, 14], [0.25, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
+export type S4Props = Partial<{
+  pill1: string;
+  pill2: string;
+  pill3: string;
+  sub1: string;
+  sub2: string;
+  sub3: string;
+  captionText: string;
+  captionSubtext: string;
+  accentColor: string;
+  captionSize: number;
+  duration: number;
+}>;
+
+const CL = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+const PillIcon: React.FC<{ kind: 'book' | 'split' | 'pin'; color: string }> = ({
+  kind,
+  color,
+}) => (
+  <div
+    style={{
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      background: EDITORIAL.accentSoft,
+      border: `1.5px solid ${color}`,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      flexShrink: 0,
+    }}
+  >
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+      {kind === 'book' && (
+        <path
+          d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Zm16 0A2.5 2.5 0 0 0 17.5 3H12v17h5.5A2.5 2.5 0 0 1 20 22V5.5Z"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+      )}
+      {kind === 'split' && (
+        <path
+          d="M4 5h16v14H4V5Zm8 0v14"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinejoin="round"
+        />
+      )}
+      {kind === 'pin' && (
+        <path
+          d="M5 13l4 4L19 7"
+          stroke={color}
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  </div>
+);
+
+export const S4_ReadingSplit: React.FC<S4Props> = (props) => {
+  const cfg = { ...S4_DEFAULTS, ...props };
+  const frame = useFrame30();
+
+  // 0–135f（4.5s, B28–B37）：最后 20f（115–135f）真静止呼吸
+  const activeFrame = Math.min(frame, 115);
+
+  // 文档左停：6–30f 滑出驻留，仅露左侧约 38–42% 宽（translateX -42% + scale 0.92）
+  const park = interpolate(activeFrame, [6, 30], [0, 1], {
+    easing: Easing.inOut(Easing.cubic),
+    ...CL,
   });
 
-  // f44–62 模拟真人阅读节奏划词高亮 [P4] 中的 "definitive"
-  const highlightProgress = interpolate(frame, [44, 58], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.25, 0.1, 0.25, 1),
-  });
+  // 常驻缓慢自动滚动（2 个整数周期，末帧归位稳定）
+  const scrollProg = activeFrame / 115;
+  const scrollCycle = (scrollProg * 2) % 1;
+  const scrollY = -Math.sin(scrollCycle * Math.PI) * 34;
 
-  // 鼠标光标从左栏上方移动至 [P4] "definitive" 词汇位置并划词 (f34–58)
-  const cursorX = interpolate(frame, [34, 44, 58], [352, 393, 459], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
-  });
-  const cursorY = interpolate(frame, [34, 44, 58], [516, 574, 574], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
-  });
-  const cursorOpacity = interpolate(frame, [32, 38, 86, 100], [0, 1, 1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  // 三张药丸严格按 B30 / B32 / B34 拍点错峰发牌（local 30f / 60f / 90f）
+  const dealStarts = [30, 60, 90] as const;
+  const pills: Array<{
+    title: string;
+    sub: string;
+    icon: 'book' | 'split' | 'pin';
+  }> = [
+    { title: cfg.pill1, sub: cfg.sub1, icon: 'book' },
+    { title: cfg.pill2, sub: cfg.sub2, icon: 'split' },
+    { title: cfg.pill3, sub: cfg.sub3, icon: 'pin' },
+  ];
 
-  // f56–76 离线词典 Popover 优雅弹出
-  const popSpring = spring({
-    frame: Math.max(0, frame - 56),
-    fps,
-    config: { damping: 16, stiffness: 185, mass: 0.78 },
-  });
-  const popOpacity = interpolate(frame, [56, 66], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const popY = interpolate(popSpring, [0, 1], [16, 0]);
-  const popScale = interpolate(popSpring, [0, 1], [0.94, 1]);
-
-  // 底部主字幕
-  const capIn = interpolate(frame, [8, 20], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const capOut = interpolate(frame, [108, 120], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+  // 底部高对比字幕
+  const capIn = interpolate(frame, [10, 20], [0, 1], CL);
+  const capOut = interpolate(frame, [124, 134], [1, 0], CL);
 
   return (
-    <AbsoluteFill style={{ backgroundColor: EDITORIAL.canvas }}>
-      <PageCam
-        src="textures/reading-split.png"
-        pageW={1440}
-        pageH={900}
-        backgroundColor={EDITORIAL.canvas}
-        keys={[
-          { frame: 0, cx: 730, cy: 448, zoom: 1.335 },
-          { frame: 40, cx: 730, cy: 452, zoom: 1.38 },
-          { frame: 85, cx: 715, cy: 456, zoom: 1.44 },
-          { frame: 120, cx: 715, cy: 456, zoom: 1.44 },
-        ]}
+    <AbsoluteFill
+      style={{
+        backgroundColor: EDITORIAL.canvas,
+        overflow: 'hidden',
+        fontFamily: FONTS.sans,
+      }}
+    >
+      {/* 左侧双栏阅读真机页面容器：正视可读性优先机位（Q6/Q10：保留左安全边距≥56px，完整入镜不裁切） */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 240,
+          top: 96,
+          width: 1440,
+          height: 810,
+          transformOrigin: '0% 50%',
+          transform: `translateX(${lerp(0, -184, park).toFixed(2)}px) scale(${lerp(1, 0.56, park).toFixed(4)})`,
+          borderRadius: 20,
+          backgroundColor: EDITORIAL.surface,
+          border: `1.5px solid ${EDITORIAL.line}`,
+          boxShadow: '0 24px 70px rgba(31, 28, 24, 0.14)',
+          overflow: 'hidden',
+        }}
       >
-        {/* f0–32 双栏错峰滑入遮罩覆盖层（归位后与底图完全像素融合） */}
-        {frame < 34 ? (
-          <>
-            {/* 左文章栏区域 (x: 222..898, y: 204..892) */}
-            <div
-              style={{
-                position: 'absolute',
-                left: 222,
-                top: 204,
-                width: 676,
-                height: 688,
-                overflow: 'hidden',
-                backgroundColor: EDITORIAL.canvas,
-              }}
-            >
-              <Img
-                src={staticFile('textures/reading-split.png')}
-                style={{
-                  position: 'absolute',
-                  left: -222,
-                  top: -204,
-                  width: 1440,
-                  height: 900,
-                  transform: `translateX(${leftColSlide}px)`,
-                  opacity: splitFade,
-                }}
-              />
-            </div>
-
-            {/* 右题目栏区域 (x: 906..1422, y: 204..892) */}
-            <div
-              style={{
-                position: 'absolute',
-                left: 906,
-                top: 204,
-                width: 516,
-                height: 688,
-                overflow: 'hidden',
-                backgroundColor: EDITORIAL.canvas,
-              }}
-            >
-              <Img
-                src={staticFile('textures/reading-split.png')}
-                style={{
-                  position: 'absolute',
-                  left: -906,
-                  top: -204,
-                  width: 1440,
-                  height: 900,
-                  transform: `translateX(${rightColSlide}px)`,
-                  opacity: splitFade,
-                }}
-              />
-            </div>
-          </>
-        ) : null}
-
-        {/* [P4] 第1行 "definitive" 划词高亮条（精确落在 reading-split.png [P4] 首行词汇处） */}
-        {frame >= 44 ? (
-          <div
-            style={{
-              position: 'absolute',
-              left: 393,
-              top: 562,
-              width: 66 * highlightProgress,
-              height: 22,
-              borderRadius: 4,
-              backgroundColor: 'rgba(29, 79, 122, 0.22)',
-              borderBottom: `2px solid ${EDITORIAL.accent}`,
-              pointerEvents: 'none',
-            }}
+        <div
+          style={{
+            width: '100%',
+            height: 880,
+            transform: `translateY(${scrollY.toFixed(2)}px)`,
+          }}
+        >
+          <Img
+            src={staticFile('textures/reading-split.png')}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
-        ) : null}
+        </div>
+      </div>
 
-        {/* 模拟 I-beam / 指针划词光标 */}
-        {cursorOpacity > 0 ? (
-          <div
-            style={{
-              position: 'absolute',
-              left: cursorX,
-              top: cursorY,
-              opacity: cursorOpacity,
-              transform: 'translate(-4px, -10px)',
-              pointerEvents: 'none',
-            }}
-          >
-            <svg width="22" height="26" viewBox="0 0 22 26" fill="none">
-              <path
-                d="M4 2L18 12.5L10.5 14L14 22.5L10.8 24L7.4 15.6L2.5 20V2Z"
-                fill={EDITORIAL.ink}
-                stroke="#FFFFFF"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-        ) : null}
+      {/* 右侧按 B30 / B32 / B34 错峰发牌的三张「题干证据药丸」 */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 930,
+          top: 170,
+          width: 900,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 36,
+        }}
+      >
+        {pills.map((pill, idx) => {
+          const start = dealStarts[idx];
+          // 透明度快入（6f outQuad）+ 位移过冲落定（11f outBack）
+          const op = interpolate(activeFrame, [start, start + 6], [0, 1], {
+            easing: Easing.out(Easing.quad),
+            ...CL,
+          });
+          const backT = interpolate(activeFrame, [start, start + 11], [0, 1], {
+            easing: Easing.out(Easing.back(1.6)),
+            ...CL,
+          });
+          const ty = lerp(24, 0, backT);
+          const sc = lerp(0.94, 1, backT);
 
-        {/* 出版级质感 Popover 离线词典释义浮窗 (f56–120)，锚定于 [P4] definitive 正上方 */}
-        {frame >= 56 ? (
-          <div
-            style={{
-              position: 'absolute',
-              left: 370,
-              top: 338,
-              width: 446,
-              borderRadius: 14,
-              backgroundColor: EDITORIAL.surface,
-              border: `1px solid ${EDITORIAL.line}`,
-              boxShadow:
-                '0 24px 56px rgba(31, 28, 24, 0.18), 0 4px 14px rgba(29, 79, 122, 0.10)',
-              overflow: 'hidden',
-              opacity: popOpacity,
-              transform: `translateY(${popY}px) scale(${popScale})`,
-              transformOrigin: '24px bottom',
-              pointerEvents: 'none',
-            }}
-          >
-            {/* 顶部普鲁士蓝书眉细线 */}
-            <div style={{ height: 4, backgroundColor: EDITORIAL.accent }} />
-            <div style={{ padding: '16px 20px 18px' }}>
+          // 药丸落定后，下方辅助说明逐词/渐进加深（保持 ≥32px 清晰可读）
+          const subT = interpolate(activeFrame, [start + 8, start + 24], [0, 1], {
+            easing: Easing.out(Easing.cubic),
+            ...CL,
+          });
+
+          return (
+            <div
+              key={pill.title}
+              style={{
+                opacity: op,
+                transform: `translateY(${ty.toFixed(2)}px) scale(${sc.toFixed(4)})`,
+                transformOrigin: 'left center',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'baseline',
-                  justifyContent: 'space-between',
-                  gap: 12,
+                  alignItems: 'center',
+                  gap: 22,
+                  padding: '22px 32px',
+                  borderRadius: 999,
+                  backgroundColor: EDITORIAL.surface,
+                  border: `1.5px solid ${EDITORIAL.line}`,
+                  boxShadow: '0 14px 38px rgba(31, 28, 24, 0.10)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-                  <span
-                    style={{
-                      fontFamily: FONTS.serif,
-                      fontSize: 28,
-                      fontWeight: 700,
-                      color: EDITORIAL.ink,
-                    }}
-                  >
-                    definitive
-                  </span>
-                  <span
-                    style={{
-                      fontFamily: FONTS.mono,
-                      fontSize: 14,
-                      color: EDITORIAL.ink2,
-                    }}
-                  >
-                    /dɪˈfɪnətɪv/
-                  </span>
-                </div>
-                <span
+                <PillIcon kind={pill.icon} color={cfg.accentColor} />
+                <div
                   style={{
-                    fontFamily: FONTS.mono,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    backgroundColor: EDITORIAL.accentSoft,
-                    color: EDITORIAL.accent,
+                    fontSize: 40,
+                    fontWeight: 700,
+                    color: EDITORIAL.ink,
+                    letterSpacing: '0.02em',
                   }}
                 >
-                  CET-4/6 · 离线词库
-                </span>
+                  {pill.title}
+                </div>
+                <div
+                  style={{
+                    marginLeft: 'auto',
+                    fontFamily: FONTS.mono,
+                    fontSize: 32,
+                    fontWeight: 700,
+                    color: cfg.accentColor,
+                  }}
+                >
+                  0{idx + 1}
+                </div>
               </div>
 
               <div
                 style={{
-                  marginTop: 10,
-                  paddingTop: 10,
-                  borderTop: `1px solid ${EDITORIAL.line}`,
-                  fontFamily: FONTS.sans,
-                  fontSize: 16,
+                  paddingLeft: 34,
+                  fontSize: 32,
                   fontWeight: 600,
-                  color: EDITORIAL.ink,
-                }}
-              >
-                adj. 决定性的；权威的；最可靠的
-              </div>
-
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  backgroundColor: EDITORIAL.sunken,
-                  fontFamily: FONTS.serif,
-                  fontSize: 13.5,
-                  lineHeight: 1.48,
                   color: EDITORIAL.ink2,
+                  opacity: 0.25 + 0.75 * subT,
+                  transform: `translateY(${(1 - subT) * 6}px)`,
                 }}
               >
-                “One thing is <strong style={{ color: EDITORIAL.accent }}>definitive</strong>:
-                Organic and conventionally grown food are equally nutritious.”
+                {pill.sub}
               </div>
             </div>
-          </div>
-        ) : null}
-      </PageCam>
+          );
+        })}
+      </div>
 
-      {/* 底部高对比渐变 Scrim + 主/副字幕 */}
+      {/* 底部高对比主叙事字幕（Q11：≥56px + scrim） */}
       <div
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
-          bottom: 0,
-          height: 270,
-          background:
-            'linear-gradient(to top, rgba(248, 245, 238, 0.98) 0%, rgba(248, 245, 238, 0.90) 56%, rgba(248, 245, 238, 0) 100%)',
-          pointerEvents: 'none',
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 44,
+          bottom: 42,
           display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 10,
+          justifyContent: 'center',
           opacity: capIn * capOut,
-          transform: `translateY(${(1 - capIn) * 14}px)`,
+          transform: `translateY(${(1 - capIn) * 10}px)`,
           pointerEvents: 'none',
         }}
       >
         <div
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: 60,
-            fontWeight: 700,
-            color: EDITORIAL.ink,
-            letterSpacing: '0.04em',
-            lineHeight: 1.15,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 18,
+            padding: '14px 34px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(253, 251, 247, 0.94)',
+            border: `1.5px solid ${EDITORIAL.line}`,
+            boxShadow: '0 14px 36px rgba(15, 13, 10, 0.14)',
           }}
         >
-          双栏精读，划词即查离线词典
-        </div>
-        <div
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: 36,
-            fontWeight: 500,
-            color: EDITORIAL.accent,
-            letterSpacing: '0.08em',
-          }}
-        >
-          79 套阅读真题 · 37,900+ 离线词条
+          <span
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: 3,
+              background: cfg.accentColor,
+              flexShrink: 0,
+            }}
+          />
+          <span
+            style={{
+              fontFamily: FONTS.sans,
+              fontSize: cfg.captionSize,
+              fontWeight: 700,
+              color: EDITORIAL.ink,
+              letterSpacing: '0.03em',
+            }}
+          >
+            {cfg.captionText}
+          </span>
+          <span
+            style={{
+              fontFamily: FONTS.mono,
+              fontSize: 32,
+              fontWeight: 700,
+              color: cfg.accentColor,
+              paddingLeft: 16,
+              borderLeft: `1.5px solid ${EDITORIAL.line}`,
+            }}
+          >
+            {cfg.captionSubtext}
+          </span>
         </div>
       </div>
     </AbsoluteFill>

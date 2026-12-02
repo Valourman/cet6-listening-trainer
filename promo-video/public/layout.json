@@ -1,80 +1,152 @@
 {
-  "capturedAt": "2026-11-28T10:54:58.916Z",
+  "capturedAt": "2026-12-01T06:48:31.106Z",
   "logicalViewport": {
-    "width": 1440,
-    "height": 900
+    "width": 1920,
+    "height": 1080
+  },
+  "scaleFactor": 2,
+  "pageHeights": {
+    "library-light.png": 1080,
+    "player-studio.png": 1080,
+    "reading-split.png": 1080,
+    "writing-translation.png": 1080,
+    "vocab-center.png": 1080,
+    "mock-exam.png": 1080,
+    "stats-radar.png": 1080
   },
   "textures": {
     "library-light.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
     },
     "library-hero-card.png": {
-      "width": 1095,
-      "height": 771
+      "width": 627,
+      "height": 385
     },
     "command-palette.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
+    },
+    "command-palette-cutout.png": {
+      "width": 1344,
+      "height": 571
     },
     "player-studio.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
     },
     "reading-split.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
+    },
+    "brush-overlay.png": {
+      "width": 3840,
+      "height": 2160
     },
     "writing-translation.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
+    },
+    "writing-qr-card.png": {
+      "width": 1344,
+      "height": 2015
     },
     "vocab-center.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
     },
     "mock-exam.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
     },
     "stats-radar.png": {
-      "width": 5760,
-      "height": 3600
+      "width": 3840,
+      "height": 2160
+    },
+    "radar-chart-cutout.png": {
+      "width": 1280,
+      "height": 843
     }
   },
   "elements": {
     "library-hero-card": {
       "css": {
-        "x": 256,
-        "y": 314,
-        "w": 274,
+        "x": 417,
+        "y": 388,
+        "w": 314,
         "h": 193
       },
       "px": {
-        "x": 1024,
-        "y": 1255,
-        "w": 1095,
-        "h": 771
+        "x": 833,
+        "y": 777,
+        "w": 627,
+        "h": 385
       },
-      "scale": 4,
+      "scale": 2,
       "parentTexture": "library-light.png",
       "parentSize": {
-        "width": 5760,
-        "height": 3600
+        "width": 3840,
+        "height": 2160
       }
     },
     "command-palette-dialog": {
       "css": {
-        "x": 384,
+        "x": 624,
         "y": 64,
         "w": 672,
-        "h": 476
+        "h": 285
       },
       "px": {
-        "x": 1536,
-        "y": 256,
-        "w": 2688,
-        "h": 1904
+        "x": 1248,
+        "y": 128,
+        "w": 1344,
+        "h": 571
+      },
+      "scale": 2,
+      "parentTexture": "command-palette.png",
+      "parentSize": {
+        "width": 3840,
+        "height": 2160
+      }
+    },
+    "writing-qr-card": {
+      "css": {
+        "x": 624,
+        "y": 36,
+        "w": 672,
+        "h": 1007
+      },
+      "px": {
+        "x": 1248,
+        "y": 73,
+        "w": 1344,
+        "h": 2015
+      },
+      "scale": 2,
+      "parentTexture": "writing-translation.png",
+      "parentSize": {
+        "width": 3840,
+        "height": 2160
+      }
+    },
+    "radar-chart-card": {
+      "css": {
+        "x": 417,
+        "y": 460,
+        "w": 640,
+        "h": 422
+      },
+      "px": {
+        "x": 833,
+        "y": 920,
+        "w": 1280,
+        "h": 843
+      },
+      "scale": 2,
+      "parentTexture": "stats-radar.png",
+      "parentSize": {
+        "width": 3840,
+        "height": 2160
       }
     }
   }

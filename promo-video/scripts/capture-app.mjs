@@ -16,8 +16,9 @@ const ELECTRON_FALLBACK = join(ROOT_DIR, 'node_modules', 'electron', 'dist', 'el
 const MAIN_JS_FALLBACK = join(ROOT_DIR, 'out', 'main', 'index.js')
 const SEED_DB_PATH = join(ROOT_DIR, 'resources', 'seed.db')
 
-const TARGET_WIDTH = 1440
-const TARGET_HEIGHT = 900
+const TARGET_WIDTH = 1920
+const TARGET_HEIGHT = 1080
+const SCALE_FACTOR = 2
 
 function readPngDimensions(filePath) {
   const buf = readFileSync(filePath)
@@ -35,13 +36,17 @@ async function waitSettle(page, ms = 850) {
   await page.waitForTimeout(ms)
 }
 
+async function getPageHeight(page) {
+  return page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body.scrollHeight))
+}
+
 async function captureCdpPng(cdp, outPath, clip = null) {
   const params = {
     format: 'png',
     fromSurface: true,
     clip: clip
-      ? { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 2 }
-      : { x: 0, y: 0, width: TARGET_WIDTH, height: TARGET_HEIGHT, scale: 2 }
+      ? { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 }
+      : { x: 0, y: 0, width: TARGET_WIDTH, height: TARGET_HEIGHT, scale: 1 }
   }
   const { data } = await cdp.send('Page.captureScreenshot', params)
   writeFileSync(outPath, Buffer.from(data, 'base64'))
@@ -52,21 +57,20 @@ async function setupWindowAndLightTheme(electronApp, page) {
     const win = BrowserWindow.getAllWindows()[0]
     if (!win) return
     win.setMinimumSize(1024, 680)
-    win.setContentSize(1440, 900)
+    win.setContentSize(1920, 1080)
     win.center()
     win.show()
   })
 
-  // 通过 CDP Emulation.setDeviceMetricsOverride 锁定严格 1440×900 逻辑视口 + 2x DPR (2880×1800)，
-  // 彻底绕过宿主显示器尺寸限制并消除任何右下角缩放留白
   let cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: TARGET_WIDTH,
     height: TARGET_HEIGHT,
-    deviceScaleFactor: 2,
+    deviceScaleFactor: SCALE_FACTOR,
     mobile: false
   })
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(250)
+
   const vpCheck = await page.evaluate(() => ({
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
@@ -74,7 +78,6 @@ async function setupWindowAndLightTheme(electronApp, page) {
   }))
   console.log('[capture] Viewport metrics:', vpCheck)
 
-  // 强制切换为 Editorial 亮色主题（不受宿主 Windows 深色模式影响）
   const themeState = await page.evaluate(() => document.documentElement.dataset.theme)
   if (themeState !== 'light') {
     await page.evaluate(() => {
@@ -98,24 +101,9 @@ async function setupWindowAndLightTheme(electronApp, page) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: TARGET_WIDTH,
       height: TARGET_HEIGHT,
-      deviceScaleFactor: 2,
+      deviceScaleFactor: SCALE_FACTOR,
       mobile: false
     })
-  }
-
-  const finalTheme = await page.evaluate(() => document.documentElement.dataset.theme)
-  if (finalTheme !== 'light') {
-    const themeBtn = page.locator('button[aria-label*="主题"], button[title*="主题"]').first()
-    if (await themeBtn.count()) {
-      await themeBtn.click()
-      await page.waitForTimeout(250)
-      const lightOpt = page.getByRole('radio', { name: '浅色' }).or(page.getByRole('button', { name: '浅色' })).first()
-      if (await lightOpt.count()) {
-        await lightOpt.click()
-        await page.waitForTimeout(300)
-      }
-      await page.keyboard.press('Escape')
-    }
   }
 
   await waitSettle(page, 900)
@@ -125,7 +113,6 @@ async function setupWindowAndLightTheme(electronApp, page) {
 async function launchApp() {
   const usePackaged = existsSync(EXE_PATH)
   const executablePath = usePackaged ? EXE_PATH : ELECTRON_FALLBACK
-  // 启动时不强制 dpr，由 CDP Emulation.setDeviceMetricsOverride 统一锁定 1440x900 @ 2x (2880x1800)
   const args = usePackaged
     ? [`--user-data-dir=${TMP_USER_DATA}`]
     : [MAIN_JS_FALLBACK, `--user-data-dir=${TMP_USER_DATA}`]
@@ -148,82 +135,93 @@ async function launchApp() {
   return { electronApp, page }
 }
 
-async function captureHeroCardTransparent(cdp, page, outPath, fullImgWidth) {
-  const firstCard = page.locator('.paper-card').first()
-  await firstCard.scrollIntoViewIfNeeded()
-  await page.waitForTimeout(200)
+/**
+ * 通用元素级透明背景 2x Cutout 截图
+ */
+async function captureElementTransparent(cdp, page, locator, outPath) {
+  await locator.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(250)
 
-  const box = await firstCard.boundingBox()
-  const vpWidth = await page.evaluate(() => window.innerWidth)
-  const scale = fullImgWidth / vpWidth
+  const box = await locator.boundingBox()
+  if (!box) {
+    throw new Error(`Unable to get boundingBox for cutout: ${outPath}`)
+  }
 
-  // 临时把所有祖先元素背景透明 + CDP 透明画布背景，以便截出带真实圆角透明边缘的 2x 高清卡片抠图
+  const elHandle = await locator.elementHandle()
   await cdp.send('Emulation.setDefaultBackgroundColorOverride', {
     color: { r: 0, g: 0, b: 0, a: 0 }
   })
-  await page.evaluate(() => {
-    const card = document.querySelector('.paper-card')
-    if (!card) return
-    document.documentElement.dataset.captureCardBackupHtmlBg = document.documentElement.style.background
-    document.body.dataset.captureCardBackupBodyBg = document.body.style.background
+
+  await page.evaluate((target) => {
+    document.documentElement.dataset.capHtmlBg = document.documentElement.style.background || ''
+    document.body.dataset.capBodyBg = document.body.style.background || ''
     document.documentElement.style.setProperty('background', 'transparent', 'important')
     document.body.style.setProperty('background', 'transparent', 'important')
-    // 隐藏同一排旁边的卡片和页面标题区以免投影/邻近边框干扰
-    let el = card.parentElement
-    while (el && el !== document.body) {
-      el.dataset.captureBgBackup = el.style.backgroundColor || ''
-      el.dataset.captureBgImgBackup = el.style.backgroundImage || ''
-      el.style.setProperty('background-color', 'transparent', 'important')
-      el.style.setProperty('background-image', 'none', 'important')
-      el = el.parentElement
-    }
-  })
 
-  if (box) {
-    await captureCdpPng(cdp, outPath, {
-      x: box.x,
-      y: box.y,
-      width: box.width,
-      height: box.height
-    })
-  } else {
-    await firstCard.screenshot({ path: outPath, omitBackground: true })
-  }
+    // 隐藏遮罩 backdrop，防止半透明黑底混入 cutout
+    const styleTag = document.createElement('style')
+    styleTag.id = '__capture_transparent_style__'
+    styleTag.textContent = `
+      dialog::backdrop { background: transparent !important; backdrop-filter: none !important; }
+      [data-capture-hide-backdrop="true"] { background: transparent !important; backdrop-filter: none !important; }
+    `
+    document.head.appendChild(styleTag)
+
+    let cur = target.parentElement
+    while (cur && cur !== document.body) {
+      cur.dataset.capBg = cur.style.backgroundColor || ''
+      cur.dataset.capBgImg = cur.style.backgroundImage || ''
+      cur.dataset.capBackdrop = cur.style.backdropFilter || ''
+      cur.style.setProperty('background-color', 'transparent', 'important')
+      cur.style.setProperty('background-image', 'none', 'important')
+      cur.style.setProperty('backdrop-filter', 'none', 'important')
+      cur = cur.parentElement
+    }
+  }, elHandle)
+
+  await page.waitForTimeout(100)
+  await captureCdpPng(cdp, outPath, {
+    x: box.x,
+    y: box.y,
+    width: box.width,
+    height: box.height
+  })
 
   await cdp.send('Emulation.setDefaultBackgroundColorOverride')
-  await page.evaluate(() => {
-    document.documentElement.style.background =
-      document.documentElement.dataset.captureCardBackupHtmlBg || ''
-    document.body.style.background = document.body.dataset.captureCardBackupBodyBg || ''
-    delete document.documentElement.dataset.captureCardBackupHtmlBg
-    delete document.body.dataset.captureCardBackupBodyBg
-    const card = document.querySelector('.paper-card')
-    let el = card ? card.parentElement : null
-    while (el && el !== document.body) {
-      if ('captureBgBackup' in el.dataset) {
-        el.style.backgroundColor = el.dataset.captureBgBackup || ''
-        el.style.backgroundImage = el.dataset.captureBgImgBackup || ''
-        delete el.dataset.captureBgBackup
-        delete el.dataset.captureBgImgBackup
-      }
-      el = el.parentElement
-    }
-  })
+  await page.evaluate((target) => {
+    document.getElementById('__capture_transparent_style__')?.remove()
+    document.documentElement.style.background = document.documentElement.dataset.capHtmlBg || ''
+    document.body.style.background = document.body.dataset.capBodyBg || ''
+    delete document.documentElement.dataset.capHtmlBg
+    delete document.body.dataset.capBodyBg
 
-  return {
-    css: box
-      ? { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height) }
-      : null,
-    px: box
-      ? {
-          x: Math.round(box.x * scale),
-          y: Math.round(box.y * scale),
-          w: Math.round(box.width * scale),
-          h: Math.round(box.height * scale)
-        }
-      : null,
-    scale
+    let cur = target.parentElement
+    while (cur && cur !== document.body) {
+      if ('capBg' in cur.dataset) {
+        cur.style.backgroundColor = cur.dataset.capBg || ''
+        cur.style.backgroundImage = cur.dataset.capBgImg || ''
+        cur.style.backdropFilter = cur.dataset.capBackdrop || ''
+        delete cur.dataset.capBg
+        delete cur.dataset.capBgImg
+        delete cur.dataset.capBackdrop
+      }
+      cur = cur.parentElement
+    }
+  }, elHandle)
+
+  const css = {
+    x: Math.round(box.x),
+    y: Math.round(box.y),
+    w: Math.round(box.width),
+    h: Math.round(box.height)
   }
+  const px = {
+    x: Math.round(box.x * SCALE_FACTOR),
+    y: Math.round(box.y * SCALE_FACTOR),
+    w: Math.round(box.width * SCALE_FACTOR),
+    h: Math.round(box.height * SCALE_FACTOR)
+  }
+  return { css, px, scale: SCALE_FACTOR }
 }
 
 async function seedRichStatsDatabase(dbPath) {
@@ -242,7 +240,6 @@ def iso(days_ago, hour=14):
 papers = cur.execute("SELECT id, level, year, month, set_no, title FROM papers ORDER BY year DESC, month DESC LIMIT 6").fetchall()
 reading_papers = cur.execute("SELECT id, level, year, month, set_no, title FROM reading_papers ORDER BY year DESC, month DESC LIMIT 6").fetchall()
 
-# 1. 插入 5 次听力真题作答（覆盖近 12 天，提升正确率曲线）
 listening_scores = [164.5, 178.0, 189.5, 198.0, 211.5]
 listening_corrects = [16, 18, 20, 21, 23]
 for i, p in enumerate(papers[:5]):
@@ -270,7 +267,6 @@ for i, p in enumerate(papers[:5]):
                 (qid, finished, json.dumps(["连读弱读", "同义替换"] if qno <= 15 else ["推断主旨", "数字细节"], ensure_ascii=False), finished)
             )
 
-# 2. 插入 4 次阅读真题作答
 reading_scores = [171.0, 186.5, 201.0, 214.0]
 reading_corrects = [19, 21, 23, 25]
 for i, rp in enumerate(reading_papers[:4]):
@@ -292,7 +288,6 @@ for i, rp in enumerate(reading_papers[:4]):
             (raid, rqid, sel, is_ok)
         )
 
-# 3. 插入写作与翻译练习记录（含 AI 批改分数）
 wt_sets = ["cet6-2025-12-1", "cet6-2025-06-1", "cet6-2024-12-1", "cet6-2024-06-1"]
 w_scores = [74.5, 79.0, 84.0, 88.5]
 t_scores = [71.0, 77.5, 82.5, 87.0]
@@ -307,7 +302,6 @@ for i, sk in enumerate(wt_sets):
         (sk, 128 + i * 6, 22 * 60 * 1000, t_scores[i], dt, dt)
     )
 
-# 4. 插入 3 场 710 分全真整卷模考完赛走势
 mock_totals = [
     ("mock-demo-1", 11, "2024.12 CET-6 第 1 套", 168.0, 174.0, 76.0, 74.0, 492.0),
     ("mock-demo-2", 6,  "2025.06 CET-6 第 1 套", 184.0, 191.0, 82.5, 80.0, 537.5),
@@ -323,7 +317,6 @@ for idx, (mid, d_ago, mtitle, ls, rs, ws, ts, tot) in enumerate(mock_totals):
         (mid, mtitle, papers[idx][0], reading_papers[idx][0], wt_sets[idx], ls, rs, ws, ts, tot, st, ft, 122 * 60 * 1000)
     )
 
-# 5. 插入词汇背诵进度与近 12 天每日词汇 activity_log
 words_sample = [
     ("sustainable", "mastered", 4), ("resilient", "mastered", 5), ("innovative", "familiar", 3),
     ("paradigm", "mastered", 4), ("mitigate", "learning", 2), ("ubiquitous", "familiar", 3),
@@ -365,64 +358,66 @@ async function main() {
   const layout = {
     capturedAt: new Date().toISOString(),
     logicalViewport: { width: TARGET_WIDTH, height: TARGET_HEIGHT },
+    scaleFactor: SCALE_FACTOR,
+    pageHeights: {},
     textures: {},
     elements: {}
   }
 
   // =========================================================================
-  // Phase 1: 纯净真题库与 8 大核心界面截图
+  // Phase 1: 主应用 8 个页面 + 画笔批注 + 3 个透明 Cutout
   // =========================================================================
   let { electronApp, page } = await launchApp()
   let cdp
   try {
     cdp = await setupWindowAndLightTheme(electronApp, page)
 
-    // 1. library-light.png
+    // 1. library-light.png & library-hero-card.png
     await page.waitForSelector('.paper-card', { timeout: 25000 })
     await waitSettle(page, 900)
     const libPath = join(TEXTURES_DIR, 'library-light.png')
     await captureCdpPng(cdp, libPath)
     const libDims = readPngDimensions(libPath)
     layout.textures['library-light.png'] = libDims
+    layout.pageHeights['library-light.png'] = await getPageHeight(page)
     console.log('[capture] 1. library-light.png', libDims)
 
-    // 2. library-hero-card.png (首张真题卡片独立透明抠图 + bbox 记录)
     const heroCardPath = join(TEXTURES_DIR, 'library-hero-card.png')
-    const heroCardMetrics = await captureHeroCardTransparent(cdp, page, heroCardPath, libDims.width)
-    const heroCardDims = readPngDimensions(heroCardPath)
-    layout.textures['library-hero-card.png'] = heroCardDims
+    const heroCardMetrics = await captureElementTransparent(cdp, page, page.locator('.paper-card').first(), heroCardPath)
+    layout.textures['library-hero-card.png'] = readPngDimensions(heroCardPath)
     layout.elements['library-hero-card'] = {
       ...heroCardMetrics,
       parentTexture: 'library-light.png',
       parentSize: libDims
     }
-    console.log('[capture] 2. library-hero-card.png', heroCardDims, heroCardMetrics.px)
+    console.log('[capture] 2. library-hero-card.png', layout.textures['library-hero-card.png'], heroCardMetrics.px)
 
-    // 3. command-palette.png (真题库按 Ctrl+K 并输入 2025)
+    // 3. command-palette.png & command-palette-cutout.png (Ctrl+K 输入 mock)
     await page.keyboard.press('Control+k')
     const cmdInput = page.locator('dialog[open] input').first()
     await cmdInput.waitFor({ state: 'visible', timeout: 10000 })
-    await cmdInput.fill('2025')
+    await cmdInput.fill('mock')
     await waitSettle(page, 850)
-    const cmdBox = await page.locator('dialog[open]').first().boundingBox()
     const cmdPath = join(TEXTURES_DIR, 'command-palette.png')
     await captureCdpPng(cdp, cmdPath)
     layout.textures['command-palette.png'] = readPngDimensions(cmdPath)
-    if (cmdBox) {
-      const s = heroCardMetrics.scale || 2
-      layout.elements['command-palette-dialog'] = {
-        css: { x: Math.round(cmdBox.x), y: Math.round(cmdBox.y), w: Math.round(cmdBox.width), h: Math.round(cmdBox.height) },
-        px: { x: Math.round(cmdBox.x * s), y: Math.round(cmdBox.y * s), w: Math.round(cmdBox.width * s), h: Math.round(cmdBox.height * s) }
-      }
-    }
     console.log('[capture] 3. command-palette.png', layout.textures['command-palette.png'])
+
+    const cmdCutoutPath = join(TEXTURES_DIR, 'command-palette-cutout.png')
+    const cmdCutoutMetrics = await captureElementTransparent(cdp, page, page.locator('dialog[open]').first(), cmdCutoutPath)
+    layout.textures['command-palette-cutout.png'] = readPngDimensions(cmdCutoutPath)
+    layout.elements['command-palette-dialog'] = {
+      ...cmdCutoutMetrics,
+      parentTexture: 'command-palette.png',
+      parentSize: layout.textures['command-palette.png']
+    }
+    console.log('[capture] 4. command-palette-cutout.png', layout.textures['command-palette-cutout.png'], cmdCutoutMetrics.px)
     await page.keyboard.press('Escape')
     await waitSettle(page, 500)
 
-    // 4. player-studio.png (点击第一张听力真题的「自主练习」进入 Studio 暗场精听播放器)
+    // 5. player-studio.png (Studio 琥珀暗场精听页)
     await page.locator('.paper-card').first().getByRole('button', { name: '自主练习' }).click()
     await page.waitForSelector('[data-surface="studio"]', { timeout: 15000 })
-    // 等待波形解码/加载完成（「正在解析音频波形」消失）及原文句子渲染完毕
     await page.waitForFunction(() => {
       const h1 = document.querySelector('h1')
       const hasTitle = h1 && !h1.textContent?.includes('加载中')
@@ -432,7 +427,6 @@ async function main() {
       const hasEnglishTranscript = /[A-Za-z]{4,}\s+[A-Za-z]{3,}/.test(bodyText)
       return Boolean(hasTitle && !waveLoading && !hasSkeleton && hasEnglishTranscript)
     }, { timeout: 30000 })
-    // 点击一句英文原文（「Many of us」或第 13 句），触发音频 seek 到正片段落并点亮声波已播进度与当前句高亮
     const sentenceTarget = page.locator('[data-surface="studio"]').getByText(/Many of us|Today we have invited/i).first()
     if (await sentenceTarget.count()) {
       await sentenceTarget.click().catch(() => {})
@@ -441,14 +435,14 @@ async function main() {
     const studioPath = join(TEXTURES_DIR, 'player-studio.png')
     await captureCdpPng(cdp, studioPath)
     layout.textures['player-studio.png'] = readPngDimensions(studioPath)
-    console.log('[capture] 4. player-studio.png', layout.textures['player-studio.png'])
+    layout.pageHeights['player-studio.png'] = await getPageHeight(page)
+    console.log('[capture] 5. player-studio.png', layout.textures['player-studio.png'])
 
-    // 返回真题库
     await page.getByRole('button', { name: '返回' }).first().click()
     await page.waitForSelector('nav[aria-label="主导航"]', { timeout: 15000 })
     await waitSettle(page, 700)
 
-    // 5. reading-split.png (点击「阅读理解」进入第一套真题双栏作答，切换至 Section C1 仔细阅读呈现经典左文右题双栏)
+    // 6. reading-split.png & 7. brush-overlay.png (阅读双栏 + Alt+P 画笔批注)
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /阅读理解/ }).click()
     await page.waitForSelector('button:has-text("整卷精练")', { timeout: 20000 })
     await waitSettle(page, 600)
@@ -462,54 +456,112 @@ async function main() {
     const readingPath = join(TEXTURES_DIR, 'reading-split.png')
     await captureCdpPng(cdp, readingPath)
     layout.textures['reading-split.png'] = readPngDimensions(readingPath)
-    console.log('[capture] 5. reading-split.png', layout.textures['reading-split.png'])
+    layout.pageHeights['reading-split.png'] = await getPageHeight(page)
+    console.log('[capture] 6. reading-split.png', layout.textures['reading-split.png'])
 
-    // 返回阅读列表
+    // 开启 Alt+P 圈点画笔并在文章区域划出高亮荧光批注轨迹
+    await page.keyboard.press('Alt+p')
+    await page.waitForSelector('[aria-label="做题圈点画笔工具条"]', { timeout: 8000 })
+    // 尝试选择荧光笔工具（若存在）
+    const highlighterBtn = page.locator('[aria-label="做题圈点画笔工具条"] button[aria-label*="荧光"], [aria-label="做题圈点画笔工具条"] button[title*="荧光"]').first()
+    if (await highlighterBtn.count()) {
+      await highlighterBtn.click().catch(() => {})
+    }
+    await waitSettle(page, 300)
+    // 在左侧阅读文章区绘制两笔高亮轨迹 + 一笔下划线
+    await page.mouse.move(280, 360)
+    await page.mouse.down()
+    await page.mouse.move(540, 362, { steps: 14 })
+    await page.mouse.up()
+    await page.mouse.move(310, 445)
+    await page.mouse.down()
+    await page.mouse.move(620, 448, { steps: 16 })
+    await page.mouse.up()
+    await page.mouse.move(1180, 390)
+    await page.mouse.down()
+    await page.mouse.move(1460, 392, { steps: 12 })
+    await page.mouse.up()
+    await waitSettle(page, 600)
+    const brushPath = join(TEXTURES_DIR, 'brush-overlay.png')
+    await captureCdpPng(cdp, brushPath)
+    layout.textures['brush-overlay.png'] = readPngDimensions(brushPath)
+    console.log('[capture] 7. brush-overlay.png', layout.textures['brush-overlay.png'])
+
+    // 关闭画笔模式并返回
+    await page.keyboard.press('Alt+p')
+    await waitSettle(page, 300)
     await page.getByRole('button', { name: /返回/ }).first().click()
     await waitSettle(page, 600)
 
-    // 6. writing-translation.png (点击「写作翻译」并点进第一套工作台)
+    // 8. writing-translation.png & 9. writing-qr-card.png
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /写作翻译/ }).click()
     await page.waitForSelector('button:has-text("写作练习")', { timeout: 20000 })
     await waitSettle(page, 600)
     await page.locator('button:has-text("写作练习")').first().click()
     await page.waitForSelector('textarea', { timeout: 15000 })
     await page.locator('textarea').first().fill(
-      'With the rapid advancement of digital technology, artificial intelligence has profoundly reshaped the landscape of modern education and workplace productivity.'
+      'With the rapid advancement of digital technology, artificial intelligence has profoundly reshaped the landscape of modern education and workplace productivity. Rather than replacing human creativity, intelligent tools empower learners to focus on critical thinking and structured expression.'
     )
     await waitSettle(page, 1000)
     const wtPath = join(TEXTURES_DIR, 'writing-translation.png')
     await captureCdpPng(cdp, wtPath)
     layout.textures['writing-translation.png'] = readPngDimensions(wtPath)
-    console.log('[capture] 6. writing-translation.png', layout.textures['writing-translation.png'])
+    layout.pageHeights['writing-translation.png'] = await getPageHeight(page)
+    console.log('[capture] 8. writing-translation.png', layout.textures['writing-translation.png'])
 
-    // 返回写作翻译列表
+    // 打开扫码传图弹窗并截取透明 cutout
+    const qrBtn = page.getByRole('button', { name: /拍照\/粘贴手写卷/ }).first()
+    if (await qrBtn.count()) {
+      await qrBtn.click()
+      const startLanBtn = page.getByRole('button', { name: /手机局域网扫码拍答题纸/ }).first()
+      await startLanBtn.waitFor({ state: 'visible', timeout: 10000 })
+      await startLanBtn.click()
+      const qrSvg = page.locator('[aria-label="手机扫码拍摄答题纸二维码"]').first()
+      await qrSvg.waitFor({ state: 'visible', timeout: 10000 })
+      await waitSettle(page, 900)
+      const qrCardPath = join(TEXTURES_DIR, 'writing-qr-card.png')
+      const qrDialog = page.locator('dialog[open], [role="dialog"]').filter({ has: qrSvg }).first()
+      const qrTarget = (await qrDialog.count()) ? qrDialog : qrSvg.locator('xpath=ancestor::div[contains(@class,"rounded")]').first()
+      const qrMetrics = await captureElementTransparent(cdp, page, qrTarget, qrCardPath)
+      layout.textures['writing-qr-card.png'] = readPngDimensions(qrCardPath)
+      layout.elements['writing-qr-card'] = {
+        ...qrMetrics,
+        parentTexture: 'writing-translation.png',
+        parentSize: layout.textures['writing-translation.png']
+      }
+      console.log('[capture] 9. writing-qr-card.png', layout.textures['writing-qr-card.png'], qrMetrics.px)
+      await page.keyboard.press('Escape')
+      await waitSettle(page, 400)
+    }
+
     await page.getByRole('button', { name: /返回/ }).first().click()
     await waitSettle(page, 600)
 
-    // 7. vocab-center.png (点击「词汇中心」展示考纲词书与背诵模式)
+    // 10. vocab-center.png
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /词汇中心/ }).click()
     await page.waitForSelector('text=每日词书背诵计划', { timeout: 20000 })
     await waitSettle(page, 1000)
     const vocabPath = join(TEXTURES_DIR, 'vocab-center.png')
     await captureCdpPng(cdp, vocabPath)
     layout.textures['vocab-center.png'] = readPngDimensions(vocabPath)
-    console.log('[capture] 7. vocab-center.png', layout.textures['vocab-center.png'])
+    layout.pageHeights['vocab-center.png'] = await getPageHeight(page)
+    console.log('[capture] 10. vocab-center.png', layout.textures['vocab-center.png'])
 
-    // 8. mock-exam.png (点击「全真模考」展示 710 分全真模考中心)
+    // 11. mock-exam.png
     await page.locator('nav[aria-label="主导航"]').getByRole('button', { name: /全真模考/ }).click()
     await page.waitForSelector('text=710 分全真整卷模考中心', { timeout: 20000 })
     await waitSettle(page, 1000)
     const mockPath = join(TEXTURES_DIR, 'mock-exam.png')
     await captureCdpPng(cdp, mockPath)
     layout.textures['mock-exam.png'] = readPngDimensions(mockPath)
-    console.log('[capture] 8. mock-exam.png', layout.textures['mock-exam.png'])
+    layout.pageHeights['mock-exam.png'] = await getPageHeight(page)
+    console.log('[capture] 11. mock-exam.png', layout.textures['mock-exam.png'])
   } finally {
     await electronApp.close()
   }
 
   // =========================================================================
-  // Phase 2: 注入临时库学习记录，采集饱满的 stats-radar.png
+  // Phase 2: 注入干净示范数据，采集 stats-radar.png 与 radar-chart-cutout.png
   // =========================================================================
   await seedRichStatsDatabase(join(TMP_USER_DATA, 'cet6.db'))
   const session2 = await launchApp()
@@ -525,7 +577,22 @@ async function main() {
     const statsPath = join(TEXTURES_DIR, 'stats-radar.png')
     await captureCdpPng(cdp2, statsPath)
     layout.textures['stats-radar.png'] = readPngDimensions(statsPath)
-    console.log('[capture] 9. stats-radar.png', layout.textures['stats-radar.png'])
+    layout.pageHeights['stats-radar.png'] = await getPageHeight(page)
+    console.log('[capture] 12. stats-radar.png', layout.textures['stats-radar.png'])
+
+    // 定位包含「四科能力雷达」的卡片容器并透明抠图
+    const radarCard = page.locator('section, article, div').filter({ hasText: '四科能力雷达' }).filter({ has: page.locator('canvas') }).last()
+    if (await radarCard.count()) {
+      const radarCutoutPath = join(TEXTURES_DIR, 'radar-chart-cutout.png')
+      const radarMetrics = await captureElementTransparent(cdp2, page, radarCard, radarCutoutPath)
+      layout.textures['radar-chart-cutout.png'] = readPngDimensions(radarCutoutPath)
+      layout.elements['radar-chart-card'] = {
+        ...radarMetrics,
+        parentTexture: 'stats-radar.png',
+        parentSize: layout.textures['stats-radar.png']
+      }
+      console.log('[capture] 13. radar-chart-cutout.png', layout.textures['radar-chart-cutout.png'], radarMetrics.px)
+    }
   } finally {
     await electronApp.close()
   }

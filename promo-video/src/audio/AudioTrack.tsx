@@ -1,6 +1,6 @@
 import React from 'react';
 import { Audio, Sequence, interpolate, staticFile } from 'remotion';
-import { TOTAL_FRAMES } from '../timeline';
+import { FPS, TOTAL_FRAMES } from '../timeline';
 import { BGM_ASSET, SFX_EVENTS } from './sfxTimeline';
 
 export interface AudioTrackProps {
@@ -12,8 +12,8 @@ export interface AudioTrackProps {
 }
 
 /**
- * 全片音频总轨组件：
- * - BGM：120 BPM Tech-House / Cinematic Pulse，音量包络 [0, 30, 1140, 1200] -> [0, 0.34, 0.34, 0]
+ * 全片音频总轨组件（支持 60fps）：
+ * - BGM：120 BPM Tech-House / Cinematic Pulse，音量包络 [0, FPS, TOTAL_FRAMES - 2*FPS, TOTAL_FRAMES] -> [0, 0.34, 0.34, 0]（1s 淡入，2s 淡出）
  * - SFX：始终挂载，基于 sfxTimeline.ts 声明式事件表与精确 durationInFrames 防拖音
  */
 export const AudioTrack: React.FC<AudioTrackProps> = ({ bgm = true }) => {
@@ -24,10 +24,15 @@ export const AudioTrack: React.FC<AudioTrackProps> = ({ bgm = true }) => {
           <Audio
             src={staticFile(BGM_ASSET)}
             volume={(f) =>
-              interpolate(f, [0, 30, 1140, TOTAL_FRAMES], [0, 0.34, 0.34, 0], {
-                extrapolateLeft: 'clamp',
-                extrapolateRight: 'clamp',
-              })
+              interpolate(
+                f,
+                [0, FPS, TOTAL_FRAMES - 2 * FPS, TOTAL_FRAMES],
+                [0, 0.34, 0.34, 0],
+                {
+                  extrapolateLeft: 'clamp',
+                  extrapolateRight: 'clamp',
+                },
+              )
             }
           />
         </Sequence>

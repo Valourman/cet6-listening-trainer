@@ -61,6 +61,19 @@ export const THEME = {
   semantic: SEMANTIC,
 } as const;
 
+/**
+ * 动效性格 Tokens（对齐 src/renderer/src/styles/index.css --ease-*）
+ */
+export const MOTION_TOKENS = {
+  easeStandard: [0.22, 0.61, 0.36, 1] as const,
+  easeSnappy: [0.23, 1, 0.32, 1] as const,
+  easeEmphasized: [0.16, 1, 0.3, 1] as const,
+  easeOvershoot: [0.34, 1.4, 0.44, 1] as const,
+  easeExit: [0.4, 0, 1, 1] as const,
+  subtitleSizeMain: 58,
+  subtitleSizeAux: 34,
+} as const;
+
 export type ThemeMode = 'editorial' | 'darkInk' | 'studio';
 
 export const getThemePalette = (mode: ThemeMode) => {

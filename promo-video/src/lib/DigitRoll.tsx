@@ -1,7 +1,8 @@
 // origin: template/src/aifl/DigitRoll.tsx（适配 Vox & Ink 主题）
 import React from 'react';
-import { interpolate, useCurrentFrame, Easing } from 'remotion';
+import { interpolate, Easing } from 'remotion';
 import { EDITORIAL, FONTS } from '../theme';
+import { useFrame30 } from '../timeline';
 
 const DIGITS = '0123456789';
 
@@ -25,7 +26,7 @@ export const DigitRoll: React.FC<{
   fontWeight = 600,
   color = EDITORIAL.accent,
 }) => {
-  const frame = useCurrentFrame();
+  const frame = useFrame30();
   const lineH = fontSize * 1.15;
 
   return (

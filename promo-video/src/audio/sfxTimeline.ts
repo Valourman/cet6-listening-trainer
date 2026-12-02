@@ -1,7 +1,8 @@
-import { SHOT_BY_ID } from '../timeline';
+import { FPS_SCALE, SHOT_BY_ID, beatF, f30 } from '../timeline';
 
 /**
  * SFX 资源名类型（对应 public/audio/sfx/<name>）
+ * 全部为电影级 Foley/拟音，严守 S1 准则（无 8-bit / 游戏合成音色）。
  */
 export type SfxAssetName =
   | 'whoosh-fast.mp3'
@@ -19,15 +20,15 @@ export type SfxAssetName =
 export interface SfxEvent {
   /** 唯一标识，便于调试与审计 */
   id: string;
-  /** 补偿音源峰值滞后与 Remotion AAC priming 延迟后的 Sequence 起始帧 */
+  /** 补偿音源峰值滞后与 Remotion AAC priming 延迟后的 Sequence 起始帧（60fps） */
   from: number;
-  /** 期望音频攻击峰落在画面上的目标帧（审计源） */
+  /** 期望音频攻击峰落在画面上的目标帧（60fps 审计源） */
   targetFrame: number;
-  /** Sequence 持续帧数（精确控制防拖音） */
+  /** Sequence 持续帧数（60fps，精确控制防拖音） */
   durationInFrames: number;
   /** public/audio/sfx/ 下的文件名 */
   src: SfxAssetName;
-  /** 乘法音量增益（BGM 铺底为 0.34，SFX 常规 0.22–0.60） */
+  /** 乘法音量增益（BGM 铺底为 0.34，SFX 常规 0.22–0.58） */
   volume: number;
   /** 对应的镜头动作说明 */
   note: string;
@@ -37,47 +38,47 @@ export interface SfxEvent {
 export const BGM_ASSET = 'audio/bgm-vox-ink.mp3';
 
 /**
- * Remotion 输出 AAC 编码 priming 延迟补偿（~1.3f @ 30fps，取整步前补偿 1f）
+ * Remotion 输出 AAC 编码 priming 延迟补偿（~1.3f @ 30fps -> 3f @ 60fps）
  */
-export const AUDIO_PRIMING_COMPENSATION_F = 1;
+export const AUDIO_PRIMING_COMPENSATION_F = Math.round(1.3 * FPS_SCALE);
 
 /**
- * 经 ffmpeg 解码后 5ms RMS 包络实测得到的各 SFX 攻击峰偏移（单位：frames @ 30fps）
+ * 经 ffmpeg 解码后 5ms RMS 包络实测得到的各 SFX 攻击峰偏移（已按 FPS_SCALE 换算为 60fps 帧数）
  * 来源：promo-video/public/audio/audio-metrics.json
  */
 export const SFX_PEAK_OFFSET_FRAMES: Record<SfxAssetName, number> = {
-  'whoosh-fast.mp3': 10.28,
-  'whoosh-big.mp3': 23.72,
-  'impact-deep.mp3': 3.91,
-  'riser-cine.mp3': 58.3,
-  'switch-studio.mp3': 0.61,
-  'page-flip.mp3': 3.51,
-  'shutter-click.mp3': 0.44,
-  'key-tap-a.mp3': 0.44,
-  'key-tap-b.mp3': 0.44,
-  'sparkle-shimmer.mp3': 12.12,
-  'counter-tick.mp3': 0.32,
+  'whoosh-fast.mp3': 10.28 * FPS_SCALE,
+  'whoosh-big.mp3': 23.72 * FPS_SCALE,
+  'impact-deep.mp3': 3.91 * FPS_SCALE,
+  'riser-cine.mp3': 58.3 * FPS_SCALE,
+  'switch-studio.mp3': 0.61 * FPS_SCALE,
+  'page-flip.mp3': 3.51 * FPS_SCALE,
+  'shutter-click.mp3': 0.44 * FPS_SCALE,
+  'key-tap-a.mp3': 0.44 * FPS_SCALE,
+  'key-tap-b.mp3': 0.44 * FPS_SCALE,
+  'sparkle-shimmer.mp3': 12.12 * FPS_SCALE,
+  'counter-tick.mp3': 0.32 * FPS_SCALE,
 };
 
 /**
- * 各 SFX 素材的建议 Sequence 截断帧数（略大于文件实际时长防尾部被硬切）
+ * 各 SFX 素材的建议 Sequence 截断帧数（60fps，略大于文件实际时长防尾部被硬切）
  */
 export const SFX_DURATION_FRAMES: Record<SfxAssetName, number> = {
-  'whoosh-fast.mp3': 26, // 0.80s = 24f
-  'whoosh-big.mp3': 50, // 1.60s = 48f
-  'impact-deep.mp3': 68, // 2.20s = 66f
-  'riser-cine.mp3': 62, // 2.00s = 60f
-  'switch-studio.mp3': 10, // 0.25s = 7.5f
-  'page-flip.mp3': 12, // 0.35s = 10.5f
-  'shutter-click.mp3': 10, // 0.25s = 7.5f
-  'key-tap-a.mp3': 6, // 0.12s = 3.6f
-  'key-tap-b.mp3': 6, // 0.12s = 3.6f
-  'sparkle-shimmer.mp3': 56, // 1.80s = 54f
-  'counter-tick.mp3': 5, // 0.10s = 3.0f
+  'whoosh-fast.mp3': f30(26), // 0.80s = 48f @ 60fps
+  'whoosh-big.mp3': f30(50), // 1.60s = 96f @ 60fps
+  'impact-deep.mp3': f30(68), // 2.20s = 132f @ 60fps
+  'riser-cine.mp3': f30(62), // 2.00s = 120f @ 60fps
+  'switch-studio.mp3': f30(10), // 0.25s = 15f @ 60fps
+  'page-flip.mp3': f30(12), // 0.35s = 21f @ 60fps
+  'shutter-click.mp3': f30(10), // 0.25s = 15f @ 60fps
+  'key-tap-a.mp3': f30(6), // 0.12s = 7.2f @ 60fps
+  'key-tap-b.mp3': f30(6), // 0.12s = 7.2f @ 60fps
+  'sparkle-shimmer.mp3': f30(56), // 1.80s = 108f @ 60fps
+  'counter-tick.mp3': f30(5), // 0.10s = 6f @ 60fps
 };
 
 /**
- * 按公式 `from = targetFrame - peakOffsetFrames - 1` 计算严格音画对齐的 Sequence 起点
+ * 按公式 `from = targetFrame - peakOffsetFrames - AUDIO_PRIMING_COMPENSATION_F` 计算严格音画对齐的 Sequence 起点
  */
 export const calcAlignedFrom = (targetFrame: number, src: SfxAssetName): number =>
   Math.max(
@@ -101,283 +102,308 @@ const makeEvent = (
   note,
 });
 
-// ---------------------------------------------------------------------------
-// S6 词卡发牌加速序列（f645–f705 共 6 张，间隔 16→14→12→10→8f，音量阶梯递减）
-// ---------------------------------------------------------------------------
-const S6_DEAL_OFFSETS = [
-  { offset: 15, volume: 0.42, card: 1 }, // f645
-  { offset: 31, volume: 0.38, card: 2 }, // f661 (+16f)
-  { offset: 45, volume: 0.34, card: 3 }, // f675 (+14f)
-  { offset: 57, volume: 0.30, card: 4 }, // f687 (+12f)
-  { offset: 67, volume: 0.26, card: 5 }, // f697 (+10f)
-  { offset: 75, volume: 0.22, card: 6 }, // f705 (+8f)
-] as const;
-
-// ---------------------------------------------------------------------------
-// S7 数字滚动机械计数器序列（f770–f805，接近 710 时频率加快、音量略微推高）
-// ---------------------------------------------------------------------------
-const S7_COUNTER_TICKS = [
-  { offset: 20, volume: 0.22 }, // f770
-  { offset: 26, volume: 0.24 }, // f776 (+6f)
-  { offset: 32, volume: 0.26 }, // f782 (+6f)
-  { offset: 37, volume: 0.28 }, // f787 (+5f)
-  { offset: 42, volume: 0.30 }, // f792 (+5f)
-  { offset: 47, volume: 0.33 }, // f797 (+5f)
-  { offset: 51, volume: 0.35 }, // f801 (+4f)
-  { offset: 55, volume: 0.38 }, // f805 (+4f)
-] as const;
-
-// ---------------------------------------------------------------------------
-// S8 Ctrl+K 真人节奏键盘打字序列（f930–f975，a/b 双样本交替 + 柔和起伏音量）
-// ---------------------------------------------------------------------------
-const S8_TYPING_KEYS: readonly { offset: number; volume: number; sample: 'key-tap-a.mp3' | 'key-tap-b.mp3' }[] = [
-  { offset: 30, volume: 0.34, sample: 'key-tap-a.mp3' }, // f930: '2'
-  { offset: 34, volume: 0.38, sample: 'key-tap-b.mp3' }, // f934: '0'
-  { offset: 39, volume: 0.33, sample: 'key-tap-a.mp3' }, // f939: '2'
-  { offset: 43, volume: 0.37, sample: 'key-tap-b.mp3' }, // f943: '5'
-  { offset: 49, volume: 0.31, sample: 'key-tap-a.mp3' }, // f949: ' ' (微停顿)
-  { offset: 54, volume: 0.39, sample: 'key-tap-b.mp3' }, // f954: 'c'
-  { offset: 58, volume: 0.35, sample: 'key-tap-a.mp3' }, // f958: 'e'
-  { offset: 63, volume: 0.40, sample: 'key-tap-b.mp3' }, // f963: 't'
-  { offset: 69, volume: 0.34, sample: 'key-tap-a.mp3' }, // f969: '6'
-  { offset: 74, volume: 0.37, sample: 'key-tap-b.mp3' }, // f974: 词条筛选就位
-];
-
 /**
- * 全片声效时间轴唯一事实源（全部基于 SHOT_BY_ID 相对偏移钉帧）
+ * 全片 SFX 声明式时间线（全部基于 SHOT_BY_ID.xxx.from + f30(offset) 或 beatF(n) 相对钉帧，适配 60fps）
+ * 严格遵循 S1–S4 声音设计规则：
+ * - 3 处大 Slam（B20/f600 Drop #1 / B54/f1620 Drop #2 / B72/f2160 Finale）与 BGM 重拍一一对应
+ * - 连发段落使用双样本交替（key-tap-a / key-tap-b）或音量阶梯递减防机枪感
  */
 export const SFX_EVENTS: readonly SfxEvent[] = [
-  // === S1 (0–120f): 开场品牌构造 ===
+  // =========================================================================
+  // S1_PainHook (B0–B8 / f0–240 @ 60fps)：黄金3秒痛点钩子 → 静默 → 撕裂反转
+  // =========================================================================
+  makeEvent('s1-pain-1', beatF(0), 'shutter-click.mp3', 0.36, 'S1 痛点卡1切入'),
+  makeEvent('s1-pain-2', beatF(1), 'shutter-click.mp3', 0.38, 'S1 痛点卡2速剪'),
+  makeEvent('s1-pain-3', beatF(2), 'shutter-click.mp3', 0.4, 'S1 痛点卡3速剪'),
   makeEvent(
-    's1-brand-whoosh',
-    SHOT_BY_ID.S1_BrandIntro.from + 18,
+    's1-glitch-tear',
+    SHOT_BY_ID.S1_PainHook.from + f30(51),
     'whoosh-fast.mp3',
-    0.32,
-    'S1 开场品牌字标「声墨四六级」丝滑浮现扫风',
+    0.42,
+    'S1 静默后噪点撕裂起势',
   ),
   makeEvent(
-    's1-brand-shimmer',
-    SHOT_BY_ID.S1_BrandIntro.from + 60,
+    's1-reveal-snap',
+    SHOT_BY_ID.S1_PainHook.from + f30(75),
+    'switch-studio.mp3',
+    0.48,
+    'S1 撕裂反转切出「纯本地·零广告·全开源」',
+  ),
+  makeEvent(
+    's1-reveal-shimmer',
+    SHOT_BY_ID.S1_PainHook.from + f30(78),
     'sparkle-shimmer.mp3',
     0.26,
-    'S1 品牌印章落定后星芒微光扫过',
-  ),
-  makeEvent(
-    's1-to-s2-whoosh',
-    SHOT_BY_ID.S1_BrandIntro.from + 114,
-    'whoosh-fast.mp3',
-    0.38,
-    'S1→S2 转场推镜进入 Editorial 真题库',
+    'S1 反转暖纸定格余韵光效',
   ),
 
-  // === S2 (120–240f): Editorial 真题库 ===
+  // =========================================================================
+  // S2_LibraryHero (B8–B16 / f240–480 @ 60fps)：86套历年真题库 · 纸墨单卡聚光
+  // =========================================================================
   makeEvent(
-    's2-library-flip',
-    SHOT_BY_ID.S2_LibraryHero.from + 10,
+    's2-enter-flip',
+    SHOT_BY_ID.S2_LibraryHero.from,
     'page-flip.mp3',
     0.38,
-    'S2 真题库纸墨版式展开翻页拟音',
+    'S2 转场进入 86 套真题库',
   ),
   makeEvent(
-    's2-hero-lift',
-    SHOT_BY_ID.S2_LibraryHero.from + 30,
+    's2-hero-orbit',
+    SHOT_BY_ID.S2_LibraryHero.from + f30(40),
     'whoosh-big.mp3',
-    0.46,
-    'S2 f150 Hero 真题主卡从列表升起悬浮',
-  ),
-  makeEvent(
-    's2-hero-glint',
-    SHOT_BY_ID.S2_LibraryHero.from + 50,
-    'sparkle-shimmer.mp3',
-    0.3,
-    'S2 Hero 卡片高光光束横扫',
-  ),
-  makeEvent(
-    's2-hero-reseat',
-    SHOT_BY_ID.S2_LibraryHero.from + 90,
-    'page-flip.mp3',
     0.42,
-    'S2 f210 Hero 真题卡片轻柔落回槽位',
+    'S2 斜侧34度推进 · 真题主卡弹起悬浮',
+  ),
+  makeEvent(
+    's2-outline-beam',
+    SHOT_BY_ID.S2_LibraryHero.from + f30(62),
+    'sparkle-shimmer.mp3',
+    0.26,
+    'S2 主卡轮廓光束扫一圈',
   ),
 
-  // === S3 (240–390f): 冲击#1「进卷关灯」===
+  // =========================================================================
+  // S3_StudioDrop1 (B16–B28 / f480–840 @ 60fps)：Drop #1 进卷关灯 · 琥珀暗室声波
+  // =========================================================================
   makeEvent(
-    's3-enter-whoosh',
-    SHOT_BY_ID.S3_StudioLightsOff.from + 5,
+    's3-pre-sweep',
+    SHOT_BY_ID.S3_StudioDrop1.from,
     'whoosh-fast.mp3',
-    0.4,
-    'S2→S3 镜头推入选中听力真题',
+    0.34,
+    'S3 暖纸卷面蓄势切入',
   ),
   makeEvent(
-    's3-lights-off-switch',
-    SHOT_BY_ID.S3_StudioLightsOff.from + 56,
+    's3-drop1-switch',
+    beatF(20),
     'switch-studio.mp3',
     0.58,
-    'S3「进卷关灯」前一瞬真实物理录音棚拨动开关咔哒声',
+    'S3 Slam #1：15度斜扫关灯切换 Studio 暗场',
   ),
   makeEvent(
-    's3-impact-lights-off',
-    SHOT_BY_ID.S3_StudioLightsOff.from + 60,
+    's3-drop1-impact',
+    beatF(20),
     'impact-deep.mp3',
-    0.56,
-    'S3 f300 冲击#1「进卷关灯」虹膜切暗场 + Drop 亚低音重击',
+    0.52,
+    'S3 Slam #1：Drop #1 全鼓爆发与64条声纹唤醒',
   ),
   makeEvent(
-    's3-waveform-shimmer',
-    SHOT_BY_ID.S3_StudioLightsOff.from + 78,
+    's3-amber-glow',
+    SHOT_BY_ID.S3_StudioDrop1.from + f30(85),
     'sparkle-shimmer.mp3',
-    0.28,
-    'S3 Studio 暗场声波律动与琥珀波形点亮',
+    0.24,
+    'S3 琥珀暗室声波律动余韵',
   ),
 
-  // === S4 (390–510f): 双栏阅读对开 ===
+  // =========================================================================
+  // S4_ReadingSplit (B28–B37 / f840–1110 @ 60fps)：79套双栏精读 · 原文常驻与证据发牌
+  // =========================================================================
   makeEvent(
-    's4-reading-flip',
-    SHOT_BY_ID.S4_ReadingSplit.from + 4,
-    'page-flip.mp3',
-    0.4,
-    'S4 双栏真题阅读界面对开翻页',
-  ),
-  makeEvent(
-    's4-dict-popup-click',
-    SHOT_BY_ID.S4_ReadingSplit.from + 45,
-    'shutter-click.mp3',
-    0.48,
-    'S4 f435 查词浮窗弹出与原文证据锚点点选',
-  ),
-  makeEvent(
-    's4-to-s5-whoosh',
-    SHOT_BY_ID.S4_ReadingSplit.from + 114,
-    'whoosh-fast.mp3',
-    0.38,
-    'S4→S5 镜头横扫进入写作翻译桌面',
-  ),
-
-  // === S5 (510–630f): 写译桌面俯扫 + AI 批改卡片 ===
-  makeEvent(
-    's5-desk-sweep',
-    SHOT_BY_ID.S5_WritingAI.from + 8,
+    's4-split-dock',
+    SHOT_BY_ID.S4_ReadingSplit.from,
     'whoosh-big.mp3',
-    0.42,
-    'S5 写译桌面俯角宏观横扫运镜',
+    0.36,
+    'S4 双栏阅读页向左驻留推镜',
   ),
+  makeEvent('s4-pill-1', beatF(30), 'page-flip.mp3', 0.38, 'S4 证据药丸 #1 落定'),
+  makeEvent('s4-pill-2', beatF(32), 'page-flip.mp3', 0.33, 'S4 证据药丸 #2 落定（音量递减）'),
+  makeEvent('s4-pill-3', beatF(34), 'page-flip.mp3', 0.28, 'S4 证据药丸 #3 落定（音量递减）'),
+
+  // =========================================================================
+  // S5_WritingAI (B37–B46 / f1110–1380 @ 60fps)：140套写译 · 扫码传图与AI流式批改
+  // =========================================================================
   makeEvent(
-    's5-ai-card-flyin',
-    SHOT_BY_ID.S5_WritingAI.from + 45,
+    's5-enter-whoosh',
+    SHOT_BY_ID.S5_WritingAI.from,
     'whoosh-fast.mp3',
-    0.44,
-    'S5 f555 扫码 AI 批改诊断卡片飞入',
+    0.36,
+    'S5 写译实拍与扫码传图切入',
   ),
   makeEvent(
-    's5-ai-score-stamp',
-    SHOT_BY_ID.S5_WritingAI.from + 62,
+    's5-qr-scan',
+    SHOT_BY_ID.S5_WritingAI.from + f30(20),
     'shutter-click.mp3',
     0.45,
-    'S5 AI 批改墨迹批注与评分定章确认',
+    'S5 扫码传图识别确认',
+  ),
+  makeEvent('s5-ai-row-1', beatF(40), 'key-tap-a.mp3', 0.28, 'S5 批注证据行1汇入转绿'),
+  makeEvent('s5-ai-row-2', beatF(40) + f30(10), 'key-tap-b.mp3', 0.26, 'S5 批注证据行2汇入转绿'),
+  makeEvent('s5-ai-row-3', beatF(40) + f30(20), 'key-tap-a.mp3', 0.24, 'S5 批注证据行3汇入转绿'),
+  makeEvent('s5-ai-row-4', beatF(40) + f30(30), 'key-tap-b.mp3', 0.22, 'S5 批注证据行4汇入转绿'),
+  makeEvent(
+    's5-complete-pulse',
+    SHOT_BY_ID.S5_WritingAI.from + f30(100),
+    'sparkle-shimmer.mp3',
+    0.28,
+    'S5 AI批改面板完成脉冲',
   ),
 
-  // === S6 (630–750f): 词卡发牌硬加速 (f645–f705) ===
-  ...S6_DEAL_OFFSETS.map((item) =>
-    makeEvent(
-      `s6-vocab-card-${item.card}`,
-      SHOT_BY_ID.S6_VocabDeck.from + item.offset,
-      'page-flip.mp3',
-      item.volume,
-      `S6 词卡发牌第 ${item.card}/6 张加速飞入落定（音量阶梯 ${item.volume}）`,
-    ),
-  ),
+  // =========================================================================
+  // S6_VocabFlip (B46–B54 / f1380–1620 @ 60fps)：3.79万离线词典 · SM-2 3D翻卡 + Breakdown
+  // =========================================================================
   makeEvent(
-    's6-to-s7-whoosh',
-    SHOT_BY_ID.S6_VocabDeck.from + 90,
+    's6-enter-whoosh',
+    SHOT_BY_ID.S6_VocabFlip.from,
     'whoosh-fast.mp3',
+    0.34,
+    'S6 离线词典翻卡场景切入',
+  ),
+  makeEvent(
+    's6-flip-1',
+    SHOT_BY_ID.S6_VocabFlip.from + f30(18),
+    'page-flip.mp3',
+    0.42,
+    'S6 词卡1（3.79万）3D翻面',
+  ),
+  makeEvent(
+    's6-flip-2',
+    SHOT_BY_ID.S6_VocabFlip.from + f30(28),
+    'page-flip.mp3',
+    0.36,
+    'S6 词卡2（SM-2）3D翻面',
+  ),
+  makeEvent(
+    's6-flip-3',
+    SHOT_BY_ID.S6_VocabFlip.from + f30(38),
+    'page-flip.mp3',
+    0.3,
+    'S6 词卡3（0ms）3D翻面',
+  ),
+  makeEvent(
+    's6-breakdown-riser',
+    beatF(54),
+    'riser-cine.mp3',
     0.4,
-    'S6→S7 词卡收拢飞走切入全真模考暗场',
+    'S6 Breakdown 抽空蓄势Riser，峰值直击 Drop #2 (B54/f1620)',
   ),
 
-  // === S7 (750–900f): 710 分全真模考 · 冲击#2 ===
+  // =========================================================================
+  // S7_Mock710Drop2 (B54–B61 / f1620–1830 @ 60fps)：Drop #2 710分全真模考与四维雷达
+  // =========================================================================
   makeEvent(
-    's7-orbit-sweep',
-    SHOT_BY_ID.S7_Mock710Orbit.from + 12,
+    's7-drop2-impact',
+    beatF(54),
+    'impact-deep.mp3',
+    0.54,
+    'S7 Slam #2：710分全真模考重鼓回归',
+  ),
+  makeEvent(
+    's7-odo-1',
+    SHOT_BY_ID.S7_Mock710Drop2.from + f30(12),
+    'counter-tick.mp3',
+    0.24,
+    'S7 机械滚轮第1位滚动',
+  ),
+  makeEvent(
+    's7-odo-2',
+    SHOT_BY_ID.S7_Mock710Drop2.from + f30(22),
+    'counter-tick.mp3',
+    0.28,
+    'S7 机械滚轮第2位滚动',
+  ),
+  makeEvent(
+    's7-odo-3',
+    SHOT_BY_ID.S7_Mock710Drop2.from + f30(30),
+    'counter-tick.mp3',
+    0.34,
+    'S7 机械滚轮第3位逼近锁定',
+  ),
+  makeEvent(
+    's7-score-lock',
+    SHOT_BY_ID.S7_Mock710Drop2.from + f30(38),
+    'shutter-click.mp3',
+    0.48,
+    'S7 710分机械咔哒锁定',
+  ),
+  makeEvent(
+    's7-radar-expand',
+    SHOT_BY_ID.S7_Mock710Drop2.from + f30(60),
+    'whoosh-fast.mp3',
+    0.34,
+    'S7 左移让位展开四维能力雷达',
+  ),
+
+  // =========================================================================
+  // S8_CommandBrush (B61–B68 / f1830–2040 @ 60fps)：Ctrl+K 面板与 Alt+P 画笔
+  // =========================================================================
+  makeEvent(
+    's8-cmd-pop',
+    SHOT_BY_ID.S8_CommandBrush.from,
+    'whoosh-fast.mp3',
+    0.36,
+    'S8 Ctrl+K 命令面板过冲弹落',
+  ),
+  makeEvent(
+    's8-type-m',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(17),
+    'key-tap-a.mp3',
+    0.34,
+    'S8 键入 m',
+  ),
+  makeEvent(
+    's8-type-o',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(23),
+    'key-tap-b.mp3',
+    0.32,
+    'S8 键入 o',
+  ),
+  makeEvent(
+    's8-type-c',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(29),
+    'key-tap-a.mp3',
+    0.34,
+    'S8 键入 c',
+  ),
+  makeEvent(
+    's8-type-k',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(35),
+    'key-tap-b.mp3',
+    0.36,
+    'S8 键入 k',
+  ),
+  makeEvent(
+    's8-brush-toggle',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(55),
+    'switch-studio.mp3',
+    0.42,
+    'S8 切入 Alt+P 荧光画笔模式',
+  ),
+  makeEvent(
+    's8-brush-stroke',
+    SHOT_BY_ID.S8_CommandBrush.from + f30(70),
+    'whoosh-fast.mp3',
+    0.28,
+    'S8 荧光画笔划出高亮批注轨迹',
+  ),
+
+  // =========================================================================
+  // S9_KeynoteFinale (B68–B80 / f2040–2400 @ 60fps)：发布会合影 & 3.0s 品牌呼吸定格
+  // =========================================================================
+  makeEvent(
+    's9-assemble-whoosh',
+    SHOT_BY_ID.S9_KeynoteFinale.from,
     'whoosh-big.mp3',
     0.44,
-    'S7 暗金属四维得分环绕推镜',
-  ),
-  ...S7_COUNTER_TICKS.map((tick, idx) =>
-    makeEvent(
-      `s7-counter-tick-${idx + 1}`,
-      SHOT_BY_ID.S7_Mock710Orbit.from + tick.offset,
-      'counter-tick.mp3',
-      tick.volume,
-      `S7 710 分疾速滚动精密机械计数器第 ${idx + 1} 响`,
-    ),
+    'S9 八大功能元素四方飞入围拢',
   ),
   makeEvent(
-    's7-impact-710',
-    SHOT_BY_ID.S7_Mock710Orbit.from + 60,
+    's9-finale-riser',
+    beatF(72),
+    'riser-cine.mp3',
+    0.44,
+    'S9 Riser 铺垫直击终极品牌定格 (B72/f2160)',
+  ),
+  makeEvent(
+    's9-finale-impact',
+    beatF(72),
     'impact-deep.mp3',
     0.58,
-    'S7 f810 冲击#2「710 分冲击」定格重击',
+    'S9 Slam #3：终极品牌定格（全片SFX峰值）',
   ),
   makeEvent(
-    's7-lock-710-click',
-    SHOT_BY_ID.S7_Mock710Orbit.from + 61,
-    'shutter-click.mp3',
-    0.46,
-    'S7 f810 710 分数卡定格瞬态金属锁止咬合',
-  ),
-
-  // === S8 (900–1020f): Ctrl+K 命令面板真人节奏打字 ===
-  makeEvent(
-    's8-enter-whoosh',
-    SHOT_BY_ID.S8_CommandFlow.from + 6,
-    'whoosh-fast.mp3',
-    0.38,
-    'S7→S8 切入 Dark Ink 全局指令流',
-  ),
-  makeEvent(
-    's8-cmdk-open',
-    SHOT_BY_ID.S8_CommandFlow.from + 16,
-    'switch-studio.mp3',
-    0.38,
-    'S8 按下 Ctrl+K / Cmd+K 唤出全局命令面板',
-  ),
-  ...S8_TYPING_KEYS.map((k, idx) =>
-    makeEvent(
-      `s8-typing-${idx + 1}`,
-      SHOT_BY_ID.S8_CommandFlow.from + k.offset,
-      k.sample,
-      k.volume,
-      `S8 命令面板真人节奏键盘第 ${idx + 1} 次敲击（双样本防机枪感）`,
-    ),
-  ),
-  makeEvent(
-    's8-cmdk-confirm',
-    SHOT_BY_ID.S8_CommandFlow.from + 86,
-    'shutter-click.mp3',
-    0.52,
-    'S8 命令面板回车选定直达确认',
-  ),
-
-  // === S9 (1020–1200f): 冲击#3「发布会合影定格」===
-  makeEvent(
-    's9-riser-buildup',
-    SHOT_BY_ID.S9_KeynoteFinale.from + 58,
-    'riser-cine.mp3',
-    0.48,
-    'S9 f1020→f1080 指数上升铺垫，蓄力推向发布会合影定格',
-  ),
-  makeEvent(
-    's9-impact-finale',
-    SHOT_BY_ID.S9_KeynoteFinale.from + 60,
-    'impact-deep.mp3',
-    0.6,
-    'S9 f1080 冲击#3「发布会合影定格」全片最高声压峰值重击',
-  ),
-  makeEvent(
-    's9-amber-sparkle',
-    SHOT_BY_ID.S9_KeynoteFinale.from + 76,
+    's9-finale-shimmer',
+    beatF(72) + f30(18),
     'sparkle-shimmer.mp3',
-    0.36,
-    'S9 定格后琥珀星芒高频和声点亮，随后柔和收尾至 f1200',
+    0.34,
+    'S9 舞台光与确定性金尘余韵',
   ),
-] as const;
+];

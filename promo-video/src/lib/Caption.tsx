@@ -1,6 +1,6 @@
 // origin: template/src/aifl/Caption.tsx（适配 Vox & Ink 双语/信息条字幕）
 import React from 'react';
-import { interpolate, useCurrentFrame } from 'remotion';
+import { interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 import { DARK_INK, EDITORIAL, FONTS, STUDIO } from '../theme';
 
 export type CaptionMode = 'light' | 'dark' | 'studio';
@@ -24,16 +24,18 @@ export const Caption: React.FC<{
   bottom = 64,
   subtext,
   mode = 'light',
-  fontSize = 22,
+  fontSize = 34,
   accentColor,
   textColor,
 }) => {
   const frame = useCurrentFrame();
-  const inT = interpolate(frame, [0, 8], [0, 1], {
+  const { fps } = useVideoConfig();
+  const fade = Math.max(8, Math.round((8 * fps) / 30));
+  const inT = interpolate(frame, [0, fade], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
-  const outT = interpolate(frame, [Math.max(8, duration - 8), duration], [1, 0], {
+  const outT = interpolate(frame, [Math.max(fade, duration - fade), duration], [1, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });

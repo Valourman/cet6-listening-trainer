@@ -2,439 +2,537 @@ import React from 'react';
 import {
   AbsoluteFill,
   Easing,
+  Img,
   interpolate,
-  spring,
-  useCurrentFrame,
-  useVideoConfig,
+  staticFile,
 } from 'remotion';
+import { Caption } from '../lib/Caption';
 import { PageCam } from '../lib/PageCam';
-import { EDITORIAL, FONTS, SEMANTIC, STUDIO } from '../theme';
+import { EDITORIAL, FONTS, MOTION_TOKENS, SEMANTIC } from '../theme';
+import { f30, getShotById, useFrame30 } from '../timeline';
 
-const HANDWRITING_LINES = [
-  {
-    path: 'M 24 44 C 46 32, 62 50, 86 42 C 110 34, 128 48, 156 40 C 184 32, 210 47, 238 41 C 266 35, 294 49, 326 42 C 354 36, 386 48, 424 41 C 454 35, 488 46, 524 42',
-    transcript: 'With the rapid advancement of digital technology,',
-    upgradeFrom: 'rapid advancement',
-    upgradeTo: 'unprecedented proliferation',
-    len: 540,
-    scanStart: 54,
-    scanEnd: 66,
-  },
-  {
-    path: 'M 24 106 C 50 96, 78 112, 108 103 C 142 93, 174 111, 212 104 C 248 97, 282 110, 318 102 C 356 94, 398 110, 442 104 C 476 99, 510 109, 542 103',
-    transcript: 'artificial intelligence has profoundly reshaped',
-    upgradeFrom: 'profoundly reshaped',
-    upgradeTo: 'fundamentally revolutionized',
-    len: 560,
-    scanStart: 63,
-    scanEnd: 75,
-  },
-  {
-    path: 'M 24 168 C 56 158, 88 174, 124 166 C 158 158, 194 173, 232 165 C 272 157, 314 172, 356 164 C 392 157, 428 171, 466 165',
-    transcript: 'modern higher education and workplace efficiency.',
-    upgradeFrom: 'workplace efficiency',
-    upgradeTo: 'institutional productivity',
-    len: 480,
-    scanStart: 72,
-    scanEnd: 84,
-  },
-] as const;
+export const S5_DEFAULTS = {
+  summaryText: '140 套写作与翻译 · 手机扫码传图，AI 逐句批改',
+  row1: '审题立意与段落衔接 · 结构完整',
+  meta1: '结构 · 92%',
+  row2: '高级句式替换建议 · 3 处倒装与非谓语',
+  meta2: '句式 · +3 处',
+  row3: '四六级核心词汇升级 · 精准学术表达',
+  meta3: '词汇 · 6 处',
+  row4: '中式英语纠偏与逐句润色 · 预估 128 / 150',
+  meta4: '润色 · 完成',
+  captionText: '140 套写译 · 手机扫码传图 AI 逐句批改',
+  accentColor: EDITORIAL.accent,
+  duration: getShotById('S5_WritingAI').duration,
+};
 
-/**
- * S5: 作文批改 · 手写扫码 AI 精批（local 0–120f）
- * PageCam 2.5D 桌面俯扫聚焦写作翻译工作区，local f35–65 右侧沿物理弹性曲线飞入
- * 「手写答题纸扫码秒拍 → 逐字母忠实转录 + 卷面书写诊断」出版级 UI 卡片，f95–120 静帧稳态。
- */
-export const S5_WritingAI: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
+export type S5WritingAIProps = Partial<typeof S5_DEFAULTS>;
 
-  // f35–65 独立手写批改卡片沿弹性曲线从右侧飞入
-  const cardSpring = spring({
-    frame: Math.max(0, frame - 35),
-    fps,
-    config: { damping: 15, stiffness: 135, mass: 0.88 },
-  });
-  const cardX = interpolate(cardSpring, [0, 1], [760, 0]);
-  const cardOpacity = interpolate(frame, [35, 46], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+const CLAMP = { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' } as const;
+const STREAM_EASE = Easing.bezier(0.2, 0.75, 0.25, 1);
 
-  // 激光扫描线位置（f52–86 从手写纸顶部扫到底部，随后优雅隐去）
-  const scanProgress = interpolate(frame, [52, 86], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.28, 0.1, 0.25, 1),
-  });
-  const scanLineY = interpolate(scanProgress, [0, 1], [10, 198]);
-  const scanGlowOpacity = interpolate(frame, [50, 56, 84, 92], [0, 1, 1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
+// 节拍锚点：摘要 cue 18，落定后 hold >=12f，首行 cue 42，间隔 11->10->9 收紧
+const ROW_CUES = [42, 53, 63, 72] as const;
 
-  // 卷面评分徽标弹出 (f82–95)
-  const scoreBadge = spring({
-    frame: Math.max(0, frame - 82),
-    fps,
-    config: { damping: 14, stiffness: 180, mass: 0.7 },
-  });
-
-  // 底部主字幕
-  const capIn = interpolate(frame, [8, 20], [0, 1], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
-  });
-  const capOut = interpolate(frame, [108, 120], [1, 0], {
-    extrapolateLeft: 'clamp',
-    extrapolateRight: 'clamp',
+const StatusIcon: React.FC<{ progress: number }> = ({ progress }) => {
+  const ringOpacity = interpolate(progress, [0, 0.45, 0.75], [0.36, 1, 0], CLAMP);
+  const checkOpacity = interpolate(progress, [0.62, 1], [0, 1], CLAMP);
+  const checkScale = interpolate(progress, [0.62, 1], [0.72, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
   });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: EDITORIAL.canvas }}>
-      <PageCam
-        src="textures/writing-translation.png"
-        pageW={1440}
-        pageH={900}
-        backgroundColor={EDITORIAL.canvas}
-        keys={[
-          { frame: 0, cx: 700, cy: 445, zoom: 1.34, rotX: 2.5, rotY: -3.2, persp: 1600 },
-          { frame: 36, cx: 825, cy: 478, zoom: 1.50, rotX: 3.6, rotY: -4.8, persp: 1500 },
-          { frame: 95, cx: 805, cy: 472, zoom: 1.48, rotX: 2.0, rotY: -2.6, persp: 1550 },
-          { frame: 120, cx: 805, cy: 472, zoom: 1.48, rotX: 2.0, rotY: -2.6, persp: 1550 },
-        ]}
-      >
-        {/* 对「拍照/粘贴手写卷」按钮给一抹普鲁士蓝微光指示（精准套住按钮外缘） */}
-        <div
-          style={{
-            position: 'absolute',
-            left: 676,
-            top: 388,
-            width: 128,
-            height: 29,
-            borderRadius: 8,
-            border: `1.5px solid ${EDITORIAL.accent}`,
-            boxShadow: '0 0 14px rgba(29, 79, 122, 0.35)',
-            opacity: interpolate(frame, [18, 30, 50, 65], [0, 1, 1, 0.35], {
-              extrapolateLeft: 'clamp',
-              extrapolateRight: 'clamp',
-            }),
-            pointerEvents: 'none',
-          }}
-        />
-      </PageCam>
-
-      {/* 右侧飞入：出版级独立手写扫码 AI 精批卡片 */}
+    <div style={{ position: 'relative', width: 32, height: 32, flex: '0 0 auto' }}>
       <div
         style={{
           position: 'absolute',
-          right: 92,
-          top: 96,
-          width: 720,
-          borderRadius: 20,
-          backgroundColor: EDITORIAL.surface,
-          border: `1.5px solid ${EDITORIAL.line}`,
-          boxShadow:
-            '0 32px 84px rgba(15, 23, 42, 0.24), 0 6px 20px rgba(29, 79, 122, 0.12)',
-          overflow: 'hidden',
-          opacity: cardOpacity,
-          transform: `translateX(${cardX}px)`,
-          pointerEvents: 'none',
-        }}
-      >
-        {/* 顶部普鲁士蓝标题栏 */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '18px 26px',
-            background: 'linear-gradient(90deg, #163B5C 0%, #1D4F7A 100%)',
-            color: '#FDFBF7',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <span
-              style={{
-                width: 10,
-                height: 10,
-                borderRadius: '50%',
-                backgroundColor: STUDIO.accentLight,
-                boxShadow: '0 0 10px rgba(251, 191, 36, 0.9)',
-              }}
-            />
-            <span
-              style={{
-                fontFamily: FONTS.sans,
-                fontSize: 21,
-                fontWeight: 700,
-                letterSpacing: '0.03em',
-              }}
-            >
-              手写答题纸扫码秒拍 · AI 精批诊断
-            </span>
-          </div>
-          <span
-            style={{
-              fontFamily: FONTS.mono,
-              fontSize: 13,
-              letterSpacing: '0.1em',
-              padding: '4px 12px',
-              borderRadius: 999,
-              backgroundColor: 'rgba(255,255,255,0.14)',
-              color: '#E8F0F8',
-            }}
-          >
-            OCR · FIDELITY 99.4%
-          </span>
-        </div>
-
-        {/* 上半区：手写横格纸 + SVG 墨迹手写线 + 激光扫描识别 */}
-        <div
-          style={{
-            position: 'relative',
-            margin: '20px 24px 14px',
-            height: 204,
-            borderRadius: 12,
-            backgroundColor: '#FAF6EC',
-            border: `1px solid ${EDITORIAL.line}`,
-            overflow: 'hidden',
-          }}
-        >
-          {/* 答题纸横线与左页装订红线 */}
-          <div
-            style={{
-              position: 'absolute',
-              left: 38,
-              top: 0,
-              bottom: 0,
-              width: 1.5,
-              backgroundColor: 'rgba(179, 59, 46, 0.25)',
-            }}
-          />
-          {[60, 122, 184].map((yPos) => (
-            <div
-              key={yPos}
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: yPos,
-                height: 1,
-                backgroundColor: 'rgba(29, 79, 122, 0.14)',
-              }}
-            />
-          ))}
-
-          {/* SVG 模拟英文手写墨迹线条 */}
-          <svg
-            width="672"
-            height="204"
-            viewBox="0 0 672 204"
-            fill="none"
-            style={{ position: 'relative', zIndex: 1 }}
-          >
-            {HANDWRITING_LINES.map((line, i) => {
-              const scanned = interpolate(frame, [line.scanStart, line.scanEnd], [0, 1], {
-                extrapolateLeft: 'clamp',
-                extrapolateRight: 'clamp',
-              });
-              return (
-                <g key={i} transform="translate(32, 0)">
-                  {/* 原始蓝色手写墨迹 */}
-                  <path
-                    d={line.path}
-                    stroke="#243B55"
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                    opacity={0.78}
-                  />
-                  {/* 扫描线经过后点亮的普鲁士蓝识别轨迹 */}
-                  <path
-                    d={line.path}
-                    stroke="#1D4F7A"
-                    strokeWidth="3.2"
-                    strokeLinecap="round"
-                    strokeDasharray={line.len}
-                    strokeDashoffset={line.len * (1 - scanned)}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-
-          {/* 激光扫描光束 */}
-          {scanGlowOpacity > 0 ? (
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                top: scanLineY,
-                height: 3,
-                background:
-                  'linear-gradient(90deg, transparent 0%, #1D4F7A 18%, #F59E0B 50%, #1D4F7A 82%, transparent 100%)',
-                boxShadow:
-                  '0 -14px 28px rgba(29, 79, 122, 0.25), 0 0 18px rgba(245, 158, 11, 0.72)',
-                opacity: scanGlowOpacity,
-                zIndex: 2,
-              }}
-            />
-          ) : null}
-        </div>
-
-        {/* 下半区：逐字母忠实转录 + 高分替换词联动 + 估算评分 */}
-        <div style={{ padding: '4px 24px 22px' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 10,
-            }}
-          >
-            <span
-              style={{
-                fontFamily: FONTS.sans,
-                fontSize: 15,
-                fontWeight: 700,
-                color: EDITORIAL.accent,
-                letterSpacing: '0.06em',
-              }}
-            >
-              逐字母忠实转录 · 提分词库联动
-            </span>
-            <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '4px 12px',
-                borderRadius: 999,
-                backgroundColor: SEMANTIC.successSoft,
-                border: '1px solid rgba(30, 111, 78, 0.28)',
-                opacity: scoreBadge,
-                transform: `scale(${0.9 + scoreBadge * 0.1})`,
-              }}
-            >
-              <span
-                style={{
-                  fontFamily: FONTS.sans,
-                  fontSize: 13,
-                  fontWeight: 700,
-                  color: SEMANTIC.success,
-                }}
-              >
-                卷面诊断 · 估算 12.5 / 15 分
-              </span>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-            {HANDWRITING_LINES.map((line, i) => {
-              const reveal = interpolate(frame, [line.scanStart + 2, line.scanEnd + 4], [0, 1], {
-                extrapolateLeft: 'clamp',
-                extrapolateRight: 'clamp',
-                easing: Easing.bezier(0.22, 1, 0.36, 1),
-              });
-              return (
-                <div
-                  key={i}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '9px 14px',
-                    borderRadius: 10,
-                    backgroundColor: EDITORIAL.sunken,
-                    border: `1px solid ${EDITORIAL.line}`,
-                    opacity: reveal,
-                    transform: `translateY(${(1 - reveal) * 8}px)`,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontFamily: FONTS.serif,
-                      fontSize: 16,
-                      color: EDITORIAL.ink,
-                    }}
-                  >
-                    {line.transcript}
-                  </span>
-                  <span
-                    style={{
-                      flexShrink: 0,
-                      fontFamily: FONTS.mono,
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      padding: '3px 9px',
-                      borderRadius: 6,
-                      backgroundColor: EDITORIAL.accentSoft,
-                      color: EDITORIAL.accent,
-                    }}
-                  >
-                    → {line.upgradeTo}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* 底部高对比渐变 Scrim + 主/副字幕 */}
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: 270,
-          background:
-            'linear-gradient(to top, rgba(248, 245, 238, 0.98) 0%, rgba(248, 245, 238, 0.90) 56%, rgba(248, 245, 238, 0) 100%)',
-          pointerEvents: 'none',
+          inset: 2,
+          borderRadius: 99,
+          border: `2.5px solid ${EDITORIAL.line}`,
+          borderTopColor: EDITORIAL.accent,
+          opacity: ringOpacity,
+          transform: `rotate(${progress * 110}deg)`,
         }}
       />
       <div
         style={{
           position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 44,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: 10,
-          opacity: capIn * capOut,
-          transform: `translateY(${(1 - capIn) * 14}px)`,
-          pointerEvents: 'none',
+          inset: 1,
+          borderRadius: 99,
+          background: SEMANTIC.success,
+          opacity: checkOpacity,
+          transform: `scale(${checkScale})`,
+          display: 'grid',
+          placeItems: 'center',
+          boxShadow: '0 4px 12px rgba(30, 111, 78, 0.22)',
         }}
       >
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none">
+          <path
+            d="M3.4 8.3 6.6 11l6-6"
+            stroke="#FDFBF7"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+};
+
+const EvidenceRow: React.FC<{
+  cue: number;
+  title: string;
+  meta: string;
+  index: number;
+  frame: number;
+  accentColor: string;
+}> = ({ cue, title, meta, index, frame, accentColor }) => {
+  const body = interpolate(frame, [cue, cue + 12], [0, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
+  });
+  // 状态图标比行体晚 3f 启动，形成主次拖拽层级
+  const status = interpolate(frame, [cue + 3, cue + 11], [0, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
+  });
+  const done = status > 0.78;
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        top: index * 78,
+        height: 66,
+        borderRadius: 14,
+        border: `1.5px solid ${done ? 'rgba(30, 111, 78, 0.28)' : EDITORIAL.line}`,
+        background: done ? 'rgba(230, 244, 237, 0.42)' : EDITORIAL.surface,
+        display: 'flex',
+        alignItems: 'center',
+        padding: '0 22px',
+        gap: 16,
+        opacity: body,
+        transform: `translateY(${18 * (1 - body)}px)`,
+        filter: `blur(${6 * (1 - body)}px)`,
+        boxShadow: '0 4px 16px rgba(31, 28, 24, 0.04)',
+      }}
+    >
+      <StatusIcon progress={status} />
+      <div
+        style={{
+          fontFamily: FONTS.sans,
+          fontSize: 25,
+          fontWeight: 600,
+          color: EDITORIAL.ink,
+          letterSpacing: '-0.01em',
+          flex: 1,
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {title}
+      </div>
+      <div
+        style={{
+          fontFamily: FONTS.mono,
+          fontSize: 20,
+          fontWeight: 600,
+          color: done ? SEMANTIC.success : accentColor,
+          fontVariantNumeric: 'tabular-nums',
+          padding: '4px 12px',
+          borderRadius: 8,
+          background: done ? SEMANTIC.successSoft : EDITORIAL.accentSoft,
+        }}
+      >
+        {meta}
+      </div>
+    </div>
+  );
+};
+
+// 确定性扫码传图矢量示意矩阵（非敏感示范二维码）
+const QR_SIZE = 7;
+const QR_MATRIX: readonly number[][] = Array.from({ length: QR_SIZE }, (_, r) =>
+  Array.from({ length: QR_SIZE }, (__, c) => {
+    const isCorner =
+      (r < 3 && c < 3) || (r < 3 && c >= QR_SIZE - 3) || (r >= QR_SIZE - 3 && c < 3);
+    if (isCorner) {
+      const lr = r >= QR_SIZE - 3 ? r - (QR_SIZE - 3) : r;
+      const lc = c >= QR_SIZE - 3 ? c - (QR_SIZE - 3) : c;
+      return lr === 1 && lc === 1 ? 1 : lr === 0 || lr === 2 || lc === 0 || lc === 2 ? 1 : 0;
+    }
+    return ((r * 7 + c * 11 + 3) % 5) < 3 ? 1 : 0;
+  }),
+);
+
+export const S5_WritingAI: React.FC<S5WritingAIProps> = (props) => {
+  const cfg = { ...S5_DEFAULTS, ...props };
+  const frame = useFrame30();
+
+  const panelIn = interpolate(frame, [0, 16], [0, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
+  });
+  const summary = interpolate(frame, [18, 30], [0, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
+  });
+
+  // 末行 72+11=83f 完成后，89-99f 做一次面板级完成脉冲，随后 99-135f 真静止
+  const pulse = interpolate(frame, [89, 94, 99], [0.25, 0.65, 0.25], CLAMP);
+  const complete = interpolate(frame, [89, 99], [0, 1], {
+    ...CLAMP,
+    easing: STREAM_EASE,
+  });
+
+  const rows = [
+    [cfg.row1, cfg.meta1],
+    [cfg.row2, cfg.meta2],
+    [cfg.row3, cfg.meta3],
+    [cfg.row4, cfg.meta4],
+  ] as const;
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: EDITORIAL.canvas, overflow: 'hidden' }}>
+      {/* 真实写译页面底纹 + 微退运镜 */}
+      <PageCam
+        src="textures/writing-translation.png"
+        pageW={1920}
+        pageH={1080}
+        backgroundColor={EDITORIAL.canvas}
+        blur={2}
+        saturate={0.88}
+        keys={[
+          { frame: 0, cx: 960, cy: 560, zoom: 1.04 },
+          { frame: 99, cx: 960, cy: 560, zoom: 1.0 },
+        ]}
+      />
+      {/* 暖纸高可读遮罩 */}
+      <AbsoluteFill
+        style={{
+          background:
+            'radial-gradient(circle at 50% 45%, rgba(248,245,238,0.72) 10%, rgba(248,245,238,0.90) 88%)',
+        }}
+      />
+
+      {/* 主 AI 批改响应面板 */}
+      <div
+        style={{
+          position: 'absolute',
+          left: 240,
+          top: 86,
+          width: 1440,
+          height: 786,
+          borderRadius: 24,
+          overflow: 'hidden',
+          background: EDITORIAL.surface,
+          border: `2px solid rgba(30, 111, 78, ${pulse})`,
+          boxShadow:
+            '0 32px 84px rgba(31, 28, 24, 0.14), 0 4px 16px rgba(31, 28, 24, 0.06)',
+          opacity: panelIn,
+          transform: `translateY(${12 * (1 - panelIn)}px) scale(${0.985 + 0.015 * panelIn})`,
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {/* 顶栏 */}
         <div
           style={{
-            fontFamily: FONTS.sans,
-            fontSize: 60,
-            fontWeight: 700,
-            color: EDITORIAL.ink,
-            letterSpacing: '0.04em',
-            lineHeight: 1.15,
+            height: 74,
+            display: 'flex',
+            alignItems: 'center',
+            padding: '0 34px',
+            borderBottom: `1.5px solid ${EDITORIAL.line}`,
+            background: EDITORIAL.sunken,
           }}
         >
-          140 套写译真题，手写扫码 AI 精批
+          <div
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 9,
+              background: cfg.accentColor,
+              color: '#FDFBF7',
+              display: 'grid',
+              placeItems: 'center',
+              fontFamily: FONTS.serif,
+              fontWeight: 700,
+              fontSize: 20,
+            }}
+          >
+            墨
+          </div>
+          <div
+            style={{
+              marginLeft: 14,
+              fontFamily: FONTS.sans,
+              fontSize: 24,
+              fontWeight: 700,
+              color: EDITORIAL.ink,
+            }}
+          >
+            写译智能批改工作台
+          </div>
+          <div
+            style={{
+              marginLeft: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              fontFamily: FONTS.mono,
+              fontSize: 18,
+              color: EDITORIAL.ink2,
+            }}
+          >
+            <span
+              style={{
+                width: 9,
+                height: 9,
+                borderRadius: 99,
+                background: complete > 0.5 ? SEMANTIC.success : cfg.accentColor,
+              }}
+            />
+            140 SETS · AI CRITIQUE
+          </div>
         </div>
-        <div
-          style={{
-            fontFamily: FONTS.sans,
-            fontSize: 36,
-            fontWeight: 500,
-            color: EDITORIAL.accent,
-            letterSpacing: '0.08em',
-          }}
-        >
-          逐字母忠实转录 · 提分词库联动
+
+        {/* 主体双栏：左批改结论与证据流 + 右扫码传图卡 */}
+        <div style={{ flex: 1, display: 'flex', padding: '28px 36px', gap: 32 }}>
+          {/* 左侧流式批改主体 */}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+            {/* 摘要句先到 */}
+            <div
+              style={{
+                padding: '18px 24px',
+                borderRadius: 16,
+                background: EDITORIAL.accentSoft,
+                border: `1.5px solid rgba(29, 79, 122, ${0.18 + pulse * 0.35})`,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  opacity: summary,
+                  transform: `translateY(${8 * (1 - summary)}px)`,
+                  clipPath: `inset(0 ${100 * (1 - summary)}% 0 0)`,
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: FONTS.mono,
+                    fontSize: 16,
+                    letterSpacing: '0.12em',
+                    color: cfg.accentColor,
+                    fontWeight: 700,
+                    marginBottom: 6,
+                  }}
+                >
+                  DIAGNOSIS SUMMARY · 总评摘要
+                </div>
+                <div
+                  style={{
+                    fontFamily: FONTS.sans,
+                    fontSize: 32,
+                    fontWeight: 700,
+                    color: EDITORIAL.ink,
+                    lineHeight: 1.3,
+                  }}
+                >
+                  {cfg.summaryText}
+                </div>
+              </div>
+            </div>
+
+            {/* 4 条批注证据行 */}
+            <div style={{ position: 'relative', height: 320, marginTop: 24 }}>
+              {rows.map(([title, meta], idx) => (
+                <EvidenceRow
+                  key={idx}
+                  cue={ROW_CUES[idx]}
+                  title={title}
+                  meta={meta}
+                  index={idx}
+                  frame={frame}
+                  accentColor={cfg.accentColor}
+                />
+              ))}
+            </div>
+
+            {/* 底部完成状态条 */}
+            <div
+              style={{
+                marginTop: 'auto',
+                paddingTop: 14,
+                borderTop: `1.5px solid ${EDITORIAL.line}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                opacity: complete,
+                transform: `translateY(${6 * (1 - complete)}px)`,
+              }}
+            >
+              <div
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 99,
+                  background: SEMANTIC.success,
+                  display: 'grid',
+                  placeItems: 'center',
+                }}
+              >
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                  <path
+                    d="M3.4 8.3 6.6 11l6-6"
+                    stroke="#FDFBF7"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+              <span
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: 22,
+                  fontWeight: 700,
+                  color: SEMANTIC.success,
+                }}
+              >
+                批改归档完成
+              </span>
+              <span
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: 20,
+                  color: EDITORIAL.ink2,
+                }}
+              >
+                4 项维度诊断已生成 · 支持一键导出复盘
+              </span>
+            </div>
+          </div>
+
+          {/* 右侧：手机扫码传图预览卡 */}
+          <div
+            style={{
+              width: 310,
+              borderRadius: 18,
+              background: EDITORIAL.sunken,
+              border: `1.5px solid ${EDITORIAL.line}`,
+              padding: 22,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+          >
+            <div style={{ textAlign: 'center' }}>
+              <div
+                style={{
+                  fontFamily: FONTS.mono,
+                  fontSize: 16,
+                  fontWeight: 700,
+                  letterSpacing: '0.1em',
+                  color: cfg.accentColor,
+                }}
+              >
+                LAN UPLOAD
+              </div>
+              <div
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: 26,
+                  fontWeight: 700,
+                  color: EDITORIAL.ink,
+                  marginTop: 6,
+                }}
+              >
+                手机扫码传图
+              </div>
+            </div>
+
+            {/* 矢量 QR 码 */}
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 16,
+                background: EDITORIAL.surface,
+                border: `1.5px solid ${EDITORIAL.line}`,
+                boxShadow: '0 8px 24px rgba(31, 28, 24, 0.06)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: `repeat(${QR_SIZE}, 22px)`,
+                  gap: 4,
+                }}
+              >
+                {QR_MATRIX.flatMap((row, r) =>
+                  row.map((cell, c) => (
+                    <div
+                      key={`${r}-${c}`}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: 4,
+                        background: cell ? EDITORIAL.ink : 'transparent',
+                      }}
+                    />
+                  )),
+                )}
+              </div>
+            </div>
+
+            {/* 实拍写译页微缩图 */}
+            <div
+              style={{
+                width: '100%',
+                height: 150,
+                borderRadius: 12,
+                overflow: 'hidden',
+                border: `1px solid ${EDITORIAL.line}`,
+                position: 'relative',
+              }}
+            >
+              <Img
+                src={staticFile('textures/writing-translation.png')}
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </div>
+
+            <div
+              style={{
+                fontFamily: FONTS.sans,
+                fontSize: 20,
+                fontWeight: 600,
+                color: EDITORIAL.ink2,
+                textAlign: 'center',
+              }}
+            >
+              手写作文拍照即传 · 本地 OCR
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* 底部高可读叙事字幕 */}
+      <Caption
+        text={cfg.captionText}
+        subtext="AI CRITIQUE"
+        mode="light"
+        fontSize={MOTION_TOKENS.subtitleSizeMain}
+        duration={cfg.duration - f30(10)}
+        bottom={36}
+        accentColor={cfg.accentColor}
+      />
     </AbsoluteFill>
   );
 };

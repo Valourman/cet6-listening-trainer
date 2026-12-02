@@ -5,14 +5,14 @@ import { z } from 'zod';
 import { AudioTrack } from './audio/AudioTrack';
 import { FlashCut } from './lib/FlashCut';
 import { ensureFontsLoaded } from './lib/loadFonts';
-import { S1_BrandIntro } from './scenes/S1_BrandIntro';
+import { S1_PainHook } from './scenes/S1_PainHook';
 import { S2_LibraryHero } from './scenes/S2_LibraryHero';
-import { S3_StudioLightsOff } from './scenes/S3_StudioLightsOff';
+import { S3_StudioDrop1 } from './scenes/S3_StudioDrop1';
 import { S4_ReadingSplit } from './scenes/S4_ReadingSplit';
 import { S5_WritingAI } from './scenes/S5_WritingAI';
-import { S6_VocabDeck } from './scenes/S6_VocabDeck';
-import { S7_Mock710Orbit } from './scenes/S7_Mock710Orbit';
-import { S8_CommandFlow } from './scenes/S8_CommandFlow';
+import { S6_VocabFlip } from './scenes/S6_VocabFlip';
+import { S7_Mock710Drop2 } from './scenes/S7_Mock710Drop2';
+import { S8_CommandBrush } from './scenes/S8_CommandBrush';
 import { S9_KeynoteFinale } from './scenes/S9_KeynoteFinale';
 import { EDITORIAL } from './theme';
 import { FLASH_CUTS, SHOTS, type ShotId } from './timeline';
@@ -23,23 +23,20 @@ export const VoxInkPromoSchema = z.object({
 
 export type VoxInkPromoProps = z.infer<typeof VoxInkPromoSchema>;
 
-const SCENE_COMPONENTS: Record<ShotId, React.FC> = {
-  S1_BrandIntro,
+const SCENE_COMPONENTS: Record<ShotId, React.FC<{ duration?: number }>> = {
+  S1_PainHook,
   S2_LibraryHero,
-  S3_StudioLightsOff,
+  S3_StudioDrop1,
   S4_ReadingSplit,
   S5_WritingAI,
-  S6_VocabDeck,
-  S7_Mock710Orbit,
-  S8_CommandFlow,
+  S6_VocabFlip,
+  S7_Mock710Drop2,
+  S8_CommandBrush,
   S9_KeynoteFinale,
 };
 
-// f295 处于 S3 内部开关拨动与虹膜关灯前夕，保留场景原生虹膜转场而不叠加 FlashCut
-const CUT_FLASHES = FLASH_CUTS.filter((fc) => fc.from !== 295);
-
 /**
- * 「声墨四六级 · Vox & Ink」40 秒全片总装主合成（1200f @ 30fps）
+ * 「声墨四六级 · Vox & Ink v0.2.0」40 秒全片总装主合成（1200f @ 30fps）
  */
 export const VoxInkPromo: React.FC<VoxInkPromoProps> = ({ bgm = true }) => {
   useEffect(() => {
@@ -48,7 +45,7 @@ export const VoxInkPromo: React.FC<VoxInkPromoProps> = ({ bgm = true }) => {
 
   return (
     <AbsoluteFill style={{ backgroundColor: EDITORIAL.canvas }}>
-      {/* 1. 九镜主画面序列（各场景已自带高对比字幕与 scrim，此处不重复叠加 CAPTIONS） */}
+      {/* 1. 九镜主画面序列（时间线唯一事实源 SHOTS） */}
       {SHOTS.map((shot) => {
         const SceneComponent = SCENE_COMPONENTS[shot.id];
         return (
@@ -58,13 +55,13 @@ export const VoxInkPromo: React.FC<VoxInkPromoProps> = ({ bgm = true }) => {
             durationInFrames={shot.duration}
             name={shot.id}
           >
-            <SceneComponent />
+            <SceneComponent duration={shot.duration} />
           </Sequence>
         );
       })}
 
-      {/* 2. 克制的跨镜头瞬态光晕（避开场景原生冲击点，不遮挡阅读） */}
-      {CUT_FLASHES.map((fc) => (
+      {/* 2. 克制的跨镜头瞬态光晕（严格避开原生斜扫/Drop冲击） */}
+      {FLASH_CUTS.map((fc) => (
         <Sequence
           key={`flash-${fc.from}`}
           from={fc.from}

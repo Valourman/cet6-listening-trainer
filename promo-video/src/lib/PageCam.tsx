@@ -1,6 +1,7 @@
 // origin: template/src/aifl/live/PageCam.tsx（适配 Vox & Ink 宣传片）
 import React from 'react';
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, Easing } from 'remotion';
+import { AbsoluteFill, Img, interpolate, staticFile, Easing } from 'remotion';
+import { useFrame30 } from '../timeline';
 
 export type CamKey = {
   frame: number;
@@ -52,7 +53,7 @@ export const PageCam: React.FC<{
   dof,
   frame: frameProp,
 }) => {
-  const ownFrame = useCurrentFrame();
+  const ownFrame = useFrame30();
   const frame = frameProp ?? ownFrame;
 
   let a = keys[0];
