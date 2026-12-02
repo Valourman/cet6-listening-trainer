@@ -1,5 +1,7 @@
 import { usePlayerStore, PLAYBACK_RATES } from '../../stores/player.store'
+import { useSettingsStore } from '../../stores/settings.store'
 import { playerEngine } from '../../lib/player-engine'
+import { getEffectiveShortcutLabel } from '../../lib/shortcuts'
 import { findNextStart, findPrevStart } from '../../lib/sentences'
 import { formatClock } from '../../lib/format'
 import {
@@ -50,8 +52,40 @@ export default function PlayerControls({
 }: PlayerControlsProps): React.JSX.Element {
   const playing = usePlayerStore((s) => s.playing)
   const rate = usePlayerStore((s) => s.rate)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
 
   const hasSentences = sentenceStarts.length > 0
+  const togglePlayLabel = getEffectiveShortcutLabel('player.togglePlay', customShortcuts, '')
+  const prevSentenceLabel = getEffectiveShortcutLabel('player.prevSentence', customShortcuts, '')
+  const nextSentenceLabel = getEffectiveShortcutLabel('player.nextSentence', customShortcuts, '')
+
+  const sentenceDisabledReason = disabled
+    ? '播放器当前不可用'
+    : !canSeek
+      ? '全真模考期间不可跳句'
+      : !hasSentences
+        ? '逐句时间轴尚未生成，无法跳句'
+        : undefined
+  const seekDisabledReason = disabled
+    ? '播放器当前不可用'
+    : !canSeek
+      ? '全真模考期间不可快进或快退'
+      : undefined
+  const playTitle = disabled
+    ? '播放器当前不可用'
+    : !canTogglePlay
+      ? '全真模考连播中，不可暂停'
+      : playing
+        ? togglePlayLabel
+          ? `暂停（${togglePlayLabel}）`
+          : '暂停'
+        : togglePlayLabel
+          ? `播放（${togglePlayLabel}）`
+          : '播放'
+  const prevTitle =
+    sentenceDisabledReason ?? (prevSentenceLabel ? `上一句（${prevSentenceLabel}）` : '上一句')
+  const nextTitle =
+    sentenceDisabledReason ?? (nextSentenceLabel ? `下一句（${nextSentenceLabel}）` : '下一句')
 
   const jumpSentence = (direction: -1 | 1): void => {
     if (!canSeek || disabled) return
@@ -69,12 +103,13 @@ export default function PlayerControls({
     <div
       className={cn(
         'flex flex-wrap items-center gap-3 transition-opacity duration-200',
-        disabled && 'pointer-events-none select-none opacity-40'
+        disabled && 'select-none opacity-55'
       )}
     >
       <div className="flex shrink-0 items-center gap-1">
         <IconButton
-          label="上一句（←）"
+          label={prevTitle}
+          title={prevTitle}
           variant="outline"
           disabled={!hasSentences || !canSeek || disabled}
           onClick={() => jumpSentence(-1)}
@@ -86,7 +121,7 @@ export default function PlayerControls({
           variant="outline"
           size="sm"
           aria-label="后退 5 秒"
-          title="后退 5 秒"
+          title={seekDisabledReason ?? '后退 5 秒'}
           disabled={!canSeek || disabled}
           onClick={() => {
             if (canSeek && !disabled) playerEngine.skipSeconds(-5)
@@ -103,12 +138,8 @@ export default function PlayerControls({
           onClick={() => {
             if (canTogglePlay && !disabled) playerEngine.togglePlay()
           }}
-          aria-label={
-            !canTogglePlay ? '全真模考连播中，不可暂停' : playing ? '暂停（空格）' : '播放（空格）'
-          }
-          title={
-            !canTogglePlay ? '全真模考连播中，不可暂停' : playing ? '暂停（空格）' : '播放（空格）'
-          }
+          aria-label={playTitle}
+          title={playTitle}
           className={cn(
             'mx-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-pill border transition-[transform,background-color,border-color,box-shadow] duration-[var(--dur-fast)]',
             !canTogglePlay || disabled
@@ -123,7 +154,7 @@ export default function PlayerControls({
           variant="outline"
           size="sm"
           aria-label="前进 5 秒"
-          title="前进 5 秒"
+          title={seekDisabledReason ?? '前进 5 秒'}
           disabled={!canSeek || disabled}
           onClick={() => {
             if (canSeek && !disabled) playerEngine.skipSeconds(5)
@@ -135,7 +166,8 @@ export default function PlayerControls({
         </Button>
 
         <IconButton
-          label="下一句（→）"
+          label={nextTitle}
+          title={nextTitle}
           variant="outline"
           disabled={!hasSentences || !canSeek || disabled}
           onClick={() => jumpSentence(1)}
@@ -170,7 +202,11 @@ export default function PlayerControls({
               <button
                 key={value}
                 type="button"
-                onClick={() => usePlayerStore.getState().setRate(value)}
+                disabled={disabled}
+                title={disabled ? '播放器当前不可用' : `切换 ${value.toFixed(1)}× 倍速`}
+                onClick={() => {
+                  if (!disabled) usePlayerStore.getState().setRate(value)
+                }}
                 aria-pressed={active}
                 className={cn(
                   'min-h-7 rounded-sm border px-2 font-mono text-caption tnum transition-[transform,color,background-color,border-color] duration-150 motion-safe:active:scale-95',

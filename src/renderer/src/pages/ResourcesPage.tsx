@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { cn } from '../lib/cn'
+import { isImeComposing } from '../lib/shortcuts'
 import { PageHeader } from '../components/layout'
 import {
   Badge,
@@ -305,7 +306,7 @@ export default function ResourcesPage(): React.JSX.Element {
   return (
     <div>
       <PageHeader
-        eyebrow="07 · RESOURCES"
+        eyebrow="09 · RESOURCES"
         title="学习资源导航"
         description="聚合 Bilibili、抖音、小红书、权威英语外刊与官网工具，点击卡片将调用系统默认浏览器打开"
         aside={`${RESOURCES.length} 个精选资源`}
@@ -316,7 +317,9 @@ export default function ResourcesPage(): React.JSX.Element {
         <Surface elevation="raised" padding="md" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-body font-semibold text-ink">跨平台一键搜课</span>
-            <span className="text-caption text-ink-3">输入考点或关键词，直达对应平台检索结果</span>
+            <span className="text-caption text-ink-3">
+              输入考点或关键词，按 Enter 默认在 Bilibili 检索或点击对应平台直达
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -326,6 +329,12 @@ export default function ResourcesPage(): React.JSX.Element {
               aria-label="输入想找的课程或技巧关键词"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) {
+                  e.preventDefault()
+                  window.open(searchLinks[0].url, '_blank', 'noopener,noreferrer')
+                }
+              }}
               placeholder="输入想找的课程或技巧，如：六级听力同义替换"
               leftIcon={<SearchIcon size="sm" />}
               containerClassName="min-w-60 flex-1"
@@ -408,7 +417,7 @@ export default function ResourcesPage(): React.JSX.Element {
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block flex-1 focus-visible:outline-none"
+                  className="block flex-1 rounded-ctl focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span

@@ -1,19 +1,22 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AiCacheStats, AiPublicConfig, UpdateStatus } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { setShortcutRecording } from '../../lib/shortcuts'
 import { resolveActiveTheme } from '../../lib/theme'
+import { prefersReducedMotion } from '../../lib/view-transition'
 import { useSettingsStore } from '../../stores/settings.store'
 import { Button, Dialog, InlineAlert, LockIcon, toast } from '../ui'
 import { cleanApiKey, inspectApiKey } from '../../../../shared/key-sanitizer'
 import { FontSettingsSection } from './FontSettingsSection'
 import { ThemeSettingsSection } from './ThemeSettingsSection'
+import { ShortcutsSettingsSection } from './ShortcutsSettingsSection'
 import { PreferencesSection } from './PreferencesSection'
 import { AiSettingsSection } from './AiSettingsSection'
 import { DataBackupSection, type DataBackupNotice } from './DataBackupSection'
 
-export type SettingsGroup = 'preferences' | 'appearance' | 'ai' | 'data'
+export type SettingsGroup = 'preferences' | 'appearance' | 'shortcuts' | 'ai' | 'data'
 
 export interface SettingsModalProps {
   isOpen: boolean
@@ -38,7 +41,8 @@ export default function SettingsModal({
     themeMode,
     preferredLightThemeId,
     preferredDarkThemeId,
-    customThemes
+    customThemes,
+    customShortcuts
   } = useSettingsStore(
     useShallow((s) => ({
       hideTranscript: s.hideTranscript,
@@ -46,9 +50,11 @@ export default function SettingsModal({
       themeMode: s.themeMode,
       preferredLightThemeId: s.preferredLightThemeId,
       preferredDarkThemeId: s.preferredDarkThemeId,
-      customThemes: s.customThemes
+      customThemes: s.customThemes,
+      customShortcuts: s.customShortcuts
     }))
   )
+  const customizedShortcutCount = Object.keys(customShortcuts).length
 
   const activeTheme = useMemo(
     () =>
@@ -71,6 +77,7 @@ export default function SettingsModal({
   const [visionModel, setVisionModel] = useState('')
   const [visionBaseUrl, setVisionBaseUrl] = useState('')
   const [visionApiKey, setVisionApiKey] = useState('')
+  const [showVisionKey, setShowVisionKey] = useState(false)
   const [isChangingVisionKey, setIsChangingVisionKey] = useState(false)
   const [showVisionAdvanced, setShowVisionAdvanced] = useState(false)
 
@@ -90,10 +97,14 @@ export default function SettingsModal({
   const [dataNotice, setDataNotice] = useState<DataBackupNotice | null>(null)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [activeGroup, setActiveGroup] = useState<SettingsGroup>(initialGroup)
+  const [isRecordingShortcut, setIsRecordingShortcut] = useState(false)
 
   const cleanTipTimerRef = useRef<number | null>(null)
   const saveSuccessTimerRef = useRef<number | null>(null)
   const discardBtnRef = useRef<HTMLButtonElement | null>(null)
+  const bodyContentRef = useRef<HTMLDivElement | null>(null)
+  const desktopTabRefs = useRef<Partial<Record<SettingsGroup, HTMLButtonElement | null>>>({})
+  const mobileTabRefs = useRef<Partial<Record<SettingsGroup, HTMLButtonElement | null>>>({})
 
   const isAiDirty = useMemo(() => {
     if (!config) return false
@@ -124,6 +135,21 @@ export default function SettingsModal({
   }, [isOpen, initialGroup])
 
   useEffect(() => {
+    if (!isOpen) return
+    const scrollEl = bodyContentRef.current?.parentElement
+    if (scrollEl) {
+      scrollEl.scrollTop = 0
+    }
+  }, [isOpen, activeGroup])
+
+  useEffect(() => {
+    if (!isOpen || activeGroup !== 'shortcuts') {
+      setIsRecordingShortcut(false)
+      setShortcutRecording(false)
+    }
+  }, [isOpen, activeGroup])
+
+  useEffect(() => {
     return () => {
       if (cleanTipTimerRef.current !== null) window.clearTimeout(cleanTipTimerRef.current)
       if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
@@ -146,6 +172,7 @@ export default function SettingsModal({
     setSaveError(null)
     setCleanTip(null)
     setShowKey(false)
+    setShowVisionKey(false)
     setConfirmDiscardOpen(false)
     // 保留需要重启应用的恢复提示横幅，清理其他已读的普通导出提示
     setDataNotice((prev) => (prev?.needsRelaunch ? prev : null))
@@ -193,6 +220,23 @@ export default function SettingsModal({
     }
   }
 
+  const handleCancelChangeKey = (): void => {
+    setIsChangingKey(false)
+    setApiKey('')
+    setShowKey(false)
+    setCleanTip(null)
+    if (cleanTipTimerRef.current !== null) {
+      window.clearTimeout(cleanTipTimerRef.current)
+      cleanTipTimerRef.current = null
+    }
+  }
+
+  const handleCancelChangeVisionKey = (): void => {
+    setIsChangingVisionKey(false)
+    setVisionApiKey('')
+    setShowVisionKey(false)
+  }
+
   const handleTest = async (): Promise<void> => {
     setTesting(true)
     setTestResult(null)
@@ -207,8 +251,15 @@ export default function SettingsModal({
         })
       )
       setTestResult(res)
+      if (res.ok) {
+        toast.success(res.message || '主模型连通性测试成功')
+      } else {
+        toast.error(res.message || '主模型连通性测试失败')
+      }
     } catch (e) {
-      setTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+      const msg = e instanceof Error ? e.message : String(e)
+      setTestResult({ ok: false, message: msg })
+      toast.error(`连通性测试失败：${msg}`)
     } finally {
       setTesting(false)
     }
@@ -231,8 +282,15 @@ export default function SettingsModal({
         })
       )
       setVisionTestResult(res)
+      if (res.ok) {
+        toast.success(res.message || '视觉模型连通性测试成功')
+      } else {
+        toast.error(res.message || '视觉模型连通性测试失败')
+      }
     } catch (e) {
-      setVisionTestResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+      const msg = e instanceof Error ? e.message : String(e)
+      setVisionTestResult({ ok: false, message: msg })
+      toast.error(`视觉模型测试失败：${msg}`)
     } finally {
       setTestingVision(false)
     }
@@ -264,10 +322,13 @@ export default function SettingsModal({
       setVisionBaseUrl(next.visionBaseUrl ?? '')
       setApiKey('')
       setVisionApiKey('')
+      setShowKey(false)
+      setShowVisionKey(false)
       setIsChangingKey(!next.hasKey)
       setIsChangingVisionKey(!next.hasVisionKey)
       setConfirmDiscardOpen(false)
       setSaveSuccess(true)
+      toast.success('AI 配置已保存')
       if (saveSuccessTimerRef.current !== null) window.clearTimeout(saveSuccessTimerRef.current)
       saveSuccessTimerRef.current = window.setTimeout(() => {
         setSaveSuccess(false)
@@ -275,7 +336,9 @@ export default function SettingsModal({
       }, 2000)
       return true
     } catch (e) {
-      setSaveError(`保存失败：${e instanceof Error ? e.message : String(e)}`)
+      const msg = `保存失败：${e instanceof Error ? e.message : String(e)}`
+      setSaveError(msg)
+      toast.error(msg)
       return false
     } finally {
       setSaving(false)
@@ -283,9 +346,16 @@ export default function SettingsModal({
   }
 
   const handleRequestClose = (): void => {
-    if (saving) return
+    if (saving || isRecordingShortcut) return
     if (isAiDirty) {
       setConfirmDiscardOpen(true)
+      const scrollEl = bodyContentRef.current?.parentElement
+      if (scrollEl && scrollEl.scrollTop > 0) {
+        scrollEl.scrollTo({
+          top: 0,
+          behavior: prefersReducedMotion() ? 'auto' : 'smooth'
+        })
+      }
       requestAnimationFrame(() => {
         discardBtnRef.current?.focus({ preventScroll: true })
       })
@@ -345,8 +415,14 @@ export default function SettingsModal({
           : activeTheme.shortName
     },
     {
-      id: 'ai' as const,
+      id: 'shortcuts' as const,
       index: '03',
+      label: '快捷键',
+      meta: customizedShortcutCount > 0 ? `已自定义 ${customizedShortcutCount} 项` : '默认方案'
+    },
+    {
+      id: 'ai' as const,
+      index: '04',
       label: 'AI 模型与密钥',
       meta:
         config?.hasKey && !isChangingKey
@@ -357,11 +433,36 @@ export default function SettingsModal({
     },
     {
       id: 'data' as const,
-      index: '04',
+      index: '05',
       label: '数据与备份',
       meta: dataNotice?.needsRelaunch ? '待重启生效' : '备份 · 恢复 · 导出'
     }
   ]
+
+  const handleTabKeyDown = (
+    e: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+    orientation: 'vertical' | 'horizontal'
+  ): void => {
+    const nextKey = orientation === 'vertical' ? 'ArrowDown' : 'ArrowRight'
+    const prevKey = orientation === 'vertical' ? 'ArrowUp' : 'ArrowLeft'
+    let nextIndex: number | null = null
+    if (e.key === nextKey) {
+      nextIndex = (index + 1) % groups.length
+    } else if (e.key === prevKey) {
+      nextIndex = (index - 1 + groups.length) % groups.length
+    } else if (e.key === 'Home') {
+      nextIndex = 0
+    } else if (e.key === 'End') {
+      nextIndex = groups.length - 1
+    }
+    if (nextIndex === null) return
+    e.preventDefault()
+    const targetGroup = groups[nextIndex].id
+    setActiveGroup(targetGroup)
+    const refMap = orientation === 'vertical' ? desktopTabRefs.current : mobileTabRefs.current
+    refMap[targetGroup]?.focus()
+  }
 
   return (
     <Dialog
@@ -428,45 +529,47 @@ export default function SettingsModal({
 
       {/* AI 配置未保存关闭拦截确认条 */}
       {confirmDiscardOpen && isAiDirty && (
-        <div className="-mx-6 border-b border-warn/35 bg-warn-soft/20 px-6 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p id={discardDescId} className="text-fine font-medium text-ink">
-              「AI 模型与密钥」中有未保存的更改，是否先保存再关闭？
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                ref={discardBtnRef}
-                size="xs"
-                variant="outline"
-                aria-describedby={discardDescId}
-                onClick={handleDiscardAndClose}
-              >
-                放弃更改并关闭
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => {
-                  setConfirmDiscardOpen(false)
-                  setActiveGroup('ai')
-                }}
-              >
-                返回编辑
-              </Button>
-              <Button
-                size="xs"
-                variant="primary"
-                loading={saving}
-                onClick={() => void handleSaveAndClose()}
-              >
-                保存并关闭
-              </Button>
+        <div className="sticky top-0 z-10 -mx-6 border-b border-warn/35 bg-surface shadow-sm">
+          <div className="bg-warn-soft/25 px-6 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p id={discardDescId} className="text-fine font-medium text-ink">
+                「AI 模型与密钥」中有未保存的更改，是否先保存再关闭？
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  ref={discardBtnRef}
+                  size="xs"
+                  variant="outline"
+                  aria-describedby={discardDescId}
+                  onClick={handleDiscardAndClose}
+                >
+                  放弃更改并关闭
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setConfirmDiscardOpen(false)
+                    setActiveGroup('ai')
+                  }}
+                >
+                  返回编辑
+                </Button>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  loading={saving}
+                  onClick={() => void handleSaveAndClose()}
+                >
+                  保存并关闭
+                </Button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      <div className="flex flex-col items-start sm:flex-row">
+      <div ref={bodyContentRef} className="flex flex-col items-start sm:flex-row">
         {/* 左侧真 Tab 导航栏（桌面宽屏吸顶固定） */}
         <div
           role="tablist"
@@ -475,16 +578,23 @@ export default function SettingsModal({
           className="hidden shrink-0 flex-col gap-4 border-r border-line py-5 pr-4 sm:sticky sm:top-0 sm:flex sm:w-44"
         >
           <div className="space-y-1">
-            {groups.map((group) => {
+            {groups.map((group, index) => {
               const selected = activeGroup === group.id
               const showAiDirtyBadge = group.id === 'ai' && isAiDirty
               return (
                 <button
                   key={group.id}
+                  ref={(el) => {
+                    desktopTabRefs.current[group.id] = el
+                  }}
+                  id={`settings-tab-${group.id}`}
                   type="button"
                   role="tab"
+                  tabIndex={selected ? 0 : -1}
                   aria-selected={selected}
+                  aria-controls={`settings-panel-${group.id}`}
                   onClick={() => setActiveGroup(group.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, index, 'vertical')}
                   className={cn(
                     'flex w-full flex-col items-start gap-0.5 rounded-ctl border px-3 py-2 text-left transition-colors',
                     selected
@@ -537,35 +647,50 @@ export default function SettingsModal({
           role="tablist"
           aria-label="设置分组切换"
         >
-          {groups.map((group) => (
-            <button
-              key={group.id}
-              type="button"
-              role="tab"
-              aria-selected={activeGroup === group.id}
-              onClick={() => setActiveGroup(group.id)}
-              className={cn(
-                'inline-flex min-h-7 items-center gap-1.5 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
-                activeGroup === group.id
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-line bg-surface-sunken text-ink-2'
-              )}
-            >
-              <span>
-                {group.index} {group.label}
-              </span>
-              {group.id === 'ai' && isAiDirty && (
-                <span
-                  aria-label="未保存"
-                  className="h-1.5 w-1.5 rounded-pill bg-warn"
-                />
-              )}
-            </button>
-          ))}
+          {groups.map((group, index) => {
+            const selected = activeGroup === group.id
+            return (
+              <button
+                key={group.id}
+                ref={(el) => {
+                  mobileTabRefs.current[group.id] = el
+                }}
+                id={`settings-mobile-tab-${group.id}`}
+                type="button"
+                role="tab"
+                tabIndex={selected ? 0 : -1}
+                aria-selected={selected}
+                aria-controls={`settings-panel-${group.id}`}
+                onClick={() => setActiveGroup(group.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, index, 'horizontal')}
+                className={cn(
+                  'inline-flex min-h-7 items-center gap-1.5 rounded-ctl border px-2.5 py-1 text-caption font-medium transition-colors',
+                  selected
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-line bg-surface-sunken text-ink-2'
+                )}
+              >
+                <span>
+                  {group.index} {group.label}
+                </span>
+                {group.id === 'ai' && isAiDirty && (
+                  <span
+                    aria-label="未保存"
+                    className="h-1.5 w-1.5 rounded-pill bg-warn"
+                  />
+                )}
+              </button>
+            )
+          })}
         </div>
 
         {/* 右侧表单内容区（仅渲染当前激活 Tab） */}
-        <div role="tabpanel" className="min-w-0 flex-1 space-y-5 py-5 sm:pl-5">
+        <div
+          id={`settings-panel-${activeGroup}`}
+          role="tabpanel"
+          aria-labelledby={`settings-tab-${activeGroup}`}
+          className="min-w-0 flex-1 space-y-5 py-5 sm:pl-5"
+        >
           {activeGroup === 'preferences' && (
             <PreferencesSection lockPreferences={lockPreferences} />
           )}
@@ -575,6 +700,10 @@ export default function SettingsModal({
               <ThemeSettingsSection isModalOpen={isOpen} />
               <FontSettingsSection />
             </section>
+          )}
+
+          {activeGroup === 'shortcuts' && (
+            <ShortcutsSettingsSection onRecordingChange={setIsRecordingShortcut} />
           )}
 
           {activeGroup === 'ai' && (
@@ -588,6 +717,7 @@ export default function SettingsModal({
               setShowKey={setShowKey}
               isChangingKey={isChangingKey}
               setIsChangingKey={setIsChangingKey}
+              onCancelChangeKey={handleCancelChangeKey}
               cleanTip={cleanTip}
               model={model}
               setModel={setModel}
@@ -599,8 +729,11 @@ export default function SettingsModal({
               setVisionBaseUrl={setVisionBaseUrl}
               visionApiKey={visionApiKey}
               setVisionApiKey={setVisionApiKey}
+              showVisionKey={showVisionKey}
+              setShowVisionKey={setShowVisionKey}
               isChangingVisionKey={isChangingVisionKey}
               setIsChangingVisionKey={setIsChangingVisionKey}
+              onCancelChangeVisionKey={handleCancelChangeVisionKey}
               showVisionAdvanced={showVisionAdvanced}
               setShowVisionAdvanced={setShowVisionAdvanced}
               testingVision={testingVision}

@@ -21,7 +21,7 @@ import {
   SparklesIcon,
   Surface
 } from '../ui'
-import LookupableText from '../vocab/LookupableText'
+import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 import { Segmented, type SegmentedOption } from './Segmented'
 import { WrongCardMetaEditor, formatWrongShortDate } from './WrongCardMetaEditor'
 
@@ -240,11 +240,12 @@ export function ReadingWrongItemCard({
             <p className="mt-1.5 text-fine leading-relaxed text-ink-3">{item.stemZh}</p>
           )}
 
-          {/* Section C：四选一（支持就地点击重做） */}
+          {/* Section C：四选一（支持就地点击重做，复盘态不阻断内部查词） */}
           {item.passageType === 'careful' && item.options.length > 0 && (
-            <ul className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <ul role="radiogroup" aria-label={`第 ${item.qNo} 题选项`} className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {item.options.map((o) => {
                 const label = o.label.toUpperCase()
+                const isPicked = tryPick === label
                 const isAnswer = revealed && label === item.answerLabel
                 const isPickedWrong = tryPick === label && label !== item.answerLabel
                 const isHistoricalWrong =
@@ -252,12 +253,28 @@ export function ReadingWrongItemCard({
                   tryPick === null &&
                   item.lastSelectedLabel === label &&
                   label !== item.answerLabel
+                const handleOptionClick = (): void => {
+                  if (revealed) return
+                  const selText = window.getSelection()?.toString().trim()
+                  if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
+                    return
+                  }
+                  handleTryPick(label)
+                }
                 return (
                   <li key={label}>
-                    <button
-                      type="button"
-                      disabled={revealed}
-                      onClick={() => handleTryPick(label)}
+                    <div
+                      role="radio"
+                      tabIndex={revealed ? -1 : 0}
+                      aria-checked={isPicked}
+                      aria-disabled={revealed || undefined}
+                      onClick={handleOptionClick}
+                      onKeyDown={(e) => {
+                        if (!revealed && (e.key === 'Enter' || e.key === ' ')) {
+                          e.preventDefault()
+                          handleTryPick(label)
+                        }
+                      }}
                       className={cn(
                         'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2 text-left transition-colors',
                         !revealed &&
@@ -283,10 +300,12 @@ export function ReadingWrongItemCard({
                       >
                         {isAnswer ? <CheckIcon size="xs" /> : label}
                       </span>
-                      <span className="min-w-0 flex-1 font-serif text-reading-option leading-[1.65]">
-                        {o.content}
-                      </span>
-                    </button>
+                      <LookupableText
+                        text={o.content}
+                        clickLookup
+                        className="min-w-0 flex-1 font-serif text-reading-option leading-[1.65]"
+                      />
+                    </div>
                   </li>
                 )
               })}

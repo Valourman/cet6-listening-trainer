@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { diffCalendarDays, formatLocalDate } from '@shared/date'
 import type { DrillComposeResult, DrillFilter, StatsOverview } from '@shared/types/domain'
 import type { WrongBookSummary } from '@shared/types/wrongbook'
+import { cn } from '../../lib/cn'
 import { call } from '../../lib/ipc'
 import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Button, Surface, toast } from '../ui'
@@ -185,7 +186,7 @@ export function TodayDashboardBar({
             <button
               type="button"
               onClick={onOpenGoalSettings}
-              className="rounded-pill border border-dashed border-line-strong px-2.5 py-0.5 text-caption text-ink-3 transition-colors hover:border-accent/50 hover:text-accent"
+              className="inline-flex min-h-6 items-center rounded-pill border border-dashed border-line-strong px-2.5 py-0.5 text-caption text-ink-3 transition-colors hover:border-accent/50 hover:text-accent"
             >
               + 设定考期倒计时
             </button>
@@ -195,7 +196,15 @@ export function TodayDashboardBar({
         {/* 今日专注目标 */}
         <div className="flex items-center gap-2 text-caption text-ink-2">
           <span className="text-ink-3">今日专注</span>
-          <div className="h-1.5 w-20 overflow-hidden rounded-pill bg-surface-sunken ring-1 ring-line">
+          <div
+            role="progressbar"
+            aria-label="今日专注进度"
+            aria-valuemin={0}
+            aria-valuenow={todayMinutes}
+            aria-valuemax={Math.max(1, dailyGoalMinutes)}
+            aria-valuetext={`${todayMinutes} / ${dailyGoalMinutes} 分钟`}
+            className="h-1.5 w-20 overflow-hidden rounded-pill bg-surface-sunken ring-1 ring-line"
+          >
             <div
               className="h-full rounded-pill bg-accent transition-[width] duration-200"
               style={{ width: `${goalPct}%` }}
@@ -215,7 +224,12 @@ export function TodayDashboardBar({
               className="inline-flex items-center gap-1.5 rounded-ctl border border-line bg-surface px-2.5 py-1 text-caption text-ink-2 transition-colors hover:border-accent/45 hover:text-accent"
             >
               <span>到期词汇</span>
-              <span className="tnum font-mono font-semibold text-ink">
+              <span
+                className={cn(
+                  'tnum font-mono font-semibold',
+                  wbSummary.vocabDueCount > 0 ? 'text-accent' : 'text-ink'
+                )}
+              >
                 {wbSummary.vocabDueCount}
               </span>
             </button>
@@ -225,7 +239,14 @@ export function TodayDashboardBar({
               className="inline-flex items-center gap-1.5 rounded-ctl border border-line bg-surface px-2.5 py-1 text-caption text-ink-2 transition-colors hover:border-accent/45 hover:text-accent"
             >
               <span>待清错题</span>
-              <span className="tnum font-mono font-semibold text-ink">{totalPendingWrong}</span>
+              <span
+                className={cn(
+                  'tnum font-mono font-semibold',
+                  totalPendingWrong > 0 ? 'text-warn' : 'text-ink'
+                )}
+              >
+                {totalPendingWrong}
+              </span>
             </button>
           </div>
         )}
@@ -233,7 +254,7 @@ export function TodayDashboardBar({
 
       {/* 智能推题 */}
       <Button
-        size="xs"
+        size="sm"
         variant="outline"
         loading={drilling}
         disabled={!hasPapers || drilling}

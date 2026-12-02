@@ -12,12 +12,27 @@ import type {
 import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { playerEngine } from '../lib/player-engine'
-import { runCircularThemeTransition, runViewTransition } from '../lib/view-transition'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import {
+  prefersReducedMotion,
+  runCircularThemeTransition,
+  runViewTransition
+} from '../lib/view-transition'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../lib/shortcuts'
 import { findNextStart, findPrevStart, toSentenceStarts } from '../lib/sentences'
 import { useMockRules } from '../lib/mock-rules'
+import { useAnnotationContext } from '../hooks/useAnnotationContext'
 import { usePlayerStore } from '../stores/player.store'
 import { useAttemptStore } from '../stores/attempt.store'
+import { useSettingsStore } from '../stores/settings.store'
 import Waveform from '../components/player/Waveform'
 import PlayerControls from '../components/player/PlayerControls'
 import LoopControls from '../components/player/LoopControls'
@@ -37,12 +52,17 @@ import {
   LockIcon,
   MoonIcon,
   Segmented,
-  Spinner,
   SunIcon,
   Surface,
   toast
 } from '../components/ui'
-import { AmbientMixerPopover, ContentContainer } from '../components/layout'
+import {
+  AmbientMixerPopover,
+  ContentContainer,
+  PageErrorState,
+  PageLoadingState
+} from '../components/layout'
+import { AnnotationPenButton } from '../components/annotation'
 import OptionVocabModal from '../components/vocab/OptionVocabModal'
 import AiOptionPreview from '../components/ai/AiOptionPreview'
 import ResultPage from './ResultPage'
@@ -96,6 +116,7 @@ export default function PlayerPage({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [result, setResult] = useState<AttemptResult | null>(null)
   const [confirmExitMockOpen, setConfirmExitMockOpen] = useState(false)
+  const [confirmExitPracticeOpen, setConfirmExitPracticeOpen] = useState(false)
 
   /** 选项扫描与听前辅助弹窗状态 */
   const [optionScan, setOptionScan] = useState<PaperOptionScanResult | null>(null)
@@ -107,6 +128,12 @@ export default function PlayerPage({
   const answers = useAttemptStore((s) => s.answers)
   const currentIndex = useAttemptStore((s) => s.currentIndex)
   const startedAt = useAttemptStore((s) => s.startedAt)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
+
+  const answeredCount = useMemo(
+    () => Object.values(answers).filter((r) => Boolean(r?.selectedLabel)).length,
+    [answers]
+  )
 
   /** 当前会话 id。放 ref 是为了让卸载清理读到最新值而不触发重渲染 */
   const attemptIdRef = useRef<number | null>(null)
@@ -114,6 +141,8 @@ export default function PlayerPage({
   const mountedRef = useRef(true)
   const paperIdRef = useRef(paperId)
   paperIdRef.current = paperId
+  const loadSeqRef = useRef(0)
+  const rightColRef = useRef<HTMLDivElement | null>(null)
   /** 全真模考每卷只自动启动一次，避免退出模考或 start 失败时陷入死循环 */
   const autoStartedMockRef = useRef(false)
 
@@ -139,8 +168,8 @@ export default function PlayerPage({
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [abandonIfNeeded])
 
-  useEffect(() => {
-    let cancelled = false
+  const loadPaperDetail = useCallback(() => {
+    const seq = ++loadSeqRef.current
     setState({ status: 'loading' })
     setAudioError(null)
     setIsAudioEnded(false)
@@ -155,6 +184,7 @@ export default function PlayerPage({
     setSubmitError(null)
     setStartError(null)
     setConfirmExitMockOpen(false)
+    setConfirmExitPracticeOpen(false)
     setNarrowTab(mode === 'mock' ? 'questions' : 'transcript')
     attemptIdRef.current = null
     submittedRef.current = false
@@ -164,20 +194,25 @@ export default function PlayerPage({
 
     call(() => window.api.paper.detail(paperId))
       .then((detail) => {
-        if (!cancelled) setState({ status: 'ready', detail })
+        if (mountedRef.current && seq === loadSeqRef.current) {
+          setState({ status: 'ready', detail })
+        }
       })
       .catch((error: unknown) => {
-        if (cancelled) return
+        if (!mountedRef.current || seq !== loadSeqRef.current) return
         setState({
           status: 'error',
           message: error instanceof Error ? error.message : String(error)
         })
       })
-
-    return () => {
-      cancelled = true
-    }
   }, [paperId, mode])
+
+  useEffect(() => {
+    loadPaperDetail()
+    return () => {
+      loadSeqRef.current += 1
+    }
+  }, [loadPaperDetail])
 
   const detail = state.status === 'ready' ? state.detail : null
 
@@ -215,6 +250,13 @@ export default function PlayerPage({
 
   const audioUrl = detail?.audio?.audioUrl ?? null
   const currentQuestion = questions[currentIndex] ?? null
+
+  useAnnotationContext(
+    answering && currentQuestion
+      ? `player:${paperId}:q:${currentQuestion.id}`
+      : `player:${paperId}:preview`,
+    20
+  )
 
   const loadOptionScan = useCallback(async () => {
     if (!rules.allowOptionAid) return
@@ -388,54 +430,63 @@ export default function PlayerPage({
     }
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isShortcutRecording()) return
       if (isImeComposing(event) || hasOpenModal()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      switch (event.key) {
-        case ' ':
-          event.preventDefault()
-          if (rules.canTogglePlay) {
-            playerEngine.togglePlay()
-          }
-          break
-        case 'ArrowLeft':
-          if (answering) break
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(event, 'player.togglePlay', custom)) {
+        event.preventDefault()
+        if (rules.canTogglePlay) {
+          playerEngine.togglePlay()
+        }
+        return
+      }
+      if (matchesShortcut(event, 'player.prevSentence', custom)) {
+        if (!answering) {
           event.preventDefault()
           if (rules.canSeek) {
             jumpSentence(-1)
           }
-          break
-        case 'ArrowRight':
-          if (answering) break
+        }
+        return
+      }
+      if (matchesShortcut(event, 'player.nextSentence', custom)) {
+        if (!answering) {
           event.preventDefault()
           if (rules.canSeek) {
             jumpSentence(1)
           }
-          break
-        case '[':
-          event.preventDefault()
-          if (rules.showLoopControls) {
-            const store = usePlayerStore.getState()
-            store.markA(Math.round(store.currentTimeMs))
+        }
+        return
+      }
+      if (matchesShortcut(event, 'player.markA', custom)) {
+        event.preventDefault()
+        if (rules.showLoopControls) {
+          const store = usePlayerStore.getState()
+          store.markA(Math.round(store.currentTimeMs))
+        }
+        return
+      }
+      if (matchesShortcut(event, 'player.markB', custom)) {
+        event.preventDefault()
+        if (rules.showLoopControls) {
+          const store = usePlayerStore.getState()
+          const ok = store.markB(Math.round(store.currentTimeMs))
+          if (!ok) {
+            toast.info('请先设 A 点，或使 B 点晚于 A 点至少 0.5 秒')
           }
-          break
-        case ']':
-          event.preventDefault()
-          if (rules.showLoopControls) {
-            const store = usePlayerStore.getState()
-            store.markB(Math.round(store.currentTimeMs))
-          }
-          break
-        case 'Escape':
-          if (hasOpenPopover()) break
+        }
+        return
+      }
+      if (matchesShortcut(event, 'player.clearLoop', custom)) {
+        if (!hasOpenPopover()) {
           event.preventDefault()
           if (rules.showLoopControls) {
             usePlayerStore.getState().clearLoop()
           }
-          break
-        default:
-          break
+        }
       }
     }
 
@@ -445,10 +496,17 @@ export default function PlayerPage({
 
   // 结果页绝不挂 Studio 暗场
   if (result) {
+    const resultLevel: 'CET4' | 'CET6' | undefined = detail
+      ? (detail.paper.level ?? '').toUpperCase() === 'CET4' ||
+        detail.paper.title.toUpperCase().includes('CET-4')
+        ? 'CET4'
+        : 'CET6'
+      : undefined
     return (
       <ResultPage
         result={result}
         questions={questions}
+        level={resultLevel}
         paperLabel={
           detail
             ? `${detail.paper.year}年${detail.paper.month}月 第${detail.paper.setNo}套`
@@ -472,28 +530,74 @@ export default function PlayerPage({
     )
   }
 
+  const togglePlayLabel = getEffectiveShortcutLabel('player.togglePlay', customShortcuts, '')
+  const prevSentenceLabel = getEffectiveShortcutLabel('player.prevSentence', customShortcuts, '')
+  const nextSentenceLabel = getEffectiveShortcutLabel('player.nextSentence', customShortcuts, '')
+  const prevQuestionLabel = isShortcutCustomized('answering.prevQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.prevQuestion', customShortcuts, '')
+    : '← / J'
+  const nextQuestionLabel = isShortcutCustomized('answering.nextQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.nextQuestion', customShortcuts, '')
+    : '→ / K'
+  const bothAnsweringDefault =
+    !isShortcutCustomized('answering.prevQuestion', customShortcuts) &&
+    !isShortcutCustomized('answering.nextQuestion', customShortcuts)
+  const markALabel = getEffectiveShortcutLabel('player.markA', customShortcuts, '')
+  const markBLabel = getEffectiveShortcutLabel('player.markB', customShortcuts, '')
+  const clearLoopLabel = getEffectiveShortcutLabel('player.clearLoop', customShortcuts, '')
+
   const shortcutHints = (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-caption text-ink-3">
       {rules.canTogglePlay ? (
-        <span className="flex items-center gap-1">
-          <Kbd>Space</Kbd> 播放/暂停
-        </span>
+        togglePlayLabel ? (
+          <span className="flex items-center gap-1">
+            <Kbd>{togglePlayLabel}</Kbd> 播放/暂停
+          </span>
+        ) : null
       ) : (
         <span className="flex items-center gap-1.5 text-ink-2">
           <LockIcon size="xs" />
           全真模考：全卷连播，不可暂停或快进
         </span>
       )}
-      <span className="flex items-center gap-1">
-        <Kbd>←</Kbd>
-        <Kbd>→</Kbd> {answering ? '切题' : rules.canSeek ? '跳句' : '切题'}
-      </span>
+      {!answering && rules.canSeek && (
+        <>
+          {prevSentenceLabel && nextSentenceLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{prevSentenceLabel}</Kbd>
+              <Kbd>{nextSentenceLabel}</Kbd> 跳句
+            </span>
+          ) : prevSentenceLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{prevSentenceLabel}</Kbd> 上一句
+            </span>
+          ) : nextSentenceLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{nextSentenceLabel}</Kbd> 下一句
+            </span>
+          ) : null}
+        </>
+      )}
       {answering && (
         <>
-          <span className="flex items-center gap-1">
-            <Kbd>J</Kbd>
-            <Kbd>K</Kbd> 切题
-          </span>
+          {bothAnsweringDefault ? (
+            <span className="flex items-center gap-1">
+              <Kbd>←/→</Kbd> 或 <Kbd>J/K</Kbd> 切题
+            </span>
+          ) : prevQuestionLabel && nextQuestionLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{prevQuestionLabel}</Kbd>
+              <Kbd>{nextQuestionLabel}</Kbd> 切题
+            </span>
+          ) : prevQuestionLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{prevQuestionLabel}</Kbd> 上一题
+            </span>
+          ) : nextQuestionLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{nextQuestionLabel}</Kbd> 下一题
+            </span>
+          ) : null}
           <span className="flex items-center gap-1">
             <Kbd>A</Kbd>–<Kbd>D</Kbd> 选项
           </span>
@@ -501,13 +605,25 @@ export default function PlayerPage({
       )}
       {rules.showLoopControls && (
         <>
-          <span className="flex items-center gap-1">
-            <Kbd>[</Kbd>
-            <Kbd>]</Kbd> A/B 点
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>Esc</Kbd> 清除
-          </span>
+          {markALabel && markBLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{markALabel}</Kbd>
+              <Kbd>{markBLabel}</Kbd> A/B 点
+            </span>
+          ) : markALabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{markALabel}</Kbd> 设 A 点
+            </span>
+          ) : markBLabel ? (
+            <span className="flex items-center gap-1">
+              <Kbd>{markBLabel}</Kbd> 设 B 点
+            </span>
+          ) : null}
+          {clearLoopLabel && (
+            <span className="flex items-center gap-1">
+              <Kbd>{clearLoopLabel}</Kbd> 清除
+            </span>
+          )}
         </>
       )}
     </div>
@@ -587,7 +703,7 @@ export default function PlayerPage({
       data-mode={rules.isMock ? 'mock' : 'practice'}
       className="vt-studio-stage flex h-full flex-col bg-canvas text-ink"
     >
-      <header className="app-drag-region app-titlebar-safe-end relative shrink-0 border-b border-line bg-surface">
+      <header className="app-drag-region app-titlebar-safe-end relative z-[40] shrink-0 border-b border-line bg-surface">
         <div className="flex h-14 items-center gap-3 px-6">
           <Button
             variant="ghost"
@@ -597,7 +713,11 @@ export default function PlayerPage({
               if (answering && rules.isMock) {
                 setConfirmExitMockOpen(true)
               } else if (answering) {
-                exitAnswering()
+                if (answeredCount >= 1) {
+                  setConfirmExitPracticeOpen(true)
+                } else {
+                  exitAnswering()
+                }
               } else {
                 onBack()
               }
@@ -612,7 +732,7 @@ export default function PlayerPage({
           <h1
             tabIndex={-1}
             style={state.status !== 'error' ? { viewTransitionName: 'vt-paper-title' } : undefined}
-            className="w-fit truncate text-title font-medium tracking-tight text-ink focus:outline-none"
+            className="w-fit min-w-0 shrink truncate text-title font-medium tracking-tight text-ink focus:outline-none"
           >
             {headerPaper
               ? `${headerPaper.year}.${String(headerPaper.month).padStart(2, '0')} · 第 ${headerPaper.setNo} 套`
@@ -624,7 +744,7 @@ export default function PlayerPage({
               <Badge tone="neutral" className="hidden shrink-0 font-mono sm:inline-flex">
                 {headerLevelLabel}
               </Badge>
-              <span className="hidden shrink-0 font-mono text-caption text-ink-3 tnum md:inline">
+              <span className="hidden shrink-0 font-mono text-caption text-ink-3 tnum min-[1160px]:inline">
                 {headerPaper.questionCount} 题
               </span>
             </>
@@ -654,12 +774,14 @@ export default function PlayerPage({
           )}
 
           <div className="app-no-drag ml-auto flex shrink-0 items-center gap-2">
+            <AnnotationPenButton compact />
             <AmbientMixerPopover compact />
 
             <Button
               variant="outline"
               size="sm"
               aria-pressed={surfaceMode === 'studio'}
+              aria-label={surfaceMode === 'studio' ? '切换为跟随应用主题' : '切换为 Studio 暗场'}
               leftIcon={surfaceMode === 'studio' ? <MoonIcon size="xs" /> : <SunIcon size="xs" />}
               onClick={(e) =>
                 runCircularThemeTransition({
@@ -670,9 +792,11 @@ export default function PlayerPage({
                 })
               }
               title="切换 Studio 暗场 / 跟随应用主题"
-              className="hidden sm:inline-flex"
+              className="px-2 min-[1160px]:px-3"
             >
-              {surfaceMode === 'studio' ? 'Studio 暗场' : '跟随主题'}
+              <span className="hidden min-[1160px]:inline">
+                {surfaceMode === 'studio' ? 'Studio 暗场' : '跟随主题'}
+              </span>
             </Button>
 
             {detail && questions.length > 0 && !answering && (
@@ -702,23 +826,16 @@ export default function PlayerPage({
       </header>
 
       <main className="min-h-0 flex-1 overflow-hidden px-6 py-4">
-        {state.status === 'loading' && (
-          <div className="flex h-64 items-center justify-center gap-2 text-body text-ink-3">
-            <Spinner />
-            正在载入试卷…
-          </div>
-        )}
+        {state.status === 'loading' && <PageLoadingState title="正在载入试卷…" />}
 
         {state.status === 'error' && (
-          <Surface elevation="raised" padding="md" className="mx-auto mt-10 max-w-lg border-bad/30 bg-bad-soft">
-            <h2 className="text-body font-semibold text-bad">试卷加载失败</h2>
-            <p className="selectable mt-2 break-words font-mono text-fine leading-relaxed text-bad/85">
-              {state.message}
-            </p>
-            <Button variant="subtle" size="sm" className="mt-4 bg-surface" onClick={onBack}>
-              返回列表
-            </Button>
-          </Surface>
+          <PageErrorState
+            title="试卷加载失败"
+            message={state.message}
+            onRetry={loadPaperDetail}
+            onBack={onBack}
+            backLabel="返回列表"
+          />
         )}
 
         {state.status === 'ready' && (
@@ -777,6 +894,7 @@ export default function PlayerPage({
               </div>
 
               <div
+                ref={rightColRef}
                 className={cn(
                   'min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain pr-0.5 @[1060px]/player:h-full @[1060px]/player:min-h-0',
                   narrowTab === 'questions'
@@ -791,6 +909,8 @@ export default function PlayerPage({
                       index={currentIndex}
                       total={questions.length}
                       record={answers[currentQuestion.id]}
+                      level={headerLevelLabel === 'CET-4' ? 'CET4' : 'CET6'}
+                      sectionCode={currentQuestionSection}
                       onSelect={(label: OptionLabel) =>
                         useAttemptStore.getState().select(currentQuestion.id, label)
                       }
@@ -814,7 +934,13 @@ export default function PlayerPage({
                       isAudioEnded={isAudioEnded}
                       forceOpenConfirm={autoConfirmSubmit}
                       onCloseConfirm={() => setAutoConfirmSubmit(false)}
-                      onJump={(index) => useAttemptStore.getState().goTo(index)}
+                      onJump={(index) => {
+                        useAttemptStore.getState().goTo(index)
+                        rightColRef.current?.scrollTo({
+                          top: 0,
+                          behavior: prefersReducedMotion() ? 'auto' : 'smooth'
+                        })
+                      }}
                       onSubmit={() => void submitAttempt()}
                     />
                   </div>
@@ -877,6 +1003,44 @@ export default function PlayerPage({
           </Dialog>
         </>
       )}
+      <Dialog
+        open={confirmExitPracticeOpen}
+        onClose={() => setConfirmExitPracticeOpen(false)}
+        size="sm"
+        title="确认退出当前答题？"
+        description="退出后将放弃本轮作答进度，不会保存成绩单。"
+        footer={
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setConfirmExitPracticeOpen(false)}
+              autoFocus
+            >
+              继续作答
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() => {
+                setConfirmExitPracticeOpen(false)
+                exitAnswering()
+              }}
+            >
+              确认退出
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          当前已作答{' '}
+          <span className="tnum font-mono font-semibold text-ink">
+            {answeredCount} / {questions.length}
+          </span>{' '}
+          题，退出后已选选项与耗时将清空。
+        </p>
+      </Dialog>
+
       <Dialog
         open={confirmExitMockOpen}
         onClose={() => setConfirmExitMockOpen(false)}

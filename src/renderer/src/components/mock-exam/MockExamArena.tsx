@@ -18,7 +18,10 @@ import type {
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
 import { setForegroundAudioActive } from '../../lib/audio-ducking'
+import { prefersReducedMotion } from '../../lib/view-transition'
+import { useAnnotationContext } from '../../hooks/useAnnotationContext'
 import { AmbientMixerPopover } from '../layout'
+import { AnnotationPenButton } from '../annotation'
 import ReadingExamPane from '../reading/ReadingExamPane'
 import HandwritingUploadModal from '../writing-translation/HandwritingUploadModal'
 import {
@@ -358,6 +361,10 @@ export default function MockExamArena({
   )
 
   const [card2Tab, setCard2Tab] = useState<Card2Tab>('A')
+  useAnnotationContext(
+    `mock:${payload.sessionId}:${stage}:${stage === 'reading_translation' ? card2Tab : 'main'}`,
+    30
+  )
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'to-listening' | 'to-card2' | 'submit' | 'exit' | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -606,39 +613,74 @@ export default function MockExamArena({
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
       {/* 顶部考场全局状态条 */}
-      <header className="app-drag-region app-titlebar-safe-end flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-4 py-2">
-        <div className="app-no-drag flex flex-wrap items-center gap-2.5">
+      <header className="app-drag-region app-titlebar-safe-end relative z-[40] flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3.5 py-1.5">
+        <div className="app-no-drag flex min-w-0 flex-1 items-center gap-2">
           <Button
             size="sm"
             variant="ghost"
             onClick={() => setConfirmAction('exit')}
+            className="shrink-0"
           >
             暂离考场
           </Button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-body font-semibold text-ink">{payload.title}</span>
-              <Badge tone={isStrict ? 'brand' : 'neutral'}>
-                {isStrict ? '严格考场模式' : '自由模式'}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h1 tabIndex={-1} className="truncate text-body font-semibold text-ink">
+                {payload.title}
+              </h1>
+              <Badge tone={isStrict ? 'brand' : 'neutral'} className="shrink-0">
+                {isStrict ? '严格模式' : '自由模式'}
               </Badge>
               {payload.sharedListeningAudio && (
-                <Badge tone="warn">听力同考期共用卷</Badge>
+                <Badge tone="warn" className="hidden shrink-0 xl:inline-flex">
+                  听力共用卷
+                </Badge>
               )}
             </div>
-            <div className="flex items-center gap-2 text-micro text-ink-3">
-              <span>
-                {stage === 'writing'
-                  ? '阶段 1/3 · 答题卡 1 正面（写作）'
-                  : stage === 'listening'
-                    ? '阶段 2/3 · 答题卡 1 背面（听力）'
-                    : '阶段 3/3 · 答题卡 2（阅读 + 翻译，卡1已锁）'}
-              </span>
-              {lastSavedAt && <span>· 断点已保存 {lastSavedAt}</span>}
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-micro text-ink-3">
+              <ol aria-label="模考阶段进度" className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'writing', num: '1', label: '写作' },
+                    { id: 'listening', num: '2', label: '听力' },
+                    { id: 'reading_translation', num: '3', label: '阅读+翻译' }
+                  ] as const
+                ).map((step, i) => {
+                  const stageOrder: Record<MockExamStage, number> = {
+                    writing: 0,
+                    listening: 1,
+                    reading_translation: 2,
+                    done: 3
+                  }
+                  const curIdx = stageOrder[stage]
+                  const isCurrent = step.id === stage
+                  const isDone = curIdx > i
+                  return (
+                    <li key={step.id} className="flex items-center gap-1">
+                      {i > 0 && <span aria-hidden="true" className="text-ink-4">→</span>}
+                      <span
+                        aria-current={isCurrent ? 'step' : undefined}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-xs px-1 py-0.25 whitespace-nowrap',
+                          isCurrent && 'bg-accent-soft font-semibold text-accent',
+                          isDone && 'text-ok',
+                          !isCurrent && !isDone && 'text-ink-3'
+                        )}
+                      >
+                        <span className="tnum font-mono">{step.num}</span>
+                        <span>{step.label}</span>
+                      </span>
+                    </li>
+                  )
+                })}
+              </ol>
+              {lastSavedAt && <span className="whitespace-nowrap">· 已保存 {lastSavedAt}</span>}
             </div>
           </div>
         </div>
 
-        <div className="app-no-drag flex flex-wrap items-center gap-2">
+        <div className="app-no-drag flex shrink-0 flex-wrap items-center gap-1.5">
+          <AnnotationPenButton compact />
           <AmbientMixerPopover compact />
 
           <MockExamTimer
@@ -737,13 +779,37 @@ export default function MockExamArena({
                     {payload.level === 'CET4' ? '120–180 词' : '150–200 词'}
                   </Badge>
                 </div>
-                <p className="text-body leading-relaxed text-ink">{payload.writing.directions}</p>
+                <p className="selectable text-body leading-relaxed text-ink">
+                  {payload.writing.directions}
+                </p>
                 {payload.writing.openingSentence && (
                   <div className="rounded-ctl border border-accent/30 bg-accent-soft/45 p-3">
-                    <span className="text-caption font-semibold text-accent">
-                      指定给定首句（须原样照抄）：
-                    </span>
-                    <p className="mt-1 font-mono text-fine text-ink">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-caption font-semibold text-accent">
+                        指定给定首句（须原样照抄）：
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="subtle"
+                        onClick={() => {
+                          const opening = payload.writing.openingSentence?.trim()
+                          if (!opening) return
+                          const cur = writingText.trimStart()
+                          if (cur.startsWith(opening)) {
+                            toast.info('作文开头已包含指定首句')
+                            return
+                          }
+                          setWritingText((prev) => {
+                            const trimmed = prev.trimStart()
+                            return trimmed ? `${opening} ${trimmed}` : `${opening} `
+                          })
+                          toast.success('已将指定首句填入作文开头')
+                        }}
+                      >
+                        填入首句
+                      </Button>
+                    </div>
+                    <p className="selectable mt-1 font-mono text-fine text-ink">
                       {payload.writing.openingSentence}
                     </p>
                   </div>
@@ -991,6 +1057,7 @@ export default function MockExamArena({
                         return (
                           <div
                             key={q.id}
+                            data-listening-qno={q.id}
                             className="space-y-2 rounded-ctl border border-line bg-surface-sunken/40 p-3"
                           >
                             <div className="flex items-center justify-between">
@@ -1000,6 +1067,8 @@ export default function MockExamArena({
                               <button
                                 type="button"
                                 disabled={listeningLocked}
+                                aria-label={isFlagged ? `取消标记第 ${q.qNo} 题` : `标记第 ${q.qNo} 题`}
+                                aria-pressed={isFlagged}
                                 onClick={() => {
                                   if (listeningLocked) return
                                   setFlagged((prev) => ({ ...prev, [flagKey]: !prev[flagKey] }))
@@ -1130,7 +1199,7 @@ export default function MockExamArena({
                       <Badge tone="sectionA">Part IV Translation</Badge>
                       <Badge tone="neutral">{payload.translation.category}</Badge>
                     </div>
-                    <p className="text-body leading-relaxed text-ink">
+                    <p className="selectable text-body leading-relaxed text-ink">
                       {payload.translation.sourceCn}
                     </p>
                   </Surface>
@@ -1223,18 +1292,38 @@ export default function MockExamArena({
             <div className="flex flex-wrap gap-1.5">
               {allListeningQuestions.map((q) => {
                 const answered = Boolean(listeningAnswers[q.id])
+                const isFlagged = Boolean(flagged[`L-${q.id}`])
+                const canJump = stage === 'listening'
                 return (
-                  <span
+                  <button
                     key={q.id}
+                    type="button"
+                    disabled={!canJump}
+                    aria-label={`听力第 ${q.qNo} 题${answered ? '，已答' : '，未答'}${isFlagged ? '，已标记' : ''}`}
+                    onClick={() => {
+                      if (!canJump) return
+                      setDrawerOpen(false)
+                      requestAnimationFrame(() => {
+                        const target = document.querySelector<HTMLElement>(
+                          `[data-listening-qno="${q.id}"]`
+                        )
+                        target?.scrollIntoView({
+                          block: 'center',
+                          behavior: prefersReducedMotion() ? 'auto' : 'smooth'
+                        })
+                      })
+                    }}
                     className={cn(
-                      'tnum inline-flex h-7 w-7 items-center justify-center rounded-sm border font-mono text-caption',
+                      'tnum relative inline-flex h-7 w-7 items-center justify-center rounded-sm border font-mono text-caption transition-colors',
+                      isFlagged && 'ring-1 ring-warn',
                       answered
-                        ? 'border-accent bg-accent-soft text-accent font-semibold'
-                        : 'border-line bg-surface text-ink-3'
+                        ? 'border-accent bg-accent-soft font-semibold text-accent'
+                        : 'border-line bg-surface text-ink-3',
+                      canJump ? 'cursor-pointer hover:border-accent' : 'cursor-default'
                     )}
                   >
                     {q.qNo}
-                  </span>
+                  </button>
                 )
               })}
             </div>
@@ -1293,7 +1382,10 @@ export default function MockExamArena({
       {/* 二次确认弹窗 */}
       <Dialog
         open={confirmAction !== null}
-        onClose={() => setConfirmAction(null)}
+        onClose={() => {
+          if (!submitting && !exiting) setConfirmAction(null)
+        }}
+        lightDismiss={!submitting && !exiting}
         size="sm"
         title={
           confirmAction === 'to-listening'
@@ -1306,13 +1398,19 @@ export default function MockExamArena({
         }
         footer={
           <>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmAction(null)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={submitting || exiting}
+              onClick={() => setConfirmAction(null)}
+            >
               继续作答
             </Button>
             <Button
               size="sm"
               variant="primary"
               loading={submitting || exiting}
+              disabled={submitting || exiting}
               onClick={() => {
                 if (confirmAction === 'to-listening') transitionToStage('listening')
                 else if (confirmAction === 'to-card2') transitionToStage('reading_translation')
@@ -1336,21 +1434,56 @@ export default function MockExamArena({
                 }
               }}
             >
-              确认
+              {confirmAction === 'to-listening'
+                ? '锁写作进听力'
+                : confirmAction === 'to-card2'
+                  ? '收缴卡 1 进卡 2'
+                  : confirmAction === 'submit'
+                    ? '确认整卷交卷'
+                    : '保存并暂离'}
             </Button>
           </>
         }
       >
-        <p className="text-body leading-relaxed text-ink-2">
-          {confirmAction === 'to-listening' &&
-            '进入 Part II 听力后，Part I 写作正文将被永久锁定且不可修改，确定现在进入听力吗？'}
+        <div className="space-y-3">
+          {confirmAction === 'to-listening' && countEnglishWords(writingText) === 0 && (
+            <InlineAlert tone="warn">
+              当前作文区为 0 词，进入听力后写作区将被永久锁定，无法再补充或修改。
+            </InlineAlert>
+          )}
           {confirmAction === 'to-card2' &&
-            '进入答题卡 2 后，答题卡 1（写作 + 听力 25 题）将强制收缴锁定，不可回看修改。'}
+            allListeningQuestions.length - listeningAnsweredCount > 0 && (
+              <InlineAlert tone="warn">
+                听力还有 {allListeningQuestions.length - listeningAnsweredCount}{' '}
+                题未作答，收缴答题卡 1 后将不可回看或补选。
+              </InlineAlert>
+            )}
           {confirmAction === 'submit' &&
-            `当前阅读已答 ${readingAnsweredCount}/30 题、翻译 ${countEnglishWords(translationText)} 词。交卷后将立刻结算 710 分成绩单并同步错题本。`}
-          {confirmAction === 'exit' &&
-            '系统已自动为您保存断点进度，您可以稍后从「710 分模考大厅」点击继续考场恢复。'}
-        </p>
+            (allReadingQuestions.length - readingAnsweredCount > 0 ||
+              countEnglishWords(translationText) === 0) && (
+              <InlineAlert tone="warn">
+                {allReadingQuestions.length - readingAnsweredCount > 0
+                  ? `阅读还有 ${allReadingQuestions.length - readingAnsweredCount} 题未作答`
+                  : ''}
+                {allReadingQuestions.length - readingAnsweredCount > 0 &&
+                countEnglishWords(translationText) === 0
+                  ? '，'
+                  : ''}
+                {countEnglishWords(translationText) === 0 ? '翻译区当前为 0 词' : ''}
+                ，交卷后将无法继续作答。
+              </InlineAlert>
+            )}
+          <p className="text-body leading-relaxed text-ink-2">
+            {confirmAction === 'to-listening' &&
+              '进入 Part II 听力后，Part I 写作正文将被永久锁定且不可修改，确定现在进入听力吗？'}
+            {confirmAction === 'to-card2' &&
+              '进入答题卡 2 后，答题卡 1（写作 + 听力 25 题）将强制收缴锁定，不可回看修改。'}
+            {confirmAction === 'submit' &&
+              `当前阅读已答 ${readingAnsweredCount}/30 题、翻译 ${countEnglishWords(translationText)} 词。交卷后将立刻结算 710 分成绩单并同步错题本。`}
+            {confirmAction === 'exit' &&
+              '系统已自动为您保存断点进度，您可以稍后从「710 分模考大厅」点击继续考场恢复。'}
+          </p>
+        </div>
       </Dialog>
 
       <HandwritingUploadModal

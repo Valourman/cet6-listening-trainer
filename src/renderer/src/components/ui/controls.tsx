@@ -498,7 +498,7 @@ export function Tabs<T extends string = string>({
         role="tablist"
         aria-label={ariaLabel}
         className={cn(
-          'ui-tabs relative flex items-center gap-1 overflow-x-auto border-b border-line',
+          'ui-tabs ui-scroll-fade-x relative flex items-center gap-1 overflow-x-auto border-b border-line',
           indicator && 'ui-tabs-animated',
           listClassName
         )}

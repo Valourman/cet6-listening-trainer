@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { cn } from '../../lib/cn'
 import { resolveActiveTheme, setThemePreview } from '../../lib/theme'
@@ -22,7 +22,7 @@ import {
   type CustomThemeItem,
   type ResolvedThemeEntry
 } from '../../lib/theme-presets'
-import { runCircularThemeTransition } from '../../lib/view-transition'
+import { prefersReducedMotion, runCircularThemeTransition } from '../../lib/view-transition'
 import {
   MAX_CUSTOM_THEMES,
   MAX_THEME_NAME_LENGTH,
@@ -102,35 +102,53 @@ function ThemeMiniCard({
   isLightPreferred,
   isDarkPreferred,
   isEditing,
+  isConfirmingDelete = false,
   canCreateCustom,
   onSelect,
   onFork,
   onEdit,
-  onDelete
+  onDelete,
+  onConfirmDelete,
+  onCancelDelete
 }: {
   entry: ResolvedThemeEntry
   isActive: boolean
   isLightPreferred: boolean
   isDarkPreferred: boolean
   isEditing: boolean
+  isConfirmingDelete?: boolean
   canCreateCustom: boolean
   onSelect: (event: MouseEvent<HTMLButtonElement>) => void
   onFork: () => void
   onEdit?: () => void
   onDelete?: () => void
+  onConfirmDelete?: () => void
+  onCancelDelete?: () => void
 }): React.JSX.Element {
   const tokens = useMemo(() => deriveThemeTokens(entry.recipe), [entry.recipe])
   const previewVars = tokens as unknown as CSSProperties
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (!isConfirmingDelete) return
+    const raf = requestAnimationFrame(() => {
+      cancelDeleteBtnRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [isConfirmingDelete])
 
   return (
     <div
       className={cn(
         'group relative flex flex-col overflow-hidden rounded-card border transition-colors',
-        isEditing
-          ? 'border-warn bg-warn-soft/25 ring-1 ring-warn/40'
-          : isActive
-            ? 'border-accent bg-accent-soft/20 ring-1 ring-accent/35'
-            : 'border-line bg-surface hover:border-line-strong'
+        'has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-focus/45',
+        isConfirmingDelete
+          ? 'border-bad bg-bad-soft/15 ring-1 ring-bad/35'
+          : isEditing
+            ? 'border-warn bg-warn-soft/25 ring-1 ring-warn/40'
+            : isActive
+              ? 'border-accent bg-accent-soft/20 ring-1 ring-accent/35'
+              : 'border-line bg-surface hover:border-line-strong'
       )}
     >
       {/* 自定义方案右上角操作按钮（避免嵌套 button，置于同级绝对定位） */}
@@ -165,7 +183,7 @@ function ThemeMiniCard({
         type="button"
         onClick={onSelect}
         aria-pressed={isActive}
-        className="flex w-full flex-col text-left focus-visible:outline-none"
+        className="flex w-full flex-col rounded-t-card text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
       >
         {/* 作用域微缩 UI 骨架（内联 CSS 变量，无需切整页即可真实预览） */}
         <div
@@ -309,6 +327,29 @@ function ThemeMiniCard({
           </button>
         )}
       </div>
+
+      {isConfirmingDelete && onConfirmDelete && onCancelDelete && (
+        <div
+          role="alertdialog"
+          aria-label={`确认删除自定义主题 ${entry.name}`}
+          className="mx-2 mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-ctl border border-bad/35 bg-bad-soft/45 px-2.5 py-1.5"
+        >
+          <span className="text-caption font-medium text-bad">确认删除此主题？</span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              ref={cancelDeleteBtnRef}
+              size="xs"
+              variant="ghost"
+              onClick={onCancelDelete}
+            >
+              取消
+            </Button>
+            <Button size="xs" variant="danger" onClick={onConfirmDelete}>
+              删除
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -342,6 +383,9 @@ export function ThemeSettingsSection({
 
   const [draft, setDraft] = useState<ThemeDraft | null>(null)
   const [editorError, setEditorError] = useState<string | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [editorRevealSeq, setEditorRevealSeq] = useState(0)
+  const editorRef = useRef<HTMLDivElement | null>(null)
 
   const activeTheme = useMemo(
     () =>
@@ -374,6 +418,7 @@ export function ThemeSettingsSection({
     if (!isModalOpen) {
       setDraft(null)
       setEditorError(null)
+      setConfirmDeleteId(null)
       setThemePreview(null)
       return
     }
@@ -383,6 +428,18 @@ export function ThemeSettingsSection({
       setThemePreview(null)
     }
   }, [isModalOpen, draft])
+
+  // 打开新建/编辑自定义主题编辑器时平滑滚入视野
+  useEffect(() => {
+    if (editorRevealSeq === 0) return
+    const raf = requestAnimationFrame(() => {
+      editorRef.current?.scrollIntoView({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest'
+      })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [editorRevealSeq])
 
   // 组件卸载兜底：确保退出时清除临时预览
   useEffect(() => {
@@ -411,6 +468,7 @@ export function ThemeSettingsSection({
       setEditorError(`自定义主题已达 ${MAX_CUSTOM_THEMES} 套上限，请先删除不需要的方案。`)
       return
     }
+    setConfirmDeleteId(null)
     setEditorError(null)
     const fallbackSeed = activeTheme.recipe ?? THEME_PRESETS[0].recipe
     const recipe = normalizeRecipe(seedRecipe ? { ...seedRecipe } : { ...fallbackSeed })
@@ -422,9 +480,11 @@ export function ThemeSettingsSection({
       ),
       recipe
     })
+    setEditorRevealSeq((n) => n + 1)
   }
 
   const openEditDraft = (item: CustomThemeItem): void => {
+    setConfirmDeleteId(null)
     setEditorError(null)
     setDraft({
       mode: 'edit',
@@ -432,6 +492,7 @@ export function ThemeSettingsSection({
       name: item.name,
       recipe: { ...item.recipe }
     })
+    setEditorRevealSeq((n) => n + 1)
   }
 
   const handleDiscardDraft = (): void => {
@@ -472,6 +533,7 @@ export function ThemeSettingsSection({
   }
 
   const handleSelectMode = (nextMode: ThemeMode): void => {
+    setConfirmDeleteId(null)
     if (draft) {
       setDraft(null)
       setThemePreview(null)
@@ -482,6 +544,7 @@ export function ThemeSettingsSection({
   }
 
   const handleSelectTheme = (themeId: string, event: MouseEvent<HTMLButtonElement>): void => {
+    setConfirmDeleteId(null)
     if (draft) {
       setDraft(null)
       setThemePreview(null)
@@ -493,6 +556,7 @@ export function ThemeSettingsSection({
   }
 
   const handleDeleteCustom = (id: string): void => {
+    setConfirmDeleteId(null)
     if (draft?.mode === 'edit' && draft.editingId === id) {
       setDraft(null)
       setThemePreview(null)
@@ -573,6 +637,7 @@ export function ThemeSettingsSection({
       {/* 轻度自定义编辑器（创建 / 编辑草稿状态机） */}
       {draft && (
         <div
+          ref={editorRef}
           aria-label="自定义主题编辑器"
           className="space-y-4 rounded-card border border-accent/35 bg-surface p-4 shadow-sm"
         >
@@ -838,11 +903,14 @@ export function ThemeSettingsSection({
                 isLightPreferred={preferredLightThemeId === entry.id}
                 isDarkPreferred={preferredDarkThemeId === entry.id}
                 isEditing={draft?.mode === 'edit' && draft.editingId === entry.id}
+                isConfirmingDelete={confirmDeleteId === entry.id}
                 canCreateCustom={canCreateCustom}
                 onSelect={(e) => handleSelectTheme(entry.id, e)}
                 onFork={() => openCreateDraft(entry.recipe, entry.shortName)}
                 onEdit={rawItem ? () => openEditDraft(rawItem) : undefined}
-                onDelete={() => handleDeleteCustom(entry.id)}
+                onDelete={() => setConfirmDeleteId(entry.id)}
+                onConfirmDelete={() => handleDeleteCustom(entry.id)}
+                onCancelDelete={() => setConfirmDeleteId(null)}
               />
             )
           })}

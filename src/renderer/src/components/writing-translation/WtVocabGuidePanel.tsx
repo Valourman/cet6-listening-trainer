@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WtVocabGuide } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
@@ -52,6 +52,16 @@ export default function WtVocabGuidePanel({
   const [query, setQuery] = useState('')
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [addedWords, setAddedWords] = useState<Record<string, boolean>>({})
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   const normalizedQuery = query.trim().toLowerCase()
 
@@ -61,7 +71,11 @@ export default function WtVocabGuidePanel({
       .then(() => {
         setCopiedKey(key)
         toast.success('已复制到剪贴板')
-        window.setTimeout(() => {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current)
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null
           setCopiedKey((curr) => (curr === key ? null : curr))
         }, 1500)
       })
@@ -205,8 +219,8 @@ export default function WtVocabGuidePanel({
                   <Badge tone="brand">{group.items.length} 组</Badge>
                 </div>
                 <div className="divide-y divide-line">
-                  {group.items.map((item, idx) => {
-                    const rowKey = `${group.keyPrefix}-${idx}`
+                  {group.items.map((item) => {
+                    const rowKey = `${group.keyPrefix}:${item.basic}:${item.advanced}`
                     const isAdded = !!addedWords[rowKey]
                     const isCopied = copiedKey === rowKey
                     return (
@@ -288,8 +302,8 @@ export default function WtVocabGuidePanel({
                 >
                   <h3 className="mb-2.5 text-body font-semibold text-ink">{group.group}</h3>
                   <div className="space-y-2">
-                    {group.items.map((item, idx) => {
-                      const key = `conn-${group.group}-${idx}`
+                    {group.items.map((item) => {
+                      const key = `conn:${group.group}:${item.en}`
                       return (
                         <div
                           key={key}
@@ -334,8 +348,8 @@ export default function WtVocabGuidePanel({
                 >
                   <h3 className="mb-2.5 text-body font-semibold text-ink">黄金结构框架模板</h3>
                   <div className="space-y-2.5">
-                    {filteredConnectors.templates.map((tpl, idx) => {
-                      const key = `tpl-${idx}`
+                    {filteredConnectors.templates.map((tpl) => {
+                      const key = `tpl:${tpl.title}:${tpl.en}`
                       return (
                         <div
                           key={key}
@@ -402,8 +416,8 @@ export default function WtVocabGuidePanel({
                   <Badge tone="neutral">{group.items.length} 词</Badge>
                 </div>
                 <div className="divide-y divide-line">
-                  {group.items.map((item, idx) => {
-                    const key = `theme-${group.theme}-${idx}`
+                  {group.items.map((item) => {
+                    const key = `theme:${group.theme}:${item.zh}:${item.en}`
                     const isAdded = !!addedWords[key]
                     return (
                       <div

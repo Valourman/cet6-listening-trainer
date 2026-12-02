@@ -9,6 +9,7 @@ import {
   Button,
   Dialog,
   InlineAlert,
+  Kbd,
   MarkdownView,
   RotateCcwIcon,
   RotateCwIcon,
@@ -170,6 +171,7 @@ export default function HandwritingUploadModal({
   const [editableTranscript, setEditableTranscript] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dragDepthRef = useRef(0)
   const activeSessionIdRef = useRef<string | null>(null)
   const activeOcrReqIdRef = useRef<string | null>(null)
   const originalSourceRef = useRef<Blob | string | null>(null)
@@ -218,6 +220,7 @@ export default function HandwritingUploadModal({
     if (!open) {
       stopLanIfActive()
       abortActiveOcr()
+      dragDepthRef.current = 0
       setDragActive(false)
       return
     }
@@ -378,10 +381,14 @@ export default function HandwritingUploadModal({
 
   const handleDrop = (e: DragEvent<HTMLDivElement>): void => {
     e.preventDefault()
+    dragDepthRef.current = 0
     setDragActive(false)
     const file = e.dataTransfer.files?.[0]
-    if (file && file.type.startsWith('image/')) {
+    if (!file) return
+    if (file.type.startsWith('image/')) {
       void loadProcessedImage(file)
+    } else {
+      toast.warn('仅支持拖拽图片文件（JPG、PNG、WebP）')
     }
   }
 
@@ -398,7 +405,7 @@ export default function HandwritingUploadModal({
       onClose={onClose}
       title="手写答题纸拍照导入与卷面诊断"
       description="支持 Ctrl+V 粘贴微信传图、拖拽本地照片或手机局域网扫码秒拍；AI 严格忠实转录原文（绝不替你改错），方便后续精准红笔批改。"
-      size="lg"
+      size="xl"
       bodyClassName="max-h-[78vh] space-y-4 overflow-y-auto py-4"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -449,11 +456,21 @@ export default function HandwritingUploadModal({
         {/* 左半区：三通道图片导入与旋转预览 */}
         <div className="space-y-3 lg:col-span-6">
           <div
-            onDragOver={(e) => {
+            onDragEnter={(e) => {
               e.preventDefault()
+              dragDepthRef.current += 1
               setDragActive(true)
             }}
-            onDragLeave={() => setDragActive(false)}
+            onDragOver={(e) => {
+              e.preventDefault()
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault()
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+              if (dragDepthRef.current === 0) {
+                setDragActive(false)
+              }
+            }}
             onDrop={handleDrop}
             className={cn(
               'rounded-ctl border-2 border-dashed p-4 transition-colors',
@@ -547,14 +564,6 @@ export default function HandwritingUploadModal({
                   >
                     选择本地图片
                   </Button>
-                  <Button
-                    size="sm"
-                    variant="subtle"
-                    loading={lanLoading}
-                    onClick={() => void handleStartLan()}
-                  >
-                    手机局域网扫码拍答题纸
-                  </Button>
                 </div>
               </div>
             )}
@@ -631,7 +640,7 @@ export default function HandwritingUploadModal({
                   )}
                   <p className="text-micro text-ink-3">
                     连不上同一 Wi-Fi（校园网 AP 隔离）？用微信发给「文件传输助手」后直接在此按{' '}
-                    <kbd className="rounded border border-line px-1">Ctrl+V</kbd> 粘贴。
+                    <Kbd>Ctrl+V</Kbd> 粘贴。
                   </p>
                 </div>
               </div>

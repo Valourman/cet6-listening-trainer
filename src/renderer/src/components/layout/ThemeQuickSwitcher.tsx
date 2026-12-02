@@ -191,6 +191,7 @@ export function ThemeQuickSwitcher({
   return (
     <Popover
       placement="bottom-end"
+      aria-label="外观与主题面板"
       className="w-72 p-3"
       renderTrigger={(triggerProps, { open }) => (
         <Button
@@ -204,7 +205,7 @@ export function ThemeQuickSwitcher({
             <ChevronDownIcon
               size="xs"
               className={cn(
-                'opacity-70 transition-transform duration-150 group-hover:opacity-100',
+                'opacity-70 transition-opacity duration-150 motion-safe:transition-[transform,opacity] group-hover:opacity-100',
                 open && 'rotate-180 opacity-100'
               )}
             />
@@ -251,7 +252,7 @@ export function ThemeQuickSwitcher({
             </p>
           )}
 
-          <div className="mt-2.5 max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
+          <div className="ui-scroll-shadows mt-2.5 max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
             {renderGroup('浅色主题', lightThemes)}
             {renderGroup('深色主题', darkThemes)}
           </div>

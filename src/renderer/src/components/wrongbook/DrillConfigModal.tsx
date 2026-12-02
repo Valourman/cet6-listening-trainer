@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { DrillFilter, SectionCode } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
 import { Button, CheckIcon, Dialog, InlineAlert, SectionLabel } from '../ui'
@@ -28,6 +28,12 @@ export default function DrillConfigModal({
   const [count, setCount] = useState<number>(10)
   const [submitting, setSubmitting] = useState(false)
   const [emptyHint, setEmptyHint] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (isOpen) {
+      setEmptyHint(null)
+    }
+  }, [isOpen])
 
   const toggleTag = (tag: string): void => {
     setEmptyHint(null)
@@ -68,7 +74,10 @@ export default function DrillConfigModal({
   return (
     <Dialog
       open={isOpen}
-      onClose={onClose}
+      onClose={() => {
+        if (!submitting) onClose()
+      }}
+      lightDismiss={!submitting}
       size="md"
       title="自适应组卷"
       description="按错题标签与题型跨卷抽题，针对性复练巩固"

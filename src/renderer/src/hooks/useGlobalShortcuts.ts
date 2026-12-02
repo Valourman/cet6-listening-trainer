@@ -1,6 +1,14 @@
 import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react'
-import { hasOpenModal, hasOtherOpenModal, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import {
+  hasOpenModal,
+  hasOtherOpenModal,
+  isImeComposing,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../lib/shortcuts'
 import { TABS, type Tab } from '../navigation/tabs'
+import { useSettingsStore } from '../stores/settings.store'
 
 interface UseGlobalShortcutsOptions {
   devGalleryOpen: boolean
@@ -12,6 +20,7 @@ interface UseGlobalShortcutsOptions {
   commandDialogRef: RefObject<HTMLDialogElement | null>
   mockLocked: boolean
   onNavigateTab: (tab: Tab) => void
+  onOpenSettings?: () => void
 }
 
 export function useGlobalShortcuts({
@@ -23,10 +32,12 @@ export function useGlobalShortcuts({
   setIsShortcutsOpen,
   commandDialogRef,
   mockLocked,
-  onNavigateTab
+  onNavigateTab,
+  onOpenSettings
 }: UseGlobalShortcutsOptions): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (isShortcutRecording()) return
       if (isImeComposing(e)) return
 
       if (
@@ -46,11 +57,30 @@ export function useGlobalShortcuts({
 
       if (devGalleryOpen) return
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(e, 'global.commandPalette', custom)) {
         if (hasOtherOpenModal(commandDialogRef.current)) return
-        if (!isCommandOpen && isTextInputTarget(e.target)) return
+        const hasModifier = e.ctrlKey || e.metaKey || e.altKey
+        if (!isCommandOpen && !hasModifier && isTextInputTarget(e.target)) return
         e.preventDefault()
         setIsCommandOpen((prev) => !prev)
+        return
+      }
+
+      if (matchesShortcut(e, 'global.openSettings', custom)) {
+        if (!hasOpenModal() && !isTextInputTarget(e.target)) {
+          e.preventDefault()
+          onOpenSettings?.()
+        }
+        return
+      }
+
+      if (matchesShortcut(e, 'global.shortcutsHelp', custom)) {
+        if (isTextInputTarget(e.target)) return
+        if (!isShortcutsOpen && hasOpenModal()) return
+        e.preventDefault()
+        setIsShortcutsOpen((prev) => !prev)
         return
       }
 
@@ -68,14 +98,6 @@ export function useGlobalShortcuts({
         if (!targetTab) return
         e.preventDefault()
         onNavigateTab(targetTab.id)
-        return
-      }
-
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '?' || e.key === '？')) {
-        if (isTextInputTarget(e.target)) return
-        if (!isShortcutsOpen && hasOpenModal()) return
-        e.preventDefault()
-        setIsShortcutsOpen((prev) => !prev)
       }
     }
 
@@ -90,6 +112,7 @@ export function useGlobalShortcuts({
     setIsShortcutsOpen,
     commandDialogRef,
     mockLocked,
-    onNavigateTab
+    onNavigateTab,
+    onOpenSettings
   ])
 }

@@ -11,7 +11,16 @@ import type {
 import { call, IpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { speakUSWord, stopPronunciation, warmupUSVoices } from '../lib/pronounce'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../lib/shortcuts'
 import { runViewTransition } from '../lib/view-transition'
 import { useSettingsStore } from '../stores/settings.store'
 import {
@@ -165,6 +174,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [booksLoading, setBooksLoading] = useState(true)
   const [activeBookId, setActiveBookId] = useState<WordbookId>('cet6_core')
   const [bookSession, setBookSession] = useState<WordbookSessionResult | null>(null)
+  const [bookSessionExtraNew, setBookSessionExtraNew] = useState(false)
 
   const [items, setItems] = useState<VocabItem[] | null>(null)
   const [dueItems, setDueItems] = useState<VocabItem[]>([])
@@ -175,6 +185,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
   /** 卡片复习模式状态 */
   const vocabAutoPronounceUS = useSettingsStore((s) => s.vocabAutoPronounceUS)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const [reviewing, setReviewing] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState(0)
   const [reviewQueue, setReviewQueue] = useState<VocabItem[]>([])
@@ -311,7 +322,10 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       )
       runViewTransition({
         kind: 'push',
-        update: () => setBookSession(session)
+        update: () => {
+          setBookSessionExtraNew(extraNew)
+          setBookSession(session)
+        }
       })
     } catch (e) {
       toast.error(`开启背词失败：${e instanceof Error ? e.message : String(e)}`)
@@ -518,7 +532,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     speakUSWord(currentCard.word, { dedupeKey: cardKey })
   }, [reviewing, vocabAutoPronounceUS, reviewSessionId, reviewIndex, reviewQueue])
 
-  // 复习卡片快捷键：Space/Enter 翻面，R 重播美音，0–5 数字键直接评分（加模态/弹层/输入态守卫）
+  // 复习卡片快捷键：翻面、重播美音、0–5 数字键直接评分（加录制态/模态/弹层/输入态守卫）
   useEffect(() => {
     if (!reviewing) return
     const isCompleted = reviewIndex >= reviewQueue.length
@@ -527,22 +541,31 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     if (!currentCard) return
 
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (isImeComposing(e) || hasOpenModal() || hasOpenPopover() || isTextInputTarget(e.target)) {
+      if (
+        isImeComposing(e) ||
+        isShortcutRecording() ||
+        hasOpenModal() ||
+        hasOpenPopover() ||
+        isTextInputTarget(e.target)
+      ) {
         return
       }
-      if (e.ctrlKey || e.metaKey || e.altKey) return
 
-      if (e.key.toLowerCase() === 'r') {
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(e, 'vocab.pronounce', custom)) {
         e.preventDefault()
         speakUSWord(currentCard.word)
         return
       }
 
-      if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
+      if (!isFlipped && matchesShortcut(e, 'vocab.flipOrNext', custom)) {
         e.preventDefault()
         setIsFlipped(true)
         return
       }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return
 
       if (isFlipped && e.key >= '0' && e.key <= '5') {
         e.preventDefault()
@@ -562,13 +585,16 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
         onExit={() => {
           runViewTransition({
             kind: 'pop',
-            update: () => setBookSession(null)
+            update: () => {
+              setBookSession(null)
+              setBookSessionExtraNew(false)
+            }
           })
           loadBooks()
           loadWords()
         }}
         onSwitchMode={(bookId, mode) => {
-          void handleStartBookSession(bookId, mode, true)
+          void handleStartBookSession(bookId, mode, bookSessionExtraNew)
         }}
       />
     )
@@ -579,11 +605,14 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     const isCompleted = reviewIndex >= reviewQueue.length
     const currentCard = reviewQueue[reviewIndex]
     const mastery = currentCard ? getMasteryInfo(currentCard) : null
+    const pronounceLabel = getEffectiveShortcutLabel('vocab.pronounce', customShortcuts, '')
+    const flipLabel = getEffectiveShortcutLabel('vocab.flipOrNext', customShortcuts, '')
+    const flipCustomized = isShortcutCustomized('vocab.flipOrNext', customShortcuts)
 
     return (
       <ContentContainer width="read" className="rise">
         <PageHeader
-          eyebrow="05 · SM-2 MEMORY REVIEW"
+          eyebrow="06 · SM-2 MEMORY REVIEW"
           title="SuperMemo 记忆卡片"
           aside={!isCompleted ? `${reviewIndex + 1} / ${reviewQueue.length}` : undefined}
           actions={
@@ -656,7 +685,10 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                     >
                       {currentCard.word}
                     </span>
-                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
+                    <USPronounceButton
+                      word={currentCard.word}
+                      shortcutHint={pronounceLabel || undefined}
+                    />
                   </div>
 
                   {currentCard.phonetic && (
@@ -699,9 +731,29 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
                   >
                     翻面查看释义
                   </Button>
-                  <span className="flex items-center gap-1.5 text-caption text-ink-3">
-                    按 <Kbd>Space</Kbd> 或 <Kbd>Enter</Kbd> 快速翻面 · <Kbd>R</Kbd> 重播美音
-                  </span>
+                  {(flipLabel || pronounceLabel) && (
+                    <span className="flex items-center gap-1.5 text-caption text-ink-3">
+                      {flipLabel && (
+                        <>
+                          按{' '}
+                          {flipCustomized ? (
+                            <Kbd>{flipLabel}</Kbd>
+                          ) : (
+                            <>
+                              <Kbd>Space</Kbd> 或 <Kbd>Enter</Kbd>
+                            </>
+                          )}{' '}
+                          快速翻面
+                        </>
+                      )}
+                      {flipLabel && pronounceLabel && ' · '}
+                      {pronounceLabel && (
+                        <>
+                          <Kbd>{pronounceLabel}</Kbd> 重播美音
+                        </>
+                      )}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -744,7 +796,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   return (
     <div>
       <PageHeader
-        eyebrow="05 · VOCABULARY"
+        eyebrow="06 · VOCABULARY"
         title="词汇与背诵中心"
         description={
           viewTab === 'wordbooks'
@@ -803,9 +855,20 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
               size="sm"
               aria-label="快捷查词并加入生词本"
               value={quickQuery}
-              onChange={(e) => setQuickQuery(e.target.value)}
+              onChange={(e) => {
+                setQuickQuery(e.target.value)
+                if (quickResult !== null || quickAiLoading || quickAiError !== null) {
+                  abortQuickAi()
+                  setQuickAiLoading(false)
+                  setQuickAiError(null)
+                  setQuickResult(null)
+                  setQuickCustomDef('')
+                }
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleQuickLookup()
+                if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) {
+                  void handleQuickLookup()
+                }
               }}
               placeholder="输入英文单词或短语（如 cut down on），回车查词并加入生词本…"
               leftIcon={<SearchIcon size="sm" />}

@@ -7,12 +7,15 @@ import AiReasoningBlock from '../ai/AiReasoningBlock'
 import {
   Badge,
   Button,
+  CheckIcon,
+  CopyIcon,
   Dialog,
   InlineAlert,
   MarkdownView,
   RefreshIcon,
   SparklesIcon,
-  Spinner
+  Spinner,
+  toast
 } from '../ui'
 
 export interface ReadingAiTrigger {
@@ -43,13 +46,44 @@ export default function ReadingAiPanel({
   const [cached, setCached] = useState(false)
   const [fallbackModel, setFallbackModel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
   const cleanupRef = useRef<(() => void) | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
   const triggerRef = useRef<ReadingAiTrigger | null>(trigger)
   triggerRef.current = trigger
+
+  const clearCopyTimer = useCallback(() => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => clearCopyTimer()
+  }, [clearCopyTimer])
+
+  const handleCopy = (): void => {
+    if (!content.trim()) return
+    void navigator.clipboard
+      ?.writeText(content)
+      .then(() => {
+        setCopied(true)
+        toast.success('已复制解析内容')
+        clearCopyTimer()
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopied(false)
+          copyTimerRef.current = null
+        }, 1600)
+      })
+      .catch(() => {})
+  }
 
   const runRequest = useCallback(async (t: ReadingAiTrigger, forceRefresh = false): Promise<void> => {
     cleanupRef.current?.()
     cleanupRef.current = null
+    clearCopyTimer()
+    setCopied(false)
     setContent('')
     setReasoning('')
     setError(null)
@@ -127,7 +161,7 @@ export default function ReadingAiPanel({
       setStreaming(false)
       setError(e instanceof Error ? e.message : String(e))
     }
-  }, [])
+  }, [clearCopyTimer])
 
   const triggerSeq = trigger?.seq ?? null
 
@@ -136,6 +170,8 @@ export default function ReadingAiPanel({
     if (triggerSeq === null || !currentTrigger) {
       cleanupRef.current?.()
       cleanupRef.current = null
+      clearCopyTimer()
+      setCopied(false)
       setContent('')
       setReasoning('')
       setError(null)
@@ -149,7 +185,7 @@ export default function ReadingAiPanel({
       cleanupRef.current?.()
       cleanupRef.current = null
     }
-  }, [triggerSeq, runRequest])
+  }, [triggerSeq, runRequest, clearCopyTimer])
 
   return (
     <Dialog
@@ -178,6 +214,16 @@ export default function ReadingAiPanel({
             )}
           </div>
           <div className="flex items-center gap-2">
+            {!streaming && content.trim() && (
+              <Button
+                size="sm"
+                variant="ghost"
+                leftIcon={copied ? <CheckIcon size="xs" /> : <CopyIcon size="xs" />}
+                onClick={handleCopy}
+              >
+                {copied ? '已复制' : '复制解析'}
+              </Button>
+            )}
             {trigger && !streaming && (
               <Button
                 size="sm"

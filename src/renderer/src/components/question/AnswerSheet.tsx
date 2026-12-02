@@ -123,7 +123,10 @@ export default function AnswerSheet({
                 {isFlagged && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-pill bg-warn"
+                    className={cn(
+                      'absolute top-1 right-1 h-2 w-2 rounded-pill bg-warn ring-1',
+                      isAnswered ? 'ring-surface shadow-sm' : 'ring-surface-sunken'
+                    )}
                   />
                 )}
               </button>

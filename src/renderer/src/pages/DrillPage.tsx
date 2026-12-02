@@ -11,9 +11,20 @@ import { call } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { formatClock } from '../lib/format'
 import { playerEngine } from '../lib/player-engine'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../lib/shortcuts'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../lib/shortcuts'
 import { runViewTransition } from '../lib/view-transition'
+import { useAnnotationContext } from '../hooks/useAnnotationContext'
 import { usePlayerStore } from '../stores/player.store'
+import { useSettingsStore } from '../stores/settings.store'
 import Waveform from '../components/player/Waveform'
 import AiExplanation from '../components/ai/AiExplanation'
 import LookupableText, { isRecentWordLookupInteraction } from '../components/vocab/LookupableText'
@@ -33,7 +44,8 @@ import {
   PlayIcon,
   ProgressRing,
   SectionLabel,
-  Surface
+  Surface,
+  toast
 } from '../components/ui'
 
 interface DrillPageProps {
@@ -88,30 +100,45 @@ export default function DrillPage({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [audioError, setAudioError] = useState<string | null>(null)
   const [confirmExitOpen, setConfirmExitOpen] = useState(false)
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false)
   const [result, setResult] = useState<DrillSubmitResult | null>(null)
   const mountedRef = useRef(true)
   const submittingRef = useRef(false)
+  const audioReadyUrlRef = useRef<string | null>(null)
+  const optionRefs = useRef<(HTMLDivElement | null)[]>([])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      audioReadyUrlRef.current = null
+      playerEngine.pause()
+      usePlayerStore.getState().reset()
     }
   }, [])
 
   const playing = usePlayerStore((s) => s.playing)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const currentItem: DrillItem | undefined = items[currentIndex]
+  useAnnotationContext(currentItem ? `drill:${currentItem.questionId}` : 'drill:empty', 15)
 
-  // 挂载/卸载及切题时重置播放器状态与音频报错，防止上一题状态污染
+  // 仅当 audioUrl 变化（或切换至无音频）时重置播放器与报错，同音频切题直接复用 Waveform
+  const currentAudioUrl = currentItem?.audioUrl ?? null
   useEffect(() => {
+    audioReadyUrlRef.current = null
     setAudioError(null)
     playerEngine.pause()
     usePlayerStore.getState().reset()
-    return () => {
+  }, [currentAudioUrl])
+
+  // 同卷同音频切题且当前实例已就绪时，直接跳转至新题起点
+  useEffect(() => {
+    if (!currentItem?.audioUrl) return
+    if (audioReadyUrlRef.current === currentItem.audioUrl) {
       playerEngine.pause()
-      usePlayerStore.getState().reset()
+      usePlayerStore.getState().seek(currentItem.audioStartMs ?? 0)
     }
-  }, [currentItem?.questionId])
+  }, [currentItem?.questionId, currentItem?.audioUrl, currentItem?.audioStartMs])
 
   const handleTogglePlay = useCallback((): void => {
     const store = usePlayerStore.getState()
@@ -139,33 +166,35 @@ export default function DrillPage({
     return () => unsub()
   }, [currentItem])
 
-  // 键盘快捷键监听：A/B/C/D 选择，←/J 上一题，→/K 下一题，空格播放/暂停
+  // 键盘快捷键监听：A/B/C/D 选择，上一题/下一题、播放/暂停支持自定义快捷键
   useEffect(() => {
     if (result) return // 结果态不响应答题快捷键
 
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isShortcutRecording()) return
       if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      const key = event.key
-      if (key === 'ArrowLeft' || key === 'j' || key === 'J') {
+      const custom = useSettingsStore.getState().customShortcuts
+      if (matchesShortcut(event, 'answering.prevQuestion', custom)) {
         event.preventDefault()
         setCurrentIndex((prev) => Math.max(0, prev - 1))
         return
       }
-      if (key === 'ArrowRight' || key === 'k' || key === 'K') {
+      if (matchesShortcut(event, 'answering.nextQuestion', custom)) {
         event.preventDefault()
         setCurrentIndex((prev) => Math.min(items.length - 1, prev + 1))
         return
       }
-      if (key === ' ') {
+      if (matchesShortcut(event, 'player.togglePlay', custom)) {
         event.preventDefault()
         handleTogglePlay()
         return
       }
 
-      const upper = key.toUpperCase()
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      const upper = event.key.toUpperCase()
       if (OPTION_LABELS.includes(upper as OptionLabel) && currentItem) {
         event.preventDefault()
         setUserAnswers((prev) => ({
@@ -202,10 +231,14 @@ export default function DrillPage({
       }
       const res = await call(() => window.api.drill.submit(payload))
       if (!mountedRef.current) return
+      audioReadyUrlRef.current = null
+      playerEngine.pause()
+      usePlayerStore.getState().reset()
       runViewTransition({
         kind: 'push',
         update: () => setResult(res)
       })
+      toast.success('已交卷，掌握度已同步')
     } catch (e) {
       if (!mountedRef.current) return
       setSubmitError(e instanceof Error ? e.message : '交卷失败，请重试')
@@ -422,8 +455,21 @@ export default function DrillPage({
   }
 
   const selected = userAnswers[currentItem.questionId] ?? null
+  const answeredCount = Object.keys(userAnswers).length
+  const unansweredCount = items.length - answeredCount
+  const selectedOptIndex = selected
+    ? currentItem.options.findIndex((opt) => opt.label === selected)
+    : -1
+  const activeOptionIndex = selectedOptIndex >= 0 ? selectedOptIndex : 0
   const isLast = currentIndex === items.length - 1
   const sectionMeta = SECTION_BADGES[currentItem.section]
+  const togglePlayLabel = getEffectiveShortcutLabel('player.togglePlay', customShortcuts, '')
+  const prevQuestionHint = isShortcutCustomized('answering.prevQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.prevQuestion', customShortcuts, '')
+    : '← / J'
+  const nextQuestionHint = isShortcutCustomized('answering.nextQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.nextQuestion', customShortcuts, '')
+    : '→ / K'
 
   return (
     <ContentContainer width="narrow" className="rise py-2">
@@ -494,30 +540,32 @@ export default function DrillPage({
                   {playing ? '暂停音频' : '播放音频'}
                 </Button>
                 <DrillTimeCode />
-                <span className="hidden items-center gap-1 text-caption text-ink-3 sm:inline-flex">
-                  <Kbd>Space</Kbd> 播放 / 暂停
-                </span>
+                {togglePlayLabel && (
+                  <span className="hidden items-center gap-1 text-caption text-ink-3 sm:inline-flex">
+                    <Kbd>{togglePlayLabel}</Kbd> 播放 / 暂停
+                  </span>
+                )}
               </div>
               <span className="max-w-xs truncate text-caption text-ink-3">
                 {currentItem.paperTitle}
               </span>
             </div>
 
-            <div className="overflow-hidden rounded-ctl border border-line bg-surface-sunken px-2 py-1">
-              <Waveform
-                key={currentItem.questionId}
-                url={currentItem.audioUrl}
-                peaks={null}
-                knownDurationMs={0}
-                onError={(message) => {
-                  setAudioError(message || '音频文件解码或读取失败，请检查素材目录后重试')
-                }}
-                onReady={() => {
-                  setAudioError(null)
-                  usePlayerStore.getState().seek(currentItem.audioStartMs ?? 0)
-                }}
-              />
-            </div>
+            <Waveform
+              key={currentItem.audioUrl}
+              url={currentItem.audioUrl}
+              peaks={null}
+              knownDurationMs={0}
+              onError={(message) => {
+                audioReadyUrlRef.current = null
+                setAudioError(message || '音频文件解码或读取失败，请检查素材目录后重试')
+              }}
+              onReady={() => {
+                setAudioError(null)
+                audioReadyUrlRef.current = currentItem.audioUrl
+                usePlayerStore.getState().seek(currentItem.audioStartMs ?? 0)
+              }}
+            />
 
             {audioError && (
               <InlineAlert tone="bad" className="mt-3">
@@ -575,7 +623,7 @@ export default function DrillPage({
           )}
 
           <ul role="radiogroup" aria-label={`第 ${currentItem.qNo} 题选项`} className="mt-4 space-y-2">
-            {currentItem.options.map((option) => {
+            {currentItem.options.map((option, optIdx) => {
               const isSelected = selected === option.label
               const handleRowClick = (): void => {
                 const selText = window.getSelection()?.toString().trim()
@@ -587,11 +635,28 @@ export default function DrillPage({
               return (
                 <li key={option.label}>
                   <div
+                    ref={(el) => {
+                      optionRefs.current[optIdx] = el
+                    }}
                     role="radio"
-                    tabIndex={0}
+                    tabIndex={optIdx === activeOptionIndex ? 0 : -1}
                     aria-checked={isSelected}
                     onClick={handleRowClick}
                     onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        const count = currentItem.options.length
+                        if (count === 0) return
+                        const delta = e.key === 'ArrowDown' ? 1 : -1
+                        const nextIdx = (optIdx + delta + count) % count
+                        optionRefs.current[nextIdx]?.focus()
+                        const nextOpt = currentItem.options[nextIdx]
+                        if (nextOpt) {
+                          selectAnswer(nextOpt.label as OptionLabel)
+                        }
+                        return
+                      }
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
                         e.stopPropagation()
@@ -645,14 +710,20 @@ export default function DrillPage({
             disabled={currentIndex === 0 || submitting}
           >
             <span>上一题</span>
-            <Kbd>← / J</Kbd>
+            {prevQuestionHint && <Kbd>{prevQuestionHint}</Kbd>}
           </Button>
 
           {isLast ? (
             <Button
               variant="primary"
               size="sm"
-              onClick={() => void handleSubmit()}
+              onClick={() => {
+                if (unansweredCount > 0) {
+                  setConfirmSubmitOpen(true)
+                } else {
+                  void handleSubmit()
+                }
+              }}
               loading={submitting}
             >
               {submitting ? '正在交卷…' : '交卷结算'}
@@ -664,12 +735,46 @@ export default function DrillPage({
               onClick={() => setCurrentIndex((prev) => Math.min(items.length - 1, prev + 1))}
             >
               <span>下一题</span>
-              <Kbd>→ / K</Kbd>
+              {nextQuestionHint && <Kbd>{nextQuestionHint}</Kbd>}
             </Button>
           )}
         </div>
         </div>
       </Surface>
+
+      {/* 交卷未作答二次确认 Dialog */}
+      <Dialog
+        open={confirmSubmitOpen}
+        onClose={() => setConfirmSubmitOpen(false)}
+        size="sm"
+        title={`还有 ${unansweredCount} 题未作答，确认交卷？`}
+        description="未作答的题目将按答错结算并同步至题库掌握度。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmSubmitOpen(false)} autoFocus>
+              再检查一下
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setConfirmSubmitOpen(false)
+                void handleSubmit()
+              }}
+            >
+              确认交卷
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine text-ink-2">
+          你已作答{' '}
+          <span className="tnum font-mono font-semibold text-ink">
+            {answeredCount} / {items.length}
+          </span>{' '}
+          题，确认现在提交吗？
+        </p>
+      </Dialog>
 
       {/* 退出确认原生 Dialog（替代 window.confirm） */}
       <Dialog

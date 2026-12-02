@@ -1,10 +1,25 @@
-import { useEffect } from 'react'
-import type { OptionLabel, QuestionDetail, QuestionOptionFocus } from '@shared/types/domain'
+import { useEffect, useRef } from 'react'
+import {
+  CET4_SECTION_TITLES,
+  CET6_SECTION_TITLES,
+  type OptionLabel,
+  type QuestionDetail,
+  type QuestionOptionFocus,
+  type SectionCode
+} from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
 import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, BookOpenIcon, Button, FlagIcon, IconButton, Kbd, SparklesIcon, Surface } from '../ui'
 import { cn } from '../../lib/cn'
-import { hasOpenModal, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../../lib/shortcuts'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
 
 interface QuestionCardProps {
@@ -16,6 +31,10 @@ interface QuestionCardProps {
   onToggleFlag: () => void
   onPrev: () => void
   onNext: () => void
+  /** 试卷级别（CET4/CET6），未传时按题型自动推断 */
+  level?: 'CET4' | 'CET6'
+  /** 所属 Section（A/B/C），未传时按级别与题型自动推断 */
+  sectionCode?: SectionCode
   /** 是否强制隐藏题干（模考模式） */
   forceHideStem?: boolean
   /** 是否允许选项辅助（非模考模式） */
@@ -27,14 +46,46 @@ interface QuestionCardProps {
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
 
-const TYPE_CONFIG: Record<
-  QuestionDetail['type'],
-  { label: string; code: string; tone: 'sectionA' | 'sectionB' | 'sectionC' }
-> = {
-  news: { label: '新闻报道', code: '01 · NEWS', tone: 'sectionA' },
-  long_conversation: { label: '长对话', code: '01 · SECTION A', tone: 'sectionA' },
-  passage: { label: '听力篇章', code: '02 · SECTION B', tone: 'sectionB' },
-  lecture: { label: '讲座讲话', code: '03 · SECTION C', tone: 'sectionC' }
+const SECTION_INDEX: Record<SectionCode, string> = {
+  A: '01',
+  B: '02',
+  C: '03'
+}
+
+const SECTION_TONE: Record<SectionCode, 'sectionA' | 'sectionB' | 'sectionC'> = {
+  A: 'sectionA',
+  B: 'sectionB',
+  C: 'sectionC'
+}
+
+function resolveSectionInfo(
+  questionType: QuestionDetail['type'],
+  level?: 'CET4' | 'CET6',
+  sectionCode?: SectionCode
+): { label: string; code: string; tone: 'sectionA' | 'sectionB' | 'sectionC' } {
+  const resolvedLevel: 'CET4' | 'CET6' =
+    level ?? (questionType === 'news' ? 'CET4' : 'CET6')
+
+  let resolvedSection: SectionCode
+  if (sectionCode) {
+    resolvedSection = sectionCode
+  } else if (questionType === 'news') {
+    resolvedSection = 'A'
+  } else if (questionType === 'long_conversation') {
+    resolvedSection = resolvedLevel === 'CET4' ? 'B' : 'A'
+  } else if (questionType === 'passage') {
+    resolvedSection = resolvedLevel === 'CET4' ? 'C' : 'B'
+  } else {
+    resolvedSection = 'C'
+  }
+
+  const titles = resolvedLevel === 'CET4' ? CET4_SECTION_TITLES : CET6_SECTION_TITLES
+  const shortTitle = titles[resolvedSection].replace(/^Section\s+[A-C]\s+/, '')
+  return {
+    label: shortTitle,
+    code: `${SECTION_INDEX[resolvedSection]} · SECTION ${resolvedSection}`,
+    tone: SECTION_TONE[resolvedSection]
+  }
 }
 
 /**
@@ -53,6 +104,8 @@ export default function QuestionCard({
   onToggleFlag,
   onPrev,
   onNext,
+  level,
+  sectionCode,
   forceHideStem = false,
   allowOptionAid = false,
   questionFocus,
@@ -61,33 +114,37 @@ export default function QuestionCard({
 }: QuestionCardProps): React.JSX.Element {
   const selected = record?.selectedLabel ?? null
   const flagged = record?.flagged ?? false
+  const optionRefs = useRef<(HTMLDivElement | null)[]>([])
 
   const hideStemSetting = useSettingsStore((state) => state.hideStem)
   const highlightOptionFocus = useSettingsStore((state) => state.highlightOptionFocus)
   const setHighlightOptionFocus = useSettingsStore((state) => state.setHighlightOptionFocus)
   const clickWordLookup = useSettingsStore((state) => state.clickWordLookup)
   const setClickWordLookup = useSettingsStore((state) => state.setClickWordLookup)
+  const customShortcuts = useSettingsStore((state) => state.customShortcuts)
   const isStemHidden = forceHideStem || hideStemSetting
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (isShortcutRecording()) return
       if (isImeComposing(event) || hasOpenModal()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      const key = event.key
-      if (key === 'ArrowLeft' || key === 'j' || key === 'J') {
+      const custom = useSettingsStore.getState().customShortcuts
+      if (matchesShortcut(event, 'answering.prevQuestion', custom)) {
         event.preventDefault()
         onPrev()
         return
       }
-      if (key === 'ArrowRight' || key === 'k' || key === 'K') {
+      if (matchesShortcut(event, 'answering.nextQuestion', custom)) {
         event.preventDefault()
         onNext()
         return
       }
 
-      const upper = key.toUpperCase()
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      const upper = event.key.toUpperCase()
       if (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D') {
         event.preventDefault()
         onSelect(upper as OptionLabel)
@@ -98,7 +155,17 @@ export default function QuestionCard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onPrev, onNext, onSelect])
 
-  const typeInfo = TYPE_CONFIG[question.type]
+  const typeInfo = resolveSectionInfo(question.type, level, sectionCode)
+  const selectedOptIndex = selected
+    ? question.options.findIndex((opt) => opt.label === selected)
+    : -1
+  const activeOptionIndex = selectedOptIndex >= 0 ? selectedOptIndex : 0
+  const prevQuestionHint = isShortcutCustomized('answering.prevQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.prevQuestion', customShortcuts, '')
+    : '← / J'
+  const nextQuestionHint = isShortcutCustomized('answering.nextQuestion', customShortcuts)
+    ? getEffectiveShortcutLabel('answering.nextQuestion', customShortcuts, '')
+    : '→ / K'
 
   return (
     <Surface elevation="raised" padding="none">
@@ -197,7 +264,7 @@ export default function QuestionCard({
         )}
 
         <ul role="radiogroup" aria-label={`第 ${question.qNo} 题选项`} className="mt-3.5 space-y-2">
-          {question.options.map((option) => {
+          {question.options.map((option, optIdx) => {
             const isSelected = selected === option.label
             const label = OPTION_LABELS.find((item) => item === option.label)
             const handleChoose = (): void => {
@@ -211,11 +278,29 @@ export default function QuestionCard({
             return (
               <li key={option.label}>
                 <div
+                  ref={(el) => {
+                    optionRefs.current[optIdx] = el
+                  }}
                   role="radio"
-                  tabIndex={0}
+                  tabIndex={optIdx === activeOptionIndex ? 0 : -1}
                   aria-checked={isSelected}
                   onClick={handleChoose}
                   onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const count = question.options.length
+                      if (count === 0) return
+                      const delta = e.key === 'ArrowDown' ? 1 : -1
+                      const nextIdx = (optIdx + delta + count) % count
+                      optionRefs.current[nextIdx]?.focus()
+                      const nextOpt = question.options[nextIdx]
+                      const nextLabel = nextOpt
+                        ? OPTION_LABELS.find((item) => item === nextOpt.label)
+                        : undefined
+                      if (nextLabel) onSelect(nextLabel)
+                      return
+                    }
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
                       e.stopPropagation()
@@ -262,11 +347,11 @@ export default function QuestionCard({
       <div className="flex items-center justify-between gap-2 border-t border-line px-5 py-3">
         <Button variant="subtle" size="sm" onClick={onPrev} disabled={index === 0}>
           <span>上一题</span>
-          <Kbd>← / J</Kbd>
+          {prevQuestionHint && <Kbd>{prevQuestionHint}</Kbd>}
         </Button>
         <Button variant="subtle" size="sm" onClick={onNext} disabled={index >= total - 1}>
           <span>下一题</span>
-          <Kbd>→ / K</Kbd>
+          {nextQuestionHint && <Kbd>{nextQuestionHint}</Kbd>}
         </Button>
       </div>
     </Surface>

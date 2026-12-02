@@ -1,5 +1,7 @@
 import { Fragment, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { cn } from '../../lib/cn'
+import { getEffectiveShortcutLabel, getEffectiveShortcutParts } from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Button, IconButton, Kbd, Tooltip } from '../ui'
 import {
   HelpCircleIcon,
@@ -44,7 +46,7 @@ function BrandMark(): React.JSX.Element {
   return (
     <span
       aria-hidden="true"
-      className="brand-mark flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-surface-sunken text-accent transition-colors duration-150 hover:border-accent/50"
+      className="brand-mark flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-line-strong bg-surface-sunken text-accent transition-colors duration-150 group-hover:border-accent/50 hover:border-accent/50"
     >
       <svg
         width="16"
@@ -82,6 +84,8 @@ export interface AppShellProps<T extends string = string> {
   settingsOpen?: boolean
   sidebarCollapsed?: boolean
   onToggleSidebar?: () => void
+  /** 顶栏做题圈点画笔开关插槽 */
+  penSwitcher?: ReactNode
   /** 顶栏白噪音环境声场速选插槽 */
   ambientSwitcher?: ReactNode
   /** 顶栏主题速选插槽 */
@@ -106,6 +110,7 @@ export function AppShell<T extends string = string>({
   settingsOpen = false,
   sidebarCollapsed = false,
   onToggleSidebar,
+  penSwitcher,
   ambientSwitcher,
   themeSwitcher,
   onGoHome,
@@ -114,11 +119,20 @@ export function AppShell<T extends string = string>({
   children
 }: AppShellProps<T>): React.JSX.Element {
   const activeTabMeta = tabs.find((item) => item.id === active)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
+  const commandPaletteParts = getEffectiveShortcutParts('global.commandPalette', customShortcuts)
+  const commandPaletteLabel = getEffectiveShortcutLabel('global.commandPalette', customShortcuts, '')
+  const helpLabel = getEffectiveShortcutLabel('global.shortcutsHelp', customShortcuts, '')
+  const helpParts = getEffectiveShortcutParts('global.shortcutsHelp', customShortcuts)
+  const helpTooltip = helpLabel ? `键盘快捷键指南 (${helpLabel})` : '键盘快捷键指南'
 
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
       {/* T2 自定义标题栏区域：右侧预留 Windows 窗口控制按钮安全宽度 */}
-      <header className="vt-app-header app-drag-region app-titlebar-safe-end flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface pl-3">
+      <header
+        data-app-header="true"
+        className="vt-app-header app-drag-region app-titlebar-safe-end relative z-[40] flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface pl-3"
+      >
         {/* 左区：侧栏折叠开关 + 品牌标识 + 当前语境 */}
         <div className="flex min-w-0 items-center gap-2.5">
           {onToggleSidebar && (
@@ -142,22 +156,47 @@ export function AppShell<T extends string = string>({
             </Tooltip>
           )}
 
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandMark />
-            <div className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate text-body font-semibold tracking-tight text-ink">
-                声墨四六级
-              </span>
-              <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
-                Vox &amp; Ink
-              </span>
-              {activeTabMeta && (
-                <span className="hidden text-caption text-ink-3 xl:inline">
-                  / {activeTabMeta.label}
+          {onGoHome ? (
+            <button
+              type="button"
+              onClick={onGoHome}
+              title="返回首页（听力真题）"
+              aria-label="声墨四六级 · 返回首页"
+              className="app-no-drag group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-ctl px-1 py-0.5 text-left transition-colors duration-150 hover:bg-surface-sunken/75"
+            >
+              <BrandMark />
+              <div className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate text-body font-semibold tracking-tight text-ink transition-colors group-hover:text-accent">
+                  声墨四六级
                 </span>
-              )}
+                <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
+                  Vox &amp; Ink
+                </span>
+                {activeTabMeta && (
+                  <span className="hidden text-caption text-ink-3 xl:inline">
+                    / {activeTabMeta.label}
+                  </span>
+                )}
+              </div>
+            </button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <BrandMark />
+              <div className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate text-body font-semibold tracking-tight text-ink">
+                  声墨四六级
+                </span>
+                <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
+                  Vox &amp; Ink
+                </span>
+                {activeTabMeta && (
+                  <span className="hidden text-caption text-ink-3 xl:inline">
+                    / {activeTabMeta.label}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* 右区：命令面板 + 主题切换 + 快捷键帮助 + DEV + 设置（全员 no-drag） */}
@@ -166,9 +205,13 @@ export function AppShell<T extends string = string>({
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              aria-label="打开全局命令面板 (Ctrl+K)"
+              aria-label={
+                commandPaletteLabel
+                  ? `打开全局命令面板 (${commandPaletteLabel})`
+                  : '打开全局命令面板'
+              }
+              aria-haspopup="dialog"
               aria-expanded={commandOpen}
-              aria-pressed={commandOpen}
               className={cn(
                 'group app-no-drag flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-ctl border px-2.5 text-fine font-medium',
                 'transition-[transform,color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)]',
@@ -186,30 +229,36 @@ export function AppShell<T extends string = string>({
                 )}
               />
               <span className="hidden sm:inline">搜索 / 跳转</span>
-              <Kbd
-                className={cn(
-                  'hidden transition-colors duration-150 md:inline-flex',
-                  commandOpen
-                    ? 'border-accent/45 bg-surface text-accent'
-                    : 'group-hover:border-accent/45 group-hover:bg-surface group-hover:text-accent'
-                )}
-              >
-                Ctrl K
-              </Kbd>
+              {commandPaletteParts.length > 0 && (
+                <Kbd
+                  className={cn(
+                    'hidden transition-colors duration-150 md:inline-flex',
+                    commandOpen
+                      ? 'border-accent/45 bg-surface text-accent'
+                      : 'group-hover:border-accent/45 group-hover:bg-surface group-hover:text-accent'
+                  )}
+                >
+                  {commandPaletteParts.join(' ')}
+                </Kbd>
+              )}
             </button>
           )}
+
+          {penSwitcher}
 
           {ambientSwitcher}
 
           {themeSwitcher}
 
           {onOpenShortcuts && (
-            <Tooltip content="键盘快捷键指南 (?)" placement="bottom">
+            <Tooltip content={helpTooltip} placement="bottom">
               {(triggerProps) => (
                 <IconButton
                   {...triggerProps}
                   label="键盘快捷键指南"
                   active={shortcutsOpen}
+                  aria-pressed={undefined}
+                  aria-haspopup="dialog"
                   aria-expanded={shortcutsOpen}
                   size="sm"
                   onClick={onOpenShortcuts}
@@ -228,15 +277,18 @@ export function AppShell<T extends string = string>({
             size="sm"
             leftIcon={<SettingsIcon size="sm" />}
             onClick={onOpenSettings}
+            aria-label="模型与设置"
+            title="模型与设置"
+            aria-haspopup="dialog"
             aria-expanded={settingsOpen}
-            aria-pressed={settingsOpen}
             className={cn(
               'app-no-drag min-h-8',
               settingsOpen &&
                 'border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/70 hover:bg-accent-soft hover:text-accent'
             )}
           >
-            模型与设置
+            <span className="hidden min-[1140px]:inline">模型与设置</span>
+            <span className="hidden sm:inline min-[1140px]:hidden">设置</span>
           </Button>
         </div>
       </header>
@@ -330,7 +382,7 @@ export function AppShell<T extends string = string>({
                 return (
                   <Fragment key={item.id}>
                     {groupHeader}
-                    <Tooltip content={tipText} placement="bottom-start">
+                    <Tooltip content={tipText} placement="right">
                       {(triggerProps) => renderNavButton(triggerProps)}
                     </Tooltip>
                   </Fragment>
@@ -351,7 +403,7 @@ export function AppShell<T extends string = string>({
             {sidebarCollapsed ? (
               <div className="flex justify-center">
                 {onOpenShortcuts && (
-                  <Tooltip content="快捷键指南 (?)" placement="top">
+                  <Tooltip content={helpTooltip} placement="top">
                     {(triggerProps) => (
                       <IconButton
                         {...triggerProps}
@@ -367,8 +419,8 @@ export function AppShell<T extends string = string>({
               </div>
             ) : (
               <div className="flex items-center justify-between px-2 text-caption text-ink-3">
-                <span>Ctrl+K 快速搜卷</span>
-                <Kbd>?</Kbd>
+                <span>{commandPaletteLabel ? `${commandPaletteLabel} 快速搜卷` : '快速搜卷'}</span>
+                {helpParts.length > 0 && <Kbd>{helpParts.join('+')}</Kbd>}
               </div>
             )}
           </div>

@@ -2,7 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReadingSectionCode } from '@shared/types/domain'
 import type { ReadingWrongBookItem, ReadingWrongBookUpdate } from '@shared/types/wrongbook'
 import { cn } from '../../lib/cn'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -40,6 +50,7 @@ export function ReadingReviewMode({
   onUpdate: (questionId: number, patch: ReadingWrongBookUpdate) => void
   onRequestAi?: (item: ReadingWrongBookItem) => void
 }): React.JSX.Element {
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const [index, setIndex] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const [results, setResults] = useState<boolean[]>([])
@@ -112,15 +123,24 @@ export function ReadingReviewMode({
     if (total === 0 || finished) return
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
+      if (isImeComposing(event) || isShortcutRecording() || hasOpenModal() || hasOpenPopover()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      if (event.key === 'Escape') {
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(event, 'wrongbook.exit', custom)) {
         event.preventDefault()
         onExit()
         return
       }
+
+      if (revealed && matchesShortcut(event, 'wrongbook.next', custom)) {
+        event.preventDefault()
+        next()
+        return
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return
 
       if (!revealed && current && current.passageType === 'careful') {
         const upper = event.key.toUpperCase()
@@ -128,18 +148,6 @@ export function ReadingReviewMode({
           event.preventDefault()
           choose(upper)
         }
-        return
-      }
-
-      if (
-        revealed &&
-        (event.key === 'Enter' ||
-          event.key === 'ArrowRight' ||
-          event.key === 'k' ||
-          event.key === 'K')
-      ) {
-        event.preventDefault()
-        next()
       }
     }
 
@@ -180,6 +188,9 @@ export function ReadingReviewMode({
   const paragraphLabels = current.paragraphs
     .map((p) => p.label?.trim().toUpperCase())
     .filter((l): l is string => Boolean(l))
+  const nextLabel = getEffectiveShortcutLabel('wrongbook.next', customShortcuts, '')
+  const nextCustomized = isShortcutCustomized('wrongbook.next', customShortcuts)
+  const exitLabel = getEffectiveShortcutLabel('wrongbook.exit', customShortcuts, '')
 
   return (
     <ReviewSessionShell
@@ -195,12 +206,23 @@ export function ReadingReviewMode({
               <Kbd>A</Kbd>–<Kbd>D</Kbd> 作答
             </span>
           )}
-          <span className="flex items-center gap-1">
-            <Kbd>Enter</Kbd> / <Kbd>→</Kbd> 下一题
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>Esc</Kbd> 退出
-          </span>
+          {nextLabel && (
+            <span className="flex items-center gap-1">
+              {nextCustomized ? (
+                <Kbd>{nextLabel}</Kbd>
+              ) : (
+                <>
+                  <Kbd>Enter</Kbd> / <Kbd>→</Kbd>
+                </>
+              )}{' '}
+              下一题
+            </span>
+          )}
+          {exitLabel && (
+            <span className="flex items-center gap-1">
+              <Kbd>{exitLabel}</Kbd> 退出
+            </span>
+          )}
         </>
       }
     >

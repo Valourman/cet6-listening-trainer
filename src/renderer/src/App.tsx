@@ -15,10 +15,12 @@ import { hasOpenModal } from './lib/shortcuts'
 import { bindVtNode, releaseVtNodes, resolveTabDirection, runViewTransition } from './lib/view-transition'
 import { useThemeTransition } from './hooks/useThemeTransition'
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts'
+import { useAnnotationContext } from './hooks/useAnnotationContext'
 import { TAB_WIDTH, TABS, isTabId, type Tab } from './navigation/tabs'
 import { useAmbientStore } from './stores/ambient.store'
 import { usePlayerStore } from './stores/player.store'
 import { DEFAULT_AMBIENT_TRACK_VOLUME, useSettingsStore } from './stores/settings.store'
+import { AnnotationOverlay, AnnotationPenButton } from './components/annotation'
 import {
   AmbientMixerPopover,
   AppShell,
@@ -28,7 +30,7 @@ import {
   ShortcutsHelpDialog,
   ThemeQuickSwitcher
 } from './components/layout'
-import { Button, ToastProvider, toast } from './components/ui'
+import { Button, InlineAlert, ToastProvider, toast } from './components/ui'
 import PaperLibraryPage, {
   type LevelFilter,
   type StartSessionOptions,
@@ -70,6 +72,7 @@ export default function App(): React.JSX.Element {
   const [activeSession, setActiveSession] = useState<ActivePaperSession | null>(null)
   const [sessionSubmitted, setSessionSubmitted] = useState(false)
   const [tab, setTab] = useState<Tab>('library')
+  useAnnotationContext(`tab:${tab}`, 0)
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [yearFilter, setYearFilter] = useState<'all' | number>('all')
@@ -249,9 +252,16 @@ export default function App(): React.JSX.Element {
     setIsSettingsOpen(true)
   }, [])
 
+  const mockLocked =
+    (activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive || readingMockLocked
+
   const navigateTab = useCallback(
     (next: Tab) => {
       const leavingPlayer = activeSession !== null
+      if (!leavingPlayer && mockLocked) {
+        toast.warn('当前处于全真模考锁定状态，请先交卷或退出考场')
+        return
+      }
       if (!leavingPlayer && next === tab) return
 
       const fromIdx = TABS.findIndex((t) => t.id === tab)
@@ -285,7 +295,7 @@ export default function App(): React.JSX.Element {
         refreshIncompleteMock()
       }
     },
-    [activeSession, tab, loadPapers, loadStatsOverview, refreshIncompleteMock]
+    [activeSession, mockLocked, tab, loadPapers, loadStatsOverview, refreshIncompleteMock]
   )
 
   const startPaperSession = useCallback(
@@ -365,8 +375,7 @@ export default function App(): React.JSX.Element {
     loadStatsOverview()
   }, [activeSession?.paperId, loadPapers, loadStatsOverview])
 
-  const mockLocked =
-    (activeSession?.mode === 'mock' && !sessionSubmitted) || mockArenaActive || readingMockLocked
+  const openPreferencesSettings = useCallback(() => openSettings('preferences'), [openSettings])
 
   useGlobalShortcuts({
     devGalleryOpen,
@@ -377,7 +386,8 @@ export default function App(): React.JSX.Element {
     setIsShortcutsOpen,
     commandDialogRef,
     mockLocked,
-    onNavigateTab: navigateTab
+    onNavigateTab: navigateTab,
+    onOpenSettings: openPreferencesSettings
   })
 
   const renderMainContent = (): React.JSX.Element => {
@@ -455,6 +465,7 @@ export default function App(): React.JSX.Element {
         settingsOpen={isSettingsOpen}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={toggleSidebar}
+        penSwitcher={<AnnotationPenButton />}
         ambientSwitcher={<AmbientMixerPopover />}
         themeSwitcher={
           <ThemeQuickSwitcher
@@ -495,18 +506,10 @@ export default function App(): React.JSX.Element {
         {tab === 'library' && (
           <div className="space-y-4">
             {incompleteMockTitle && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warn/45 bg-warn-soft/25 px-4 py-3">
-                <span className="text-fine text-ink">
-                  检测到未完成的全真整卷模考：<strong>{incompleteMockTitle}</strong>
-                </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setIncompleteMockTitle(null)}
-                  >
-                    稍后
-                  </Button>
+              <InlineAlert
+                tone="warn"
+                onDismiss={() => setIncompleteMockTitle(null)}
+                action={
                   <Button
                     size="xs"
                     variant="primary"
@@ -517,8 +520,10 @@ export default function App(): React.JSX.Element {
                   >
                     继续考场
                   </Button>
-                </div>
-              </div>
+                }
+              >
+                检测到未完成的全真整卷模考：<strong>{incompleteMockTitle}</strong>
+              </InlineAlert>
             )}
             <PaperLibraryPage
               papers={papers}
@@ -595,6 +600,10 @@ export default function App(): React.JSX.Element {
                 onGoLibrary={() => navigateTab('library')}
                 onNavigateTab={(target) => navigateTab(target)}
                 onOpenSettings={() => openSettings('preferences')}
+                onOpenWtSet={(setKey) => {
+                  setDeepLinkWtSetKey(setKey)
+                  navigateTab('writing-translation')
+                }}
                 initialSubject={wrongBookInitialSubject}
                 onConsumeInitialSubject={() => setWrongBookInitialSubject(undefined)}
               />
@@ -662,14 +671,21 @@ export default function App(): React.JSX.Element {
             sidebarCollapsed={sidebarCollapsed}
             onOpenSettings={() => openSettings('preferences')}
             onOpenShortcuts={() => setIsShortcutsOpen(true)}
+            onOpenShortcutsSettings={() => openSettings('shortcuts')}
             onOpenDevGallery={import.meta.env.DEV ? () => setDevGalleryOpen(true) : undefined}
           />
           <ShortcutsHelpDialog
             open={isShortcutsOpen}
             onClose={() => setIsShortcutsOpen(false)}
+            onCustomizeShortcuts={() => {
+              setIsShortcutsOpen(false)
+              openSettings('shortcuts')
+            }}
           />
         </>
       )}
+
+      <AnnotationOverlay />
     </ToastProvider>
   )
 }

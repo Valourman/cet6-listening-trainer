@@ -114,6 +114,7 @@ export default function QuestionList({
                       <Button
                         size="xs"
                         variant={aiOpen ? 'primary' : 'subtle'}
+                        aria-expanded={aiOpen}
                         leftIcon={<SparklesIcon size="xs" />}
                         onClick={() =>
                           setActiveAiSection((curr) =>

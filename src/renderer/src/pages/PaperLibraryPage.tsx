@@ -240,7 +240,7 @@ function PaperCard({
                 vtCardEl: cardRef.current
               })
             }
-            className="min-h-9 border border-accent/35 bg-accent-soft px-2 text-fine text-accent hover:bg-accent! hover:text-accent-ink!"
+            className="min-h-9 border border-accent/35 bg-accent-soft px-2 text-fine text-accent hover:bg-accent hover:text-accent-ink"
           >
             全真模考
           </Button>
@@ -264,7 +264,7 @@ function LibrarySkeletonGrid(): React.JSX.Element {
           <Skeleton variant="rect" className="h-4 max-w-12 shrink-0" />
         </div>
 
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3.5 @[640px]:grid-cols-2 @[960px]:grid-cols-3 @[1240px]:grid-cols-4">
           {SKELETON_CARD_IDS.map((idx) => (
             <div
               key={idx}
@@ -474,11 +474,11 @@ export default function PaperLibraryPage({
     : ''
 
   return (
-    <div className="rise">
+    <div className="rise @container">
       {/* 编辑式刊头：左栏刊物标题与学习状态 + 右栏单层续练入口 */}
       <section
         aria-label="听力真题刊头与学习状态"
-        className="grid grid-cols-1 gap-4 border-b border-line pb-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)] lg:items-end"
+        className="grid grid-cols-1 gap-4 border-b border-line pb-5 @[960px]:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.95fr)] @[960px]:items-end"
       >
         <div className="min-w-0">
           <div className="font-mono text-micro uppercase tracking-wider text-accent">
@@ -702,7 +702,7 @@ export default function PaperLibraryPage({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3.5 @[640px]:grid-cols-2 @[960px]:grid-cols-3 @[1240px]:grid-cols-4">
                   {group.papers.map((paper) => (
                     <PaperCard
                       key={paper.id}

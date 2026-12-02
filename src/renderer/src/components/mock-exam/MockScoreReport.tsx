@@ -5,7 +5,7 @@ import { stripGradingMetaBlock } from '@shared/grading-meta-strip'
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { useThemeScopeVersion } from '../../lib/css-color'
 import { PageHeader } from '../layout'
-import { Chart, chartPalette } from '../stats'
+import { Chart, chartPalette, tooltipBase } from '../stats'
 import {
   ArrowLeftIcon,
   Badge,
@@ -13,6 +13,7 @@ import {
   Collapsible,
   InlineAlert,
   MarkdownView,
+  Slider,
   SparklesIcon,
   Surface,
   toast
@@ -98,6 +99,10 @@ export default function MockScoreReport({
       report.translationScore !== null ? Math.round((report.translationScore / 106.5) * 100) : 0
 
     return {
+      backgroundColor: 'transparent',
+      tooltip: {
+        ...tooltipBase(palette)
+      },
       radar: {
         indicator: [
           { name: '听力 (248.5)', max: 100 },
@@ -107,6 +112,7 @@ export default function MockScoreReport({
         ],
         axisName: { color: palette.ink2, fontSize: 12 },
         splitLine: { lineStyle: { color: palette.line } },
+        splitArea: { show: true, areaStyle: { color: ['transparent', palette.surfaceSunken] } },
         axisLine: { lineStyle: { color: palette.line } }
       },
       series: [
@@ -422,29 +428,33 @@ export default function MockScoreReport({
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {RUBRIC_TIERS.map((tier) => (
-                    <button
-                      key={tier.raw15}
-                      type="button"
-                      onClick={() => setSelfWriting(tier.scaled)}
-                      className={`rounded-sm border px-2 py-1 text-caption transition-colors ${
-                        Math.abs(selfWriting - tier.scaled) < 0.2
-                          ? 'border-accent bg-accent-soft text-accent font-semibold'
-                          : 'border-line bg-surface text-ink-2'
-                      }`}
-                    >
-                      {tier.raw15}分 ({tier.scaled})
-                    </button>
-                  ))}
+                  {RUBRIC_TIERS.map((tier) => {
+                    const active = Math.abs(selfWriting - tier.scaled) < 0.2
+                    return (
+                      <button
+                        key={tier.raw15}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelfWriting(tier.scaled)}
+                        className={`rounded-sm border px-2 py-1 text-caption transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft font-semibold text-accent'
+                            : 'border-line bg-surface text-ink-2 hover:border-accent/50 hover:bg-surface-sunken hover:text-ink'
+                        }`}
+                      >
+                        {tier.raw15}分 ({tier.scaled})
+                      </button>
+                    )
+                  })}
                 </div>
-                <input
-                  type="range"
+                <Slider
                   min={0}
                   max={106.5}
                   step={0.5}
                   value={selfWriting}
-                  onChange={(e) => setSelfWriting(Number(e.target.value))}
-                  className="w-full accent-accent"
+                  onValueChange={setSelfWriting}
+                  aria-label="Part I 写作离线自评分数"
+                  valueText={`${selfWriting.toFixed(1)} / 106.5`}
                 />
               </div>
 
@@ -456,29 +466,33 @@ export default function MockScoreReport({
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {RUBRIC_TIERS.map((tier) => (
-                    <button
-                      key={tier.raw15}
-                      type="button"
-                      onClick={() => setSelfTranslation(tier.scaled)}
-                      className={`rounded-sm border px-2 py-1 text-caption transition-colors ${
-                        Math.abs(selfTranslation - tier.scaled) < 0.2
-                          ? 'border-accent bg-accent-soft text-accent font-semibold'
-                          : 'border-line bg-surface text-ink-2'
-                      }`}
-                    >
-                      {tier.raw15}分 ({tier.scaled})
-                    </button>
-                  ))}
+                  {RUBRIC_TIERS.map((tier) => {
+                    const active = Math.abs(selfTranslation - tier.scaled) < 0.2
+                    return (
+                      <button
+                        key={tier.raw15}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSelfTranslation(tier.scaled)}
+                        className={`rounded-sm border px-2 py-1 text-caption transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft font-semibold text-accent'
+                            : 'border-line bg-surface text-ink-2 hover:border-accent/50 hover:bg-surface-sunken hover:text-ink'
+                        }`}
+                      >
+                        {tier.raw15}分 ({tier.scaled})
+                      </button>
+                    )
+                  })}
                 </div>
-                <input
-                  type="range"
+                <Slider
                   min={0}
                   max={106.5}
                   step={0.5}
                   value={selfTranslation}
-                  onChange={(e) => setSelfTranslation(Number(e.target.value))}
-                  className="w-full accent-accent"
+                  onValueChange={setSelfTranslation}
+                  aria-label="Part IV 翻译离线自评分数"
+                  valueText={`${selfTranslation.toFixed(1)} / 106.5`}
                 />
               </div>
             </div>
@@ -500,16 +514,16 @@ export default function MockScoreReport({
           <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 lg:grid-cols-2">
             <div className="space-y-3 rounded-ctl border border-line bg-surface-sunken/40 p-4">
               <h3 className="text-body font-semibold text-ink">Part I 写作作答与官方范文对照</h3>
-              <p className="text-caption text-ink-3">{report.writingReference.directions}</p>
+              <p className="selectable text-caption text-ink-3">{report.writingReference.directions}</p>
               <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                 <span className="mb-1 block font-semibold text-ink">你的作文：</span>
-                <p className="whitespace-pre-wrap text-ink-2">
+                <p className="selectable whitespace-pre-wrap text-ink-2">
                   {report.writingContent || '（未填写）'}
                 </p>
               </div>
               <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                 <span className="mb-1 block font-semibold text-accent">参考范文：</span>
-                <p className="whitespace-pre-wrap text-ink-2">{report.writingReference.essay}</p>
+                <p className="selectable whitespace-pre-wrap text-ink-2">{report.writingReference.essay}</p>
               </div>
               {report.writingFeedback && (
                 <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
@@ -521,16 +535,16 @@ export default function MockScoreReport({
 
             <div className="space-y-3 rounded-ctl border border-line bg-surface-sunken/40 p-4">
               <h3 className="text-body font-semibold text-ink">Part IV 翻译作答与参考译文对照</h3>
-              <p className="text-caption text-ink-3">{report.translationReference.sourceCn}</p>
+              <p className="selectable text-caption text-ink-3">{report.translationReference.sourceCn}</p>
               <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                 <span className="mb-1 block font-semibold text-ink">你的译文：</span>
-                <p className="whitespace-pre-wrap text-ink-2">
+                <p className="selectable whitespace-pre-wrap text-ink-2">
                   {report.translationContent || '（未填写）'}
                 </p>
               </div>
               <div className="rounded-ctl border border-line bg-surface p-3 text-fine">
                 <span className="mb-1 block font-semibold text-accent">参考译文：</span>
-                <p className="whitespace-pre-wrap text-ink-2">
+                <p className="selectable whitespace-pre-wrap text-ink-2">
                   {report.translationReference.transEn}
                 </p>
               </div>

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
+import { useSettingsStore } from '../../stores/settings.store'
 import { formatClock } from '../../lib/format'
+import { getEffectiveShortcutLabel } from '../../lib/shortcuts'
 import { Button, Kbd, RepeatIcon } from '../ui'
 import { cn } from '../../lib/cn'
 
@@ -13,9 +15,13 @@ import { cn } from '../../lib/cn'
 export default function LoopControls(): React.JSX.Element {
   const loopRegion = usePlayerStore((s) => s.loopRegion)
   const pendingAMs = usePlayerStore((s) => s.pendingAMs)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const [hint, setHint] = useState<string | null>(null)
 
   const anchorMs = pendingAMs ?? loopRegion?.startMs ?? null
+  const markALabel = getEffectiveShortcutLabel('player.markA', customShortcuts, '')
+  const markBLabel = getEffectiveShortcutLabel('player.markB', customShortcuts, '')
+  const clearLoopLabel = getEffectiveShortcutLabel('player.clearLoop', customShortcuts, '')
 
   const markA = (): void => {
     setHint(null)
@@ -41,9 +47,14 @@ export default function LoopControls(): React.JSX.Element {
         A-B 复读
       </span>
 
-      <Button size="sm" variant="outline" onClick={markA} title="设 A 点（快捷键 [）">
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={markA}
+        title={markALabel ? `设 A 点（快捷键 ${markALabel}）` : '设 A 点'}
+      >
         <span>设 A</span>
-        <Kbd>[</Kbd>
+        {markALabel && <Kbd>{markALabel}</Kbd>}
       </Button>
 
       <Button
@@ -51,10 +62,16 @@ export default function LoopControls(): React.JSX.Element {
         variant="outline"
         onClick={markB}
         disabled={anchorMs === null}
-        title={anchorMs === null ? '请先设 A 点' : '设 B 点（快捷键 ]）'}
+        title={
+          anchorMs === null
+            ? '请先设 A 点'
+            : markBLabel
+              ? `设 B 点（快捷键 ${markBLabel}）`
+              : '设 B 点'
+        }
       >
         <span>设 B</span>
-        <Kbd>]</Kbd>
+        {markBLabel && <Kbd>{markBLabel}</Kbd>}
       </Button>
 
       <Button
@@ -62,7 +79,13 @@ export default function LoopControls(): React.JSX.Element {
         variant="ghost"
         onClick={clear}
         disabled={anchorMs === null && loopRegion === null}
-        title="清除 A-B（快捷键 Esc）"
+        title={
+          anchorMs === null && loopRegion === null
+            ? '当前未设置 A-B 复读区间'
+            : clearLoopLabel
+              ? `清除 A-B（快捷键 ${clearLoopLabel}）`
+              : '清除 A-B'
+        }
       >
         清除
       </Button>

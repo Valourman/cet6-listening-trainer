@@ -213,7 +213,7 @@ export default function WritingTranslationPage({
 
   const baseHeader = (
     <PageHeader
-      eyebrow="03 · WRITING & TRANSLATION"
+      eyebrow="04 · WRITING & TRANSLATION"
       title="写作翻译"
       description={
         sets
@@ -249,7 +249,7 @@ export default function WritingTranslationPage({
   return (
     <div>
       <PageHeader
-        eyebrow="03 · WRITING & TRANSLATION"
+        eyebrow="04 · WRITING & TRANSLATION"
         title="写作翻译"
         description={`2016–2026 年共 ${sets.length} 套真题（CET-4 / CET-6） · 30 分钟考场计时 · 范文与逐句精析 · AI 批改`}
         actions={
@@ -551,7 +551,7 @@ export default function WritingTranslationPage({
                                 setActivePractice({ setKey: item.id, taskType: 'translation' })
                             })
                           }
-                          className="min-h-9 border border-accent/35 bg-accent-soft text-accent hover:bg-accent! hover:text-accent-ink!"
+                          className="min-h-9 border border-accent/35 bg-accent-soft text-accent hover:border-accent hover:bg-accent hover:text-accent-ink"
                         >
                           翻译练习 + AI 指导
                         </Button>

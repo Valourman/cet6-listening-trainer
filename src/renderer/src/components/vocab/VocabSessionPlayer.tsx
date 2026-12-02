@@ -8,7 +8,16 @@ import type {
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
 import { speakUSWord, stopPronunciation, warmupUSVoices } from '../../lib/pronounce'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../../lib/shortcuts'
 import { useSettingsStore } from '../../stores/settings.store'
 import { ContentContainer, PageHeader } from '../layout'
 import {
@@ -17,6 +26,7 @@ import {
   Badge,
   Button,
   CheckCircleIcon,
+  Dialog,
   Kbd,
   Segmented,
   Surface,
@@ -87,12 +97,14 @@ export default function VocabSessionPlayer({
   onSwitchMode
 }: VocabSessionPlayerProps): React.JSX.Element {
   const vocabAutoPronounceUS = useSettingsStore((s) => s.vocabAutoPronounceUS)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const [activeSession, setActiveSession] = useState<WordbookSessionResult>(initialSession)
   const [queue, setQueue] = useState<WordbookWordCard[]>(initialSession.queue)
   const [index, setIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [pendingSwitchMode, setPendingSwitchMode] = useState<WordbookStudyMode | null>(null)
   const [addedToPersonal, setAddedToPersonal] = useState<Record<string, boolean>>({})
   const [stats, setStats] = useState({
     reviewed: 0,
@@ -320,30 +332,32 @@ export default function VocabSessionPlayer({
   useEffect(() => {
     if (isCompleted || !currentCard) return
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (isImeComposing(e) || hasOpenModal() || hasOpenPopover()) return
-      if (e.ctrlKey || e.metaKey || e.altKey) return
+      if (isImeComposing(e) || isShortcutRecording() || hasOpenModal() || hasOpenPopover()) return
 
       if (initialSession.mode === 'spelling') return
       if (isTextInputTarget(e.target)) return
 
-      if (e.key.toLowerCase() === 'r') {
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(e, 'vocab.pronounce', custom)) {
         e.preventDefault()
         speakUSWord(currentCard.word)
         return
       }
 
-      if (e.key.toLowerCase() === 'f') {
+      if (matchesShortcut(e, 'vocab.markFamiliar', custom)) {
         e.preventDefault()
         void handleMarkFamiliar()
         return
       }
 
       if (initialSession.mode === 'flashcard') {
-        if (!isFlipped && (e.key === ' ' || e.key === 'Enter')) {
+        if (!isFlipped && matchesShortcut(e, 'vocab.flipOrNext', custom)) {
           e.preventDefault()
           setIsFlipped(true)
           return
         }
+        if (e.ctrlKey || e.metaKey || e.altKey) return
         if (isFlipped) {
           const hit = FLASHCARD_RATINGS.find((r) => r.key === e.key)
           if (hit) {
@@ -353,12 +367,20 @@ export default function VocabSessionPlayer({
         }
       } else if (initialSession.mode === 'choice') {
         if (selectedChoice !== null) {
-          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') {
+          const matchedFlipOrNext = matchesShortcut(e, 'vocab.flipOrNext', custom)
+          const matchedDefaultArrowRight =
+            !isShortcutCustomized('vocab.flipOrNext', custom) &&
+            e.key === 'ArrowRight' &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey
+          if (matchedFlipOrNext || matchedDefaultArrowRight) {
             e.preventDefault()
             handleConfirmChoiceNext()
           }
           return
         }
+        if (e.ctrlKey || e.metaKey || e.altKey) return
         if (currentCard.choices) {
           const idx = ['1', '2', '3', '4'].indexOf(e.key)
           if (idx >= 0 && currentCard.choices[idx]) {
@@ -382,10 +404,24 @@ export default function VocabSessionPlayer({
     handleConfirmChoiceNext
   ])
 
+  const pronounceLabel = getEffectiveShortcutLabel('vocab.pronounce', customShortcuts, '')
+  const familiarLabel = getEffectiveShortcutLabel('vocab.markFamiliar', customShortcuts, '')
+  const flipOrNextLabel = getEffectiveShortcutLabel('vocab.flipOrNext', customShortcuts, '')
+  const flipOrNextCustomized = isShortcutCustomized('vocab.flipOrNext', customShortcuts)
+  const choiceNextHint = flipOrNextLabel ? (
+    flipOrNextCustomized ? (
+      <Kbd>{flipOrNextLabel}</Kbd>
+    ) : (
+      <>
+        <Kbd>Enter</Kbd> / <Kbd>Space</Kbd>
+      </>
+    )
+  ) : null
+
   return (
     <ContentContainer width="read" className="rise space-y-4">
       <PageHeader
-        eyebrow="05 · WORDBOOK TRAINER"
+        eyebrow="06 · WORDBOOK TRAINER"
         title={initialSession.book.title}
         aside={!isCompleted ? `${index + 1} / ${queue.length}` : '已完成'}
         actions={
@@ -395,7 +431,14 @@ export default function VocabSessionPlayer({
               aria-label="切换背词模式"
               options={MODE_OPTIONS}
               value={initialSession.mode}
-              onChange={(m) => onSwitchMode(initialSession.book.id, m)}
+              onChange={(m) => {
+                if (m === initialSession.mode) return
+                if (!isCompleted && stats.reviewed >= 1) {
+                  setPendingSwitchMode(m)
+                  return
+                }
+                onSwitchMode(initialSession.book.id, m)
+              }}
             />
             <Button
               variant="subtle"
@@ -474,9 +517,9 @@ export default function VocabSessionPlayer({
                       variant="ghost"
                       disabled={submitting}
                       onClick={() => void handleMarkFamiliar()}
-                      title="太简单直接跳过 (F)"
+                      title={familiarLabel ? `太简单直接跳过 (${familiarLabel})` : '太简单直接跳过'}
                     >
-                      标熟 (F)
+                      {familiarLabel ? `标熟 (${familiarLabel})` : '标熟'}
                     </Button>
                   )}
                 </div>
@@ -492,7 +535,10 @@ export default function VocabSessionPlayer({
 
             {/* 模式 1：极速翻卡 */}
             {initialSession.mode === 'flashcard' && (
-              <div className="flex flex-1 flex-col justify-between text-center">
+              <div
+                key={`${sessionId}-${index}-${currentCard.word}-flash`}
+                className="card-slide-in flex flex-1 flex-col justify-between text-center"
+              >
                 <div className="pt-4">
                   <div className="flex items-center justify-center gap-2">
                     <span
@@ -501,7 +547,10 @@ export default function VocabSessionPlayer({
                     >
                       {currentCard.word}
                     </span>
-                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
+                    <USPronounceButton
+                      word={currentCard.word}
+                      shortcutHint={pronounceLabel || undefined}
+                    />
                   </div>
                   {currentCard.phonetic && (
                     <p className="selectable mt-1 font-mono text-body text-ink-3">
@@ -551,9 +600,27 @@ export default function VocabSessionPlayer({
                     >
                       显示释义与真题例句
                     </Button>
-                    <span className="flex items-center gap-1.5 text-caption text-ink-3">
-                      按 <Kbd>Space</Kbd> 翻面 · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
-                    </span>
+                    {(flipOrNextLabel || pronounceLabel || familiarLabel) && (
+                      <span className="flex flex-wrap items-center justify-center gap-1.5 text-caption text-ink-3">
+                        {flipOrNextLabel && (
+                          <>
+                            按 <Kbd>{flipOrNextCustomized ? flipOrNextLabel : 'Space'}</Kbd> 翻面
+                          </>
+                        )}
+                        {flipOrNextLabel && (pronounceLabel || familiarLabel) && ' · '}
+                        {pronounceLabel && (
+                          <>
+                            <Kbd>{pronounceLabel}</Kbd> 重播美音
+                          </>
+                        )}
+                        {pronounceLabel && familiarLabel && ' · '}
+                        {familiarLabel && (
+                          <>
+                            <Kbd>{familiarLabel}</Kbd> 标熟跳过
+                          </>
+                        )}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -586,7 +653,10 @@ export default function VocabSessionPlayer({
 
             {/* 模式 2：四选一快刷 */}
             {initialSession.mode === 'choice' && (
-              <div className="flex flex-1 flex-col justify-between space-y-6">
+              <div
+                key={`${sessionId}-${index}-${currentCard.word}-choice`}
+                className="card-slide-in flex flex-1 flex-col justify-between space-y-6"
+              >
                 <div className="pt-4 text-center">
                   <div className="flex items-center justify-center gap-2">
                     <span
@@ -595,7 +665,10 @@ export default function VocabSessionPlayer({
                     >
                       {currentCard.word}
                     </span>
-                    <USPronounceButton word={currentCard.word} shortcutHint="R" />
+                    <USPronounceButton
+                      word={currentCard.word}
+                      shortcutHint={pronounceLabel || undefined}
+                    />
                   </div>
                   {currentCard.phonetic && (
                     <p className="mt-1 font-mono text-body text-ink-3">{currentCard.phonetic}</p>
@@ -633,7 +706,19 @@ export default function VocabSessionPlayer({
 
                   {selectedChoice === null ? (
                     <p className="pt-1 text-center text-caption text-ink-3">
-                      按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答（答错自动入生词本） · <Kbd>R</Kbd> 重播美音 · <Kbd>F</Kbd> 标熟跳过
+                      按 <Kbd>1</Kbd>–<Kbd>4</Kbd> 快速作答（答错自动入生词本）
+                      {pronounceLabel && (
+                        <>
+                          {' '}
+                          · <Kbd>{pronounceLabel}</Kbd> 重播美音
+                        </>
+                      )}
+                      {familiarLabel && (
+                        <>
+                          {' '}
+                          · <Kbd>{familiarLabel}</Kbd> 标熟跳过
+                        </>
+                      )}
                     </p>
                   ) : (
                     <div className="space-y-3 pt-2">
@@ -661,15 +746,18 @@ export default function VocabSessionPlayer({
                           {selectedChoice === currentCard.word ? (
                             <>
                               <Badge tone="ok">回答正确</Badge>
-                              <span className="text-caption text-ink-3">
-                                按 <Kbd>Enter</Kbd> / <Kbd>Space</Kbd> 进入下一个
-                              </span>
+                              {choiceNextHint && (
+                                <span className="text-caption text-ink-3">
+                                  按 {choiceNextHint} 进入下一个
+                                </span>
+                              )}
                             </>
                           ) : (
                             <>
                               <Badge tone="bad">回答有误</Badge>
                               <span className="text-caption text-ink-3">
-                                已安排本轮重刷 · 按 <Kbd>Enter</Kbd> / <Kbd>Space</Kbd> 继续
+                                已安排本轮重刷
+                                {choiceNextHint ? <> · 按 {choiceNextHint} 继续</> : null}
                               </span>
                             </>
                           )}
@@ -707,6 +795,40 @@ export default function VocabSessionPlayer({
           </Surface>
         )
       )}
+
+      <Dialog
+        open={pendingSwitchMode !== null}
+        onClose={() => setPendingSwitchMode(null)}
+        size="sm"
+        title="切换背词模式？"
+        description={`本轮已背 ${stats.reviewed} 词（已记录到今日学习进度），切换模式将按新模式重新载入待学队列。`}
+        footer={
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setPendingSwitchMode(null)}>
+              继续当前模式
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                const targetMode = pendingSwitchMode
+                setPendingSwitchMode(null)
+                if (targetMode) onSwitchMode(initialSession.book.id, targetMode)
+              }}
+            >
+              确认切换
+            </Button>
+          </>
+        }
+      >
+        <p className="text-body leading-relaxed text-ink-2">
+          确定要切换到「
+          <strong className="font-semibold text-ink">
+            {MODE_OPTIONS.find((o) => o.value === pendingSwitchMode)?.label ?? ''}
+          </strong>
+          」吗？
+        </p>
+      </Dialog>
     </ContentContainer>
   )
 }

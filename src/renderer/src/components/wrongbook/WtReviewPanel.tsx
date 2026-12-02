@@ -39,12 +39,14 @@ const SCORE_OPTIONS: SelectOption[] = [
 export interface WtReviewPanelProps {
   showAll: boolean
   onGoWt: () => void
+  onOpenWtSet?: (setKey: string) => void
   onSummaryChange: () => void
 }
 
 export function WtReviewPanel({
   showAll,
   onGoWt,
+  onOpenWtSet,
   onSummaryChange
 }: WtReviewPanelProps): React.JSX.Element {
   const [taskType, setTaskType] = useState<string>('all')
@@ -334,6 +336,7 @@ export function WtReviewPanel({
               onToggle={() => toggleExpand(item.submissionId)}
               onUpdate={updateItem}
               onGoWt={onGoWt}
+              onOpenWtSet={onOpenWtSet}
             />
           ))}
         </div>

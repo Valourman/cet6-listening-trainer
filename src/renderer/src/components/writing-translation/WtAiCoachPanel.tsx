@@ -4,6 +4,7 @@ import { extractScoreFromGradingText, stripGradingMetaBlock } from '@shared/grad
 import { call, isMissingApiKey } from '../../lib/ipc'
 import { subscribeAiRequest } from '../../lib/ai-stream'
 import { nextAiRequestId } from '../../lib/ai-request-id'
+import { isImeComposing } from '../../lib/shortcuts'
 import { cn } from '../../lib/cn'
 import AiReasoningBlock from '../ai/AiReasoningBlock'
 import {
@@ -100,6 +101,8 @@ export default function WtAiCoachPanel({
   const mountedRef = useRef(true)
   const copyTimerRef = useRef<number | null>(null)
   const activeModeRef = useRef<Exclude<WtAiCoachMode, 'chat'>>('outline')
+  const chatScrollRef = useRef<HTMLDivElement | null>(null)
+  const stickToBottomRef = useRef(true)
   const onGradeCompletedRef = useRef(onGradeCompleted)
   onGradeCompletedRef.current = onGradeCompleted
   const onTriggerConsumedRef = useRef(onTriggerConsumed)
@@ -319,6 +322,7 @@ export default function WtAiCoachPanel({
 
       const reqId = nextAiRequestId(`wt_chat_${setDetail.id}_${taskType}`)
       activeChatReqRef.current = reqId
+      stickToBottomRef.current = true
 
       unsubChatRef.current = subscribeAiRequest(reqId, {
         onChunk: (delta) => {
@@ -465,6 +469,19 @@ export default function WtAiCoachPanel({
     await call(() => window.api.ai.abort(id)).catch(() => {})
   }
 
+  useEffect(() => {
+    const el = chatScrollRef.current
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [chatHistory.length, chatStreamingReply, chatReasoning, chatStatus])
+
+  const handleChatScroll = (): void => {
+    const el = chatScrollRef.current
+    if (!el) return
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    stickToBottomRef.current = distanceToBottom <= 48
+  }
+
   const parsedScore =
     activeMode === 'grade'
       ? (isHistoryPreview
@@ -497,6 +514,7 @@ export default function WtAiCoachPanel({
     }
   ]
 
+  const isDraftEmpty = !userText.trim()
   const chips = taskType === 'writing' ? WRITING_CHIPS : TRANSLATION_CHIPS
 
   return (
@@ -507,18 +525,22 @@ export default function WtAiCoachPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             {modeTabs.map((m) => {
               const selected = activeMode === m.id && status !== 'idle'
+              const isDisabled = isDraftEmpty && (m.id === 'grade' || m.id === 'polish')
               return (
                 <button
                   key={m.id}
                   type="button"
-                  title={m.hint}
+                  disabled={isDisabled}
+                  title={isDisabled ? '请先在左侧输入或导入作答草稿后再使用此功能' : m.hint}
                   aria-pressed={selected}
                   onClick={() => void runCoachMode(m.id)}
                   className={cn(
                     'min-h-8 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
-                    selected
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-line bg-surface-sunken text-ink-2 hover:border-accent/50 hover:bg-surface hover:text-ink'
+                    isDisabled
+                      ? 'cursor-not-allowed border-line bg-surface-sunken text-ink-4 opacity-45'
+                      : selected
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-line bg-surface-sunken text-ink-2 hover:border-accent/50 hover:bg-surface hover:text-ink'
                   )}
                 >
                   {m.label}
@@ -680,7 +702,11 @@ export default function WtAiCoachPanel({
           chatStatus === 'streaming' ||
           chatStreamingReply ||
           chatReasoning.trim()) && (
-          <div className="max-h-80 space-y-2.5 overflow-y-auto rounded-ctl border border-line bg-surface-sunken p-3">
+          <div
+            ref={chatScrollRef}
+            onScroll={handleChatScroll}
+            className="max-h-80 space-y-2.5 overflow-y-auto rounded-ctl border border-line bg-surface-sunken p-3"
+          >
             {chatHistory.map((turn, idx) => (
               <div
                 key={idx}
@@ -755,7 +781,7 @@ export default function WtAiCoachPanel({
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e.nativeEvent)) {
                 e.preventDefault()
                 void sendChatQuestion()
               }

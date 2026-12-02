@@ -1,11 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/types/domain'
-import {
-  shouldHandleDictationKey,
-  type DictationResult,
-  type DictationToken
-} from '../../lib/dictation'
+import { type DictationResult, type DictationToken } from '../../lib/dictation'
 import { call } from '../../lib/ipc'
+import { getEffectiveShortcutLabel, isShortcutRecording, matchesShortcut } from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Button, IconButton, RotateCcwIcon, toast } from '../ui'
 import { cn } from '../../lib/cn'
 import SpeakerBadge from './SpeakerBadge'
@@ -48,7 +46,7 @@ interface DictationRowProps {
   inputText: string
   result: DictationResult | null
   onInputChange: (val: string) => void
-  onSubmit: () => void
+  onSubmit: (inputText: string) => void
   onReplay: () => void
   onSelect: () => void
 }
@@ -112,9 +110,17 @@ const DictationRow = memo(function DictationRow({
 }: DictationRowProps): React.JSX.Element {
   const inputRef = useRef<HTMLInputElement | null>(null)
   const isComposingRef = useRef(false)
+  const [draft, setDraft] = useState(inputText)
   const [showClozeHint, setShowClozeHint] = useState(false)
   const [addingWrongWords, setAddingWrongWords] = useState(false)
   const [addedWrongWords, setAddedWrongWords] = useState(false)
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
+  const submitLabel = getEffectiveShortcutLabel('dictation.submit', customShortcuts, '')
+  const replayLabel = getEffectiveShortcutLabel('dictation.replay', customShortcuts, '')
+
+  useEffect(() => {
+    setDraft(inputText)
+  }, [inputText])
 
   const { speaker, cleanText } = useMemo(
     () => resolveSpeaker(line.speaker, line.textEn),
@@ -187,27 +193,51 @@ const DictationRow = memo(function DictationRow({
   }, [isFocused])
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
-    const action = shouldHandleDictationKey({
-      key: event.key,
-      shiftKey: event.shiftKey,
-      isComposing: isComposingRef.current || event.nativeEvent.isComposing
-    })
+    if (isComposingRef.current || event.nativeEvent.isComposing || isShortcutRecording()) {
+      return
+    }
 
-    if (action === 'submit') {
-      event.preventDefault()
-      onSubmit()
-    } else if (action === 'replay') {
+    const custom = useSettingsStore.getState().customShortcuts
+    if (matchesShortcut(event.nativeEvent, 'dictation.replay', custom)) {
       event.preventDefault()
       onReplay()
+      return
+    }
+    if (matchesShortcut(event.nativeEvent, 'dictation.submit', custom)) {
+      event.preventDefault()
+      onSubmit(draft)
+      return
     }
   }
 
+  const inputPlaceholder = useMemo(() => {
+    if (submitLabel && replayLabel) {
+      return `听写输入（按 ${submitLabel} 判分进入下一句，${replayLabel} 重听）…`
+    }
+    if (submitLabel) {
+      return `听写输入（按 ${submitLabel} 判分进入下一句）…`
+    }
+    if (replayLabel) {
+      return `听写输入（按 ${replayLabel} 重听）…`
+    }
+    return '听写输入…'
+  }, [submitLabel, replayLabel])
+
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
       aria-current={isActive ? 'true' : undefined}
       className={cn(
-        'group relative rounded-ctl border-l-2 p-3 transition-colors duration-150',
+        'group relative cursor-pointer rounded-ctl border-l-2 p-3 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
         isActive
           ? 'border-l-accent bg-accent-soft/65'
           : 'border-l-transparent bg-surface-sunken/50 hover:bg-surface-sunken'
@@ -221,22 +251,18 @@ const DictationRow = memo(function DictationRow({
 
         <div className="flex items-center gap-2">
           {!result && (
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant={showClozeHint ? 'primary' : 'outline'}
+              aria-pressed={showClozeHint}
               onClick={(e) => {
                 e.stopPropagation()
                 setShowClozeHint((v) => !v)
               }}
-              className={cn(
-                'rounded-sm border px-2 py-0.5 text-micro transition-colors',
-                showClozeHint
-                  ? 'border-accent/45 bg-accent-soft text-accent'
-                  : 'border-line bg-surface text-ink-3 hover:text-ink-2'
-              )}
               title="显示实词首字母与词长轮廓提示，降低盲打门槛"
             >
               {showClozeHint ? '隐藏挖空提示' : '首字母提示'}
-            </button>
+            </Button>
           )}
           {result && missedWords.length > 0 && (
             <Button
@@ -255,7 +281,7 @@ const DictationRow = memo(function DictationRow({
             </Badge>
           )}
           <IconButton
-            label="重听本句 (Shift+Enter)"
+            label={replayLabel ? `重听本句 (${replayLabel})` : '重听本句'}
             size="sm"
             variant="outline"
             onClick={(e) => {
@@ -306,10 +332,15 @@ const DictationRow = memo(function DictationRow({
         <input
           ref={inputRef}
           type="text"
-          value={inputText}
+          value={draft}
           aria-label={`第 ${line.seq} 句听写输入`}
-          placeholder="听写输入（按 Enter 判分进入下一句，Shift+Enter 重听）…"
-          onChange={(e) => onInputChange(e.target.value)}
+          placeholder={inputPlaceholder}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => {
+            if (draft !== inputText) {
+              onInputChange(draft)
+            }
+          }}
           onKeyDown={handleKeyDown}
           onClick={(e) => e.stopPropagation()}
           onCompositionStart={() => {
@@ -333,7 +364,7 @@ const DictationRow = memo(function DictationRow({
           size="sm"
           onClick={(e) => {
             e.stopPropagation()
-            onSubmit()
+            onSubmit(draft)
           }}
           className="shrink-0"
         >

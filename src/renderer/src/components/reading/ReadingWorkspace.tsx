@@ -9,6 +9,7 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { useAnnotationContext } from '../../hooks/useAnnotationContext'
 import { PageErrorState, PageLoadingState } from '../layout'
 import {
   AlertTriangleIcon,
@@ -16,6 +17,7 @@ import {
   Badge,
   Button,
   ClockIcon,
+  Dialog,
   Surface,
   toast
 } from '../ui'
@@ -138,6 +140,7 @@ export default function ReadingWorkspace({
   const [activeSection, setActiveSection] = useState<ReadingSectionCode>(
     scope === 'full' ? 'A' : scope
   )
+  useAnnotationContext(`reading:${paperId}:${activeSection}`, 15)
   const [answers, setAnswers] = useState<Record<number, string | null>>({})
   const [flagged, setFlagged] = useState<Record<number, boolean>>({})
   const [showPosHints, setShowPosHints] = useState(mode === 'practice')
@@ -146,6 +149,8 @@ export default function ReadingWorkspace({
   const [result, setResult] = useState<ReadingAttemptResult | null>(null)
   const [addingUnanswered, setAddingUnanswered] = useState(false)
   const [unansweredAdded, setUnansweredAdded] = useState(false)
+  const [confirmBackOpen, setConfirmBackOpen] = useState(false)
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false)
 
   const [aiTrigger, setAiTrigger] = useState<ReadingAiTrigger | null>(null)
   const aiSeqRef = useRef(0)
@@ -304,18 +309,27 @@ export default function ReadingWorkspace({
   }
 
   const isMockRunning = mode === 'mock' && !result
+  const unansweredCount = Math.max(0, allQuestions.length - answeredCount)
+
+  const handleRequestBack = (): void => {
+    if (!result && (answeredCount >= 1 || mode === 'mock')) {
+      setConfirmBackOpen(true)
+      return
+    }
+    onBack()
+  }
 
   return (
-    <div className="space-y-4">
+    <div className="@container/reading-ws flex flex-col gap-4 @[920px]/reading-ws:h-[calc(100dvh-6.25rem)] @[920px]/reading-ws:min-h-[34rem]">
       {/* 顶部控制栏 */}
-      <Surface elevation="raised" padding="sm">
+      <Surface elevation="raised" padding="sm" className="shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <Button
               size="sm"
               variant="subtle"
               leftIcon={<ArrowLeftIcon size="sm" />}
-              onClick={onBack}
+              onClick={handleRequestBack}
             >
               返回题库
             </Button>
@@ -335,20 +349,28 @@ export default function ReadingWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             {!isMockRunning && (
               <>
-                <Button
-                  size="xs"
-                  variant={showPosHints ? 'primary' : 'outline'}
-                  onClick={() => setShowPosHints((v) => !v)}
-                >
-                  词性透视 {showPosHints ? '开' : '关'}
-                </Button>
-                <Button
-                  size="xs"
-                  variant={highlightFocus ? 'primary' : 'outline'}
-                  onClick={() => setHighlightFocus((v) => !v)}
-                >
-                  差异焦点 {highlightFocus ? '开' : '关'}
-                </Button>
+                {activeSection === 'A' && (
+                  <Button
+                    size="xs"
+                    variant={showPosHints ? 'primary' : 'outline'}
+                    aria-pressed={showPosHints}
+                    title="在 Section A 选词填空词池中显示词性与中文提示"
+                    onClick={() => setShowPosHints((v) => !v)}
+                  >
+                    词性透视 {showPosHints ? '开' : '关'}
+                  </Button>
+                )}
+                {(activeSection === 'C1' || activeSection === 'C2') && (
+                  <Button
+                    size="xs"
+                    variant={highlightFocus ? 'primary' : 'outline'}
+                    aria-pressed={highlightFocus}
+                    title="在 Section C 仔细阅读选项中淡化共现词、高亮差异核心词"
+                    onClick={() => setHighlightFocus((v) => !v)}
+                  >
+                    差异焦点 {highlightFocus ? '开' : '关'}
+                  </Button>
+                )}
               </>
             )}
 
@@ -371,7 +393,7 @@ export default function ReadingWorkspace({
                 size="sm"
                 variant="primary"
                 loading={submitting}
-                onClick={() => void handleSubmit()}
+                onClick={() => setConfirmSubmitOpen(true)}
               >
                 交卷判分 ({answeredCount}/{allQuestions.length})
               </Button>
@@ -382,7 +404,7 @@ export default function ReadingWorkspace({
 
       {/* 交卷成绩汇总条 */}
       {result && (
-        <Surface elevation="raised" padding="md" className="rise-subtle">
+        <Surface elevation="raised" padding="md" className="rise-subtle shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-baseline gap-4">
               <div>
@@ -479,6 +501,7 @@ export default function ReadingWorkspace({
         onAskAiQuestion={openAiQuestion}
         onAskAiCloze={openAiCloze}
         onAskAiLongSentence={openAiLongSentence}
+        className="@[920px]/reading-ws:min-h-0 @[920px]/reading-ws:flex-1"
       />
 
       <ReadingAiPanel
@@ -486,6 +509,67 @@ export default function ReadingWorkspace({
         onClose={() => setAiTrigger(null)}
         onOpenSettings={onOpenSettings}
       />
+
+      <Dialog
+        open={confirmBackOpen}
+        onClose={() => setConfirmBackOpen(false)}
+        size="sm"
+        title={mode === 'mock' ? '模考尚未交卷，确认退出？' : '当前作答尚未交卷，确认返回题库？'}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmBackOpen(false)}>
+              继续作答
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setConfirmBackOpen(false)
+                onBack()
+              }}
+            >
+              确认退出
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          {mode === 'mock'
+            ? '当前限时阅读模考尚未交卷，退出将放弃本次模考进度与作答记录。'
+            : `当前已作答 ${answeredCount} / ${allQuestions.length} 题，尚未交卷判分，返回后本次作答记录不会保存。`}
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={confirmSubmitOpen}
+        onClose={() => setConfirmSubmitOpen(false)}
+        size="sm"
+        title={unansweredCount > 0 ? `还有 ${unansweredCount} 题未作答，确认交卷？` : '确认交卷？'}
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmSubmitOpen(false)}>
+              再检查一下
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={submitting}
+              onClick={() => {
+                setConfirmSubmitOpen(false)
+                void handleSubmit()
+              }}
+            >
+              确认交卷
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          {mode === 'mock'
+            ? `交卷后将立即停止计时并结算 248.5 分制阅读成绩。${unansweredCount > 0 ? `当前仍有 ${unansweredCount} 题未作答。` : ''}`
+            : `交卷后立即判分并展开逐题解析。${unansweredCount > 0 ? `当前仍有 ${unansweredCount} 题未作答，未作答题按答错计入正确率。` : '所有题目均已作答。'}`}
+        </p>
+      </Dialog>
     </div>
   )
 }

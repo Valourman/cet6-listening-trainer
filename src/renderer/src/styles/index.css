@@ -266,6 +266,7 @@
   --shadow-card: 0 1px 3px oklch(0.18 0.014 70 / 0.05), 0 1px 2px oklch(0.18 0.014 70 / 0.03);
   --shadow-float:
     0 18px 36px -10px oklch(0.18 0.014 70 / 0.14), 0 4px 12px -2px oklch(0.18 0.014 70 / 0.06);
+  --scroll-shadow-color: oklch(0.18 0.014 70 / 0.10);
 
   background-color: var(--color-canvas);
   color: var(--color-ink);
@@ -320,6 +321,7 @@
     0 2px 8px -2px oklch(0.04 0.006 75 / 0.42), 0 1px 0 oklch(0.95 0.008 82 / 0.04) inset;
   --shadow-float:
     0 20px 44px -10px oklch(0.04 0.006 75 / 0.65), 0 0 0 1px oklch(0.38 0.012 75 / 0.45);
+  --scroll-shadow-color: oklch(0.04 0.006 75 / 0.30);
 
   background-color: var(--color-canvas);
   color: var(--color-ink);
@@ -375,6 +377,7 @@
     0 2px 10px -2px oklch(0.02 0.006 250 / 0.5), 0 1px 0 oklch(0.96 0.008 82 / 0.04) inset;
   --shadow-float:
     0 24px 52px -12px oklch(0.02 0.006 250 / 0.75), 0 0 0 1px oklch(0.38 0.014 250 / 0.45);
+  --scroll-shadow-color: oklch(0.02 0.006 250 / 0.34);
 
   background-color: var(--color-canvas);
   color: var(--color-ink);
@@ -830,18 +833,57 @@ dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing]))::bac
   opacity: 0;
   color: var(--color-ink);
   background-color: var(--color-surface);
+  transform-origin: top left;
   transition-property: opacity, transform, display, overlay;
   transition-duration: var(--dur-fast);
   transition-timing-function: var(--ease-standard);
   transition-behavior: allow-discrete;
 
   @media (prefers-reduced-motion: no-preference) {
-    transform: translateY(4px) scale(0.98);
+    transform: translateY(-4px) scale(0.97);
   }
 
   @media (prefers-reduced-motion: reduce) {
     transition-duration: var(--dur-instant);
   }
+}
+
+[popover].ui-popover[data-placement='top'] {
+  transform-origin: bottom center;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateY(4px) scale(0.97);
+  }
+}
+
+[popover].ui-popover[data-placement='bottom'] {
+  transform-origin: top center;
+}
+
+[popover].ui-popover[data-placement='bottom-start'] {
+  transform-origin: top left;
+}
+
+[popover].ui-popover[data-placement='bottom-end'] {
+  transform-origin: top right;
+}
+
+[popover].ui-popover[data-placement='right'] {
+  transform-origin: center left;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateX(-4px) scale(0.97);
+  }
+}
+
+[popover].ui-popover[data-placement='left'] {
+  transform-origin: center right;
+  @media (prefers-reduced-motion: no-preference) {
+    transform: translateX(4px) scale(0.97);
+  }
+}
+
+[popover].ui-popover.ui-popover-anchored {
+  max-block-size: calc(100dvh - 64px);
+  overflow-y: auto;
 }
 
 [popover].ui-popover:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
@@ -855,7 +897,31 @@ dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing]))::bac
     transform: none;
 
     @starting-style {
-      transform: translateY(4px) scale(0.98);
+      transform: translateY(-4px) scale(0.97);
+    }
+  }
+}
+
+[popover].ui-popover[data-placement='top']:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+  @media (prefers-reduced-motion: no-preference) {
+    @starting-style {
+      transform: translateY(4px) scale(0.97);
+    }
+  }
+}
+
+[popover].ui-popover[data-placement='right']:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+  @media (prefers-reduced-motion: no-preference) {
+    @starting-style {
+      transform: translateX(-4px) scale(0.97);
+    }
+  }
+}
+
+[popover].ui-popover[data-placement='left']:is(:popover-open, .\:popover-open):where(:not([data-closing])) {
+  @media (prefers-reduced-motion: no-preference) {
+    @starting-style {
+      transform: translateX(4px) scale(0.97);
     }
   }
 }
@@ -866,6 +932,8 @@ dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing]))::bac
     margin: 0;
     margin-block: 6px;
     max-inline-size: calc(100vw - 24px);
+    max-block-size: calc(100dvh - 64px);
+    overflow-y: auto;
     position-area: block-end span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
@@ -889,11 +957,160 @@ dialog.ui-dialog[data-fast-dialog='true'][open]:where(:not([data-closing]))::bac
     position-area: block-end span-inline-start;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
+
+  [popover].ui-popover.ui-popover-anchored[data-placement='right'] {
+    margin-block: 0;
+    margin-inline: 6px;
+    position-area: inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
+  }
+
+  [popover].ui-popover.ui-popover-anchored[data-placement='left'] {
+    margin-block: 0;
+    margin-inline: 6px;
+    position-area: inline-start;
+    position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block;
+  }
 }
 
 @supports not selector(:popover-open) {
   [popover].ui-popover:not(.\:popover-open) {
     display: none;
+  }
+}
+
+/* ============================================================================
+ * 滚动阴影 (.ui-scroll-shadows) 与横向边缘渐隐 (.ui-scroll-fade-x)
+ * 注：@property 仅注册非颜色长度变量，严禁注册 <color> token
+ * ============================================================================ */
+
+@property --fade-start {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+.ui-scroll-shadows::before,
+.ui-scroll-shadows::after {
+  content: '';
+  display: block;
+  position: sticky;
+  left: 0;
+  right: 0;
+  height: 16px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-standard);
+}
+
+.ui-scroll-shadows::before {
+  top: 0;
+  margin-bottom: -16px;
+  background: linear-gradient(to bottom, var(--scroll-shadow-color), transparent);
+}
+
+.ui-scroll-shadows::after {
+  bottom: 0;
+  margin-top: -16px;
+  background: linear-gradient(to top, var(--scroll-shadow-color), transparent);
+}
+
+@supports (container-type: scroll-state) {
+  .ui-scroll-shadows {
+    container-type: scroll-state;
+  }
+
+  @container scroll-state(scrollable: block-start) {
+    .ui-scroll-shadows::before {
+      opacity: 1;
+    }
+  }
+
+  @container scroll-state(scrollable: block-end) {
+    .ui-scroll-shadows::after {
+      opacity: 1;
+    }
+  }
+}
+
+@keyframes ui-scroll-shadow-top {
+  0% {
+    opacity: 0;
+  }
+  6%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-scroll-shadow-bottom {
+  0%,
+  94% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  @supports (animation-timeline: scroll()) {
+    .ui-scroll-shadows::before {
+      animation: ui-scroll-shadow-top linear both;
+      animation-timeline: scroll(nearest block);
+    }
+
+    .ui-scroll-shadows::after {
+      animation: ui-scroll-shadow-bottom linear both;
+      animation-timeline: scroll(nearest block);
+    }
+  }
+}
+
+@keyframes ui-scroll-fade-x-start {
+  0% {
+    --fade-start: 0px;
+  }
+  8%,
+  100% {
+    --fade-start: 24px;
+  }
+}
+
+@keyframes ui-scroll-fade-x-end {
+  0%,
+  92% {
+    --fade-end: 24px;
+  }
+  100% {
+    --fade-end: 0px;
+  }
+}
+
+.ui-scroll-fade-x {
+  scroll-padding-inline: 24px;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+@supports (animation-timeline: scroll()) {
+  .ui-scroll-fade-x {
+    animation:
+      ui-scroll-fade-x-start linear both,
+      ui-scroll-fade-x-end linear both;
+    animation-timeline: scroll(self inline), scroll(self inline);
   }
 }
 

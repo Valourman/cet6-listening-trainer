@@ -131,6 +131,7 @@ export function AmbientMixerPopover({
   return (
     <Popover
       placement="bottom-end"
+      aria-label="专注声场混音面板"
       className="w-80 p-3"
       renderTrigger={(triggerProps, { open }) => (
         <Button
@@ -157,7 +158,7 @@ export function AmbientMixerPopover({
               <ChevronDownIcon
                 size="xs"
                 className={cn(
-                  'opacity-70 transition-transform duration-150 group-hover:opacity-100',
+                  'opacity-70 transition-opacity duration-150 motion-safe:transition-[transform,opacity] group-hover:opacity-100',
                   open && 'rotate-180 opacity-100'
                 )}
               />
@@ -259,7 +260,7 @@ export function AmbientMixerPopover({
               未检测到音频文件。可点击下方「打开音频目录」放入 .opus / .mp3 / .m4a 文件后刷新。
             </div>
           ) : (
-            <div className="max-h-56 space-y-2.5 overflow-y-auto pr-0.5">
+            <div className="ui-scroll-shadows max-h-56 space-y-2.5 overflow-y-auto pr-0.5">
               {tracks.map((track) => {
                 const pref = ambientTracks[track.id] ?? {
                   enabled: false,

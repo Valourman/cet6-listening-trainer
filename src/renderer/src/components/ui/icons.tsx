@@ -804,3 +804,75 @@ export function FolderOpenIcon(props: IconProps): React.JSX.Element {
     </StrokeIcon>
   )
 }
+
+/* ============================================================================
+ * 做题圈点画笔图标
+ * ============================================================================ */
+
+export function HighlighterIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m9 11-6 6v3h9l3-3" />
+      <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+    </StrokeIcon>
+  )
+}
+
+export function EraserIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+      <path d="M22 21H7" />
+      <path d="m5 11 9 9" />
+    </StrokeIcon>
+  )
+}
+
+export function CursorArrowIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M4 4l7.07 17 2.51-7.39L21 11.07z" />
+    </StrokeIcon>
+  )
+}
+
+export function SlashLineIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <line x1="5" y1="19" x2="19" y2="5" />
+      <circle cx="5" cy="19" r="1.5" />
+      <circle cx="19" cy="5" r="1.5" />
+    </StrokeIcon>
+  )
+}
+
+export function UndoIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M3 7v6h6" />
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+    </StrokeIcon>
+  )
+}
+
+export function RedoIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <path d="M21 7v6h-6" />
+      <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13" />
+    </StrokeIcon>
+  )
+}
+
+export function GripVerticalIcon(props: IconProps): React.JSX.Element {
+  return (
+    <StrokeIcon {...props}>
+      <circle cx="9" cy="5" r="1" />
+      <circle cx="9" cy="12" r="1" />
+      <circle cx="9" cy="19" r="1" />
+      <circle cx="15" cy="5" r="1" />
+      <circle cx="15" cy="12" r="1" />
+      <circle cx="15" cy="19" r="1" />
+    </StrokeIcon>
+  )
+}

@@ -12,6 +12,15 @@ import {
   isBuiltinThemeId,
   type CustomThemeItem
 } from '../lib/theme-presets'
+import {
+  SHORTCUT_ACTION_MAP,
+  getEffectiveShortcut,
+  isShortcutActionId,
+  sanitizeCustomShortcuts,
+  validateShortcutChordForAction,
+  type CustomShortcutMap,
+  type ShortcutActionId
+} from '../lib/shortcuts'
 
 export const DEFAULT_LIGHT_THEME_ID = 'editorial-paper'
 export const DEFAULT_DARK_THEME_ID = 'editorial-ink'
@@ -94,6 +103,8 @@ export interface SettingsState {
   ambientDuckingMode: AmbientDuckingMode
   /** 白噪音各音轨启用状态与独立音量配置 */
   ambientTracks: Record<string, AmbientTrackPreference>
+  /** 自定义快捷键覆写映射（仅存覆写项，'' 表示主动禁用） */
+  customShortcuts: CustomShortcutMap
   setHideTranscript: (hide: boolean) => void
   setHideStem: (hide: boolean) => void
   setHighlightOptionFocus: (enabled: boolean) => void
@@ -125,6 +136,15 @@ export interface SettingsState {
   setAmbientMasterVolume: (volume: number) => void
   setAmbientDuckingMode: (mode: AmbientDuckingMode) => void
   setAmbientTrackState: (trackId: string, patch: Partial<AmbientTrackPreference>) => void
+  setCustomShortcut: (actionId: ShortcutActionId, chord: string) => void
+  swapOrReplaceShortcut: (
+    actionId: ShortcutActionId,
+    chord: string,
+    conflictActionId: ShortcutActionId,
+    mode: 'swap' | 'replace'
+  ) => void
+  resetCustomShortcut: (actionId: ShortcutActionId) => void
+  resetAllCustomShortcuts: () => void
 }
 
 let customIdSeq = 0
@@ -367,6 +387,10 @@ export function mergeSettingsState(
     raw.ambientTracks !== undefined
       ? sanitizeAmbientTracks(raw.ambientTracks, currentState.ambientTracks)
       : currentState.ambientTracks
+  const customShortcuts =
+    raw.customShortcuts !== undefined
+      ? sanitizeCustomShortcuts(raw.customShortcuts)
+      : currentState.customShortcuts
 
   return {
     ...currentState,
@@ -400,7 +424,8 @@ export function mergeSettingsState(
     dailyGoalMinutes,
     ambientMasterVolume,
     ambientDuckingMode,
-    ambientTracks
+    ambientTracks,
+    customShortcuts
   }
 }
 
@@ -456,6 +481,7 @@ export const useSettingsStore = create<SettingsState>()(
       ambientMasterVolume: DEFAULT_AMBIENT_MASTER_VOLUME,
       ambientDuckingMode: DEFAULT_AMBIENT_DUCKING_MODE,
       ambientTracks: cloneDefaultAmbientTracks(),
+      customShortcuts: {},
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
@@ -653,7 +679,81 @@ export const useSettingsStore = create<SettingsState>()(
             }
           }
         })
-      }
+      },
+      setCustomShortcut: (actionId, chord) => {
+        if (!isShortcutActionId(actionId)) return
+        if (chord === '') {
+          set((state) => ({
+            customShortcuts: {
+              ...state.customShortcuts,
+              [actionId]: ''
+            }
+          }))
+          return
+        }
+        const validation = validateShortcutChordForAction(chord, actionId)
+        if (!validation.ok) return
+        const defaultChord = SHORTCUT_ACTION_MAP[actionId].defaultChord
+        set((state) => {
+          const next: CustomShortcutMap = { ...state.customShortcuts }
+          if (validation.normalized === defaultChord) {
+            delete next[actionId]
+          } else {
+            next[actionId] = validation.normalized
+          }
+          return { customShortcuts: next }
+        })
+      },
+      swapOrReplaceShortcut: (actionId, chord, conflictActionId, mode) => {
+        if (!isShortcutActionId(actionId) || !isShortcutActionId(conflictActionId)) return
+        if (actionId === conflictActionId) return
+
+        const validation = validateShortcutChordForAction(chord, actionId)
+        if (!validation.ok) return
+        const normalizedNewChord = validation.normalized
+
+        set((state) => {
+          const next: CustomShortcutMap = { ...state.customShortcuts }
+          const assignAction = (targetId: ShortcutActionId, targetChord: string): void => {
+            if (targetChord === SHORTCUT_ACTION_MAP[targetId].defaultChord) {
+              delete next[targetId]
+            } else {
+              next[targetId] = targetChord
+            }
+          }
+
+          if (mode === 'swap') {
+            const prevTargetChord = getEffectiveShortcut(actionId, state.customShortcuts)
+            if (prevTargetChord === '') {
+              assignAction(actionId, normalizedNewChord)
+              next[conflictActionId] = ''
+            } else {
+              const swapValidation = validateShortcutChordForAction(
+                prevTargetChord,
+                conflictActionId
+              )
+              if (!swapValidation.ok) return state
+              assignAction(actionId, normalizedNewChord)
+              assignAction(conflictActionId, swapValidation.normalized)
+            }
+          } else {
+            assignAction(actionId, normalizedNewChord)
+            next[conflictActionId] = ''
+          }
+
+          return { customShortcuts: next }
+        })
+      },
+      resetCustomShortcut: (actionId) => {
+        if (!isShortcutActionId(actionId)) return
+        set((state) => {
+          if (!(actionId in state.customShortcuts)) return state
+          const next: CustomShortcutMap = { ...state.customShortcuts }
+          delete next[actionId]
+          return { customShortcuts: next }
+        })
+      },
+      resetAllCustomShortcuts: () => set({ customShortcuts: {} })
     }),
     {
       name: SETTINGS_STORAGE_KEY,

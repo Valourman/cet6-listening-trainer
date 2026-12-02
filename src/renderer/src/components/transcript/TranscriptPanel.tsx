@@ -263,8 +263,11 @@ export default function TranscriptPanel({
     setFocusedDictationId(line.id)
   }
 
-  const handleSubmitDictation = (line: TranscriptLine): void => {
-    const text = dictationInputs[line.id] ?? ''
+  const handleSubmitDictation = (line: TranscriptLine, submittedText?: string): void => {
+    const text = submittedText ?? dictationInputs[line.id] ?? ''
+    if (submittedText !== undefined && dictationInputs[line.id] !== submittedText) {
+      setDictationInputs((prev) => ({ ...prev, [line.id]: submittedText }))
+    }
     const { cleanText } = resolveSpeaker(line.speaker, line.textEn)
     const res = diffDictation(cleanText, text)
     setDictationResults((prev) => ({ ...prev, [line.id]: res }))
@@ -301,7 +304,9 @@ export default function TranscriptPanel({
       ensureLineVisible(nextLine)
       onSeek(nextLine.startMs)
       applyLineLoop(nextLine)
+      resumeAutoScrollState()
       setFocusedDictationId(nextLine.id)
+      requestAnimationFrame(() => scrollRowToGoldenPosition(nextLine.id))
     }
   }
 
@@ -321,7 +326,7 @@ export default function TranscriptPanel({
       number,
       {
         onInputChange: (val: string) => void
-        onSubmit: () => void
+        onSubmit: (val: string) => void
         onReplay: () => void
         onSelect: () => void
       }
@@ -330,7 +335,7 @@ export default function TranscriptPanel({
       map.set(line.id, {
         onInputChange: (val: string) =>
           setDictationInputs((prev) => ({ ...prev, [line.id]: val })),
-        onSubmit: () => dictationActionsRef.current.onSubmit(line),
+        onSubmit: (val: string) => dictationActionsRef.current.onSubmit(line, val),
         onReplay: () => dictationActionsRef.current.onReplay(line),
         onSelect: () => dictationActionsRef.current.onSelect(line)
       })
@@ -477,6 +482,7 @@ export default function TranscriptPanel({
             <Button
               variant={dictationMode ? 'primary' : 'subtle'}
               size="sm"
+              aria-pressed={dictationMode}
               leftIcon={<PenLineIcon size="xs" />}
               onClick={toggleDictationMode}
               title={dictationMode ? '退出听写模式' : '开启逐句听写精听模式'}
@@ -512,7 +518,12 @@ export default function TranscriptPanel({
             {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
           </span>
           {!forceHideTranscript && !dictationMode && globalHideTranscript && (
-            <Button variant="ghost" size="sm" onClick={() => setTemporaryShow((v) => !v)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={temporaryShow}
+              onClick={() => setTemporaryShow((v) => !v)}
+            >
               {temporaryShow ? '收起原文' : '查看原文'}
             </Button>
           )}
@@ -595,6 +606,7 @@ export default function TranscriptPanel({
                       <Button
                         variant={activeAiSection === section.code ? 'primary' : 'subtle'}
                         size="sm"
+                        aria-expanded={activeAiSection === section.code}
                         leftIcon={<SparklesIcon size="xs" />}
                         onClick={() =>
                           setActiveAiSection((curr) =>
@@ -623,6 +635,7 @@ export default function TranscriptPanel({
                   <Button
                     variant="ghost"
                     size="sm"
+                    aria-expanded={false}
                     leftIcon={<ChevronDownIcon size="xs" />}
                     onClick={() => setRevealed((prev) => new Set(prev).add(section.code))}
                     className="mt-2 w-full justify-start text-ink-3"
@@ -653,7 +666,10 @@ export default function TranscriptPanel({
                               ((val) =>
                                 setDictationInputs((prev) => ({ ...prev, [line.id]: val })))
                             }
-                            onSubmit={rowHandlers?.onSubmit ?? (() => handleSubmitDictation(line))}
+                            onSubmit={
+                              rowHandlers?.onSubmit ??
+                              ((val) => handleSubmitDictation(line, val))
+                            }
                             onReplay={rowHandlers?.onReplay ?? (() => handleReplayDictation(line))}
                             onSelect={rowHandlers?.onSelect ?? (() => handleSelectDictation(line))}
                           />

@@ -109,8 +109,18 @@ export default function WordbookDashboard({
               )}
             >
               <div
-                className="cursor-pointer space-y-3"
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={`选择词书：${book.title}`}
+                className="cursor-pointer space-y-3 rounded-ctl focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
                 onClick={() => onSelectBook(book.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelectBook(book.id)
+                  }
+                }}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -140,10 +150,22 @@ export default function WordbookDashboard({
                   </div>
                   <div className="relative h-2 w-full overflow-hidden rounded-pill bg-surface-sunken">
                     <div
+                      role="progressbar"
+                      aria-label={`${book.title} 已学进度`}
+                      aria-valuemin={0}
+                      aria-valuemax={book.totalWords}
+                      aria-valuenow={book.learnedCount}
+                      aria-valuetext={`已学 ${book.learnedCount} / ${book.totalWords} 词 (${learnedPct}%)`}
                       className="absolute inset-y-0 left-0 rounded-pill bg-accent/35 transition-[width] duration-200"
                       style={{ width: `${learnedPct}%` }}
                     />
                     <div
+                      role="progressbar"
+                      aria-label={`${book.title} 已熟进度`}
+                      aria-valuemin={0}
+                      aria-valuemax={book.totalWords}
+                      aria-valuenow={doneCount}
+                      aria-valuetext={`已熟 ${doneCount} / ${book.totalWords} 词 (${masteredPct}%)`}
                       className="absolute inset-y-0 left-0 rounded-pill bg-ok transition-[width] duration-200"
                       style={{ width: `${masteredPct}%` }}
                     />
@@ -203,7 +225,7 @@ export default function WordbookDashboard({
                 </div>
                 {!hasQuota && book.learnedCount < book.totalWords && (
                   <p className="text-center text-micro text-ink-3">
-                    今日计划已清零，点击任意模式可加练 25 个新词
+                    今日计划已清零，点击任意模式可加练 {book.dailyNewLimit} 个新词
                   </p>
                 )}
               </div>

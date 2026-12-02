@@ -257,14 +257,14 @@ export default function TopicDrillPage({
     <div>
       {pageHeader}
 
-      <div className="space-y-6">
+      <div className="@container space-y-6">
         {actionError && (
           <InlineAlert tone="bad" onDismiss={() => setActionError(null)}>
             {actionError}
           </InlineAlert>
         )}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 @[640px]:grid-cols-2 @[960px]:grid-cols-3 @[1240px]:grid-cols-4">
           {topicCards.map((card, idx) => {
             const meta = TOPIC_META[card.topic]
             const TopicIcon = meta.Icon
@@ -278,6 +278,7 @@ export default function TopicDrillPage({
                 type="button"
                 aria-pressed={selected}
                 disabled={disabled || composing}
+                title={disabled ? '该主题暂无已归类题目' : undefined}
                 style={{ '--stagger-i': idx } as CSSProperties}
                 onClick={() => {
                   setSelectedTopic(card.topic)
@@ -383,6 +384,15 @@ export default function TopicDrillPage({
             loading={composing}
             leftIcon={<PlayIcon size="xs" />}
             disabled={!selectedStat || selectedStat.total === 0 || composing}
+            title={
+              !selectedStat
+                ? '请先选择一个可用主题'
+                : selectedStat.total === 0
+                  ? '该主题暂无已归类题目'
+                  : composing
+                    ? '正在组卷中'
+                    : undefined
+            }
             onClick={() => {
               if (!selectedStat) return
               void startCompose({ topic: selectedStat.topic, count })

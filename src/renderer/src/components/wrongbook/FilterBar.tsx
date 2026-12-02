@@ -40,7 +40,8 @@ export function FilterBar({
   onSection,
   onYear,
   onQuestionType,
-  onTag
+  onTag,
+  onReset
 }: {
   mastered: string
   section: string
@@ -57,18 +58,38 @@ export function FilterBar({
   onYear: (v: string) => void
   onQuestionType: (v: string) => void
   onTag: (v: string | null) => void
+  onReset?: () => void
 }): React.JSX.Element {
   const yearOptions: SelectOption[] = [
     { label: '全部年份', value: 'all' },
     ...availableYears.map((y) => ({ label: `${y} 年`, value: y }))
   ]
 
+  const hasAnyFilter =
+    mastered !== 'all' ||
+    section !== 'all' ||
+    year !== 'all' ||
+    questionType !== 'all' ||
+    tag !== null
+
+  const handleReset = (): void => {
+    if (onReset) {
+      onReset()
+      return
+    }
+    onMastered('all')
+    onSection('all')
+    onYear('all')
+    onQuestionType('all')
+    onTag(null)
+  }
+
   // 预置标签优先展示，后附列表中已出现过的自定义标签
   const allTagChips = Array.from(new Set<string>([...WRONGBOOK_PRESET_TAGS, ...availableTags]))
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
         <div className="flex items-center gap-2">
           <span className="text-caption text-ink-3">掌握度</span>
           <Segmented
@@ -145,6 +166,15 @@ export function FilterBar({
             </button>
           )
         })}
+        {hasAnyFilter && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="ml-2 text-caption text-accent hover:underline"
+          >
+            重置筛选
+          </button>
+        )}
       </div>
     </div>
   )

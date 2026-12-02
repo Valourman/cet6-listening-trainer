@@ -128,16 +128,15 @@ export function ReadingTypographyPopover(): React.JSX.Element {
             <p className="text-fine font-semibold text-ink">阅读字号设置</p>
             <p className="text-micro text-ink-3">题干、选项与正文独立调节，即时生效</p>
           </div>
-          {isCustomized && (
-            <Button
-              size="xs"
-              variant="ghost"
-              leftIcon={<RefreshIcon size="xs" />}
-              onClick={resetReadingFontScales}
-            >
-              恢复默认
-            </Button>
-          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            leftIcon={<RefreshIcon size="xs" />}
+            disabled={!isCustomized}
+            onClick={resetReadingFontScales}
+          >
+            重置
+          </Button>
         </div>
 
         <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="阅读字号快捷预设">

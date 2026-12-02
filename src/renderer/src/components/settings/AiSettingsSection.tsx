@@ -26,6 +26,7 @@ interface AiSettingsSectionProps {
   setShowKey: (fn: (v: boolean) => boolean) => void
   isChangingKey: boolean
   setIsChangingKey: (v: boolean) => void
+  onCancelChangeKey: () => void
   cleanTip: string | null
   model: string
   setModel: (v: string) => void
@@ -37,8 +38,11 @@ interface AiSettingsSectionProps {
   setVisionBaseUrl: (v: string) => void
   visionApiKey: string
   setVisionApiKey: (v: string) => void
+  showVisionKey: boolean
+  setShowVisionKey: (fn: (v: boolean) => boolean) => void
   isChangingVisionKey: boolean
   setIsChangingVisionKey: (v: boolean) => void
+  onCancelChangeVisionKey: () => void
   showVisionAdvanced: boolean
   setShowVisionAdvanced: (fn: (v: boolean) => boolean) => void
   testingVision: boolean
@@ -64,6 +68,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
     setShowKey,
     isChangingKey,
     setIsChangingKey,
+    onCancelChangeKey,
     cleanTip,
     model,
     setModel,
@@ -75,8 +80,11 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
     setVisionBaseUrl,
     visionApiKey,
     setVisionApiKey,
+    showVisionKey,
+    setShowVisionKey,
     isChangingVisionKey,
     setIsChangingVisionKey,
+    onCancelChangeVisionKey,
     showVisionAdvanced,
     setShowVisionAdvanced,
     testingVision,
@@ -100,7 +108,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
 
   return (
     <section id="settings-group-ai" className="space-y-4">
-      <SectionLabel index="03" ruled>
+      <SectionLabel index="04" ruled>
         AI 模型与安全密钥
       </SectionLabel>
 
@@ -119,11 +127,16 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-fine font-medium text-ink">API 密钥 (API Key)</span>
-          {config?.hasKey && !isChangingKey && (
-            <Button size="xs" variant="ghost" onClick={() => setIsChangingKey(true)}>
-              更换密钥
-            </Button>
-          )}
+          {config?.hasKey &&
+            (isChangingKey ? (
+              <Button size="xs" variant="ghost" onClick={onCancelChangeKey}>
+                取消
+              </Button>
+            ) : (
+              <Button size="xs" variant="ghost" onClick={() => setIsChangingKey(true)}>
+                更换密钥
+              </Button>
+            ))}
         </div>
 
         {config?.hasKey && !isChangingKey ? (
@@ -335,11 +348,16 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
                 <span className="text-fine font-medium text-ink">
                   视觉模型 API 密钥（可选，留空复用主密钥）
                 </span>
-                {config?.hasVisionKey && !isChangingVisionKey && (
-                  <Button size="xs" variant="ghost" onClick={() => setIsChangingVisionKey(true)}>
-                    更换视觉密钥
-                  </Button>
-                )}
+                {config?.hasVisionKey &&
+                  (isChangingVisionKey ? (
+                    <Button size="xs" variant="ghost" onClick={onCancelChangeVisionKey}>
+                      取消
+                    </Button>
+                  ) : (
+                    <Button size="xs" variant="ghost" onClick={() => setIsChangingVisionKey(true)}>
+                      更换视觉密钥
+                    </Button>
+                  ))}
               </div>
               {config?.hasVisionKey && !isChangingVisionKey ? (
                 <div className="flex items-center justify-between gap-2 rounded-ctl border border-line bg-surface px-3 py-2">
@@ -361,7 +379,7 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
               ) : (
                 <Input
                   aria-label="视觉模型 API 密钥"
-                  type="password"
+                  type={showVisionKey ? 'text' : 'password'}
                   value={visionApiKey}
                   onChange={(e) => setVisionApiKey(cleanApiKey(e.target.value))}
                   placeholder="留空则复用主 API Key"
@@ -369,6 +387,15 @@ export function AiSettingsSection(props: AiSettingsSectionProps): React.JSX.Elem
                   autoCapitalize="none"
                   spellCheck={false}
                   className="font-mono text-fine"
+                  rightElement={
+                    <IconButton
+                      label={showVisionKey ? '隐藏视觉密钥' : '显示完整视觉密钥以供核对'}
+                      size="sm"
+                      onClick={() => setShowVisionKey((v) => !v)}
+                    >
+                      {showVisionKey ? <EyeOffIcon size="sm" /> : <EyeIcon size="sm" />}
+                    </IconButton>
+                  }
                 />
               )}
             </div>

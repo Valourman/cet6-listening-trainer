@@ -225,11 +225,13 @@ export function IconButton({
     baseVariant
   )
 
+  const resolvedTitle = 'title' in rest ? rest.title : label
+
   return (
     <button
       ref={ref}
       type={type}
-      title={label}
+      title={resolvedTitle}
       aria-label={label}
       aria-pressed={active}
       className={resolveClassConflicts(base, className)}
@@ -699,6 +701,7 @@ export function Collapsible({
       ref={rootRef}
       data-open={visualOpen ? 'true' : 'false'}
       aria-hidden={!visualOpen || undefined}
+      inert={!visualOpen}
       onTransitionEnd={handleTransitionEnd}
       className={cn('ui-collapsible', className)}
     >

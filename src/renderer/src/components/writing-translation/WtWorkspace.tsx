@@ -7,6 +7,7 @@ import type {
 } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { cn } from '../../lib/cn'
+import { useAnnotationContext } from '../../hooks/useAnnotationContext'
 import { PageErrorState, PageLoadingState } from '../layout'
 import {
   AlertTriangleIcon,
@@ -15,6 +16,7 @@ import {
   Button,
   ClockIcon,
   Collapsible,
+  Dialog,
   MarkdownView,
   Segmented,
   Surface,
@@ -38,6 +40,10 @@ interface WtWorkspaceProps {
 
 type RightTab = 'ai' | 'reference' | 'vocab'
 type EditorMode = 'full' | 'guided'
+type PendingDiscardAction =
+  | { kind: 'back' }
+  | { kind: 'switchTask'; nextTaskType: WtTaskType }
+  | { kind: 'newBlank' }
 
 const TASK_TYPE_OPTIONS: SegmentedOption<WtTaskType>[] = [
   { label: 'Part I 写作', value: 'writing' },
@@ -191,16 +197,20 @@ export default function WtWorkspace({
   const [setDetail, setSetDetail] = useState<WtSetDetail | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [taskType, setTaskType] = useState<WtTaskType>(initialTaskType)
+  useAnnotationContext(`wt:${setKey}:${taskType}`, 15)
   const [rightTab, setRightTab] = useState<RightTab>('ai')
   const [editorMode, setEditorMode] = useState<EditorMode>('full')
   const [syncRevision, setSyncRevision] = useState(0)
 
   const [draft, setDraft] = useState('')
+  const [lastSavedContent, setLastSavedContent] = useState('')
   const [currentSubId, setCurrentSubId] = useState<number | undefined>(undefined)
   const [submissions, setSubmissions] = useState<WtSubmissionRecord[]>([])
   const [showHistory, setShowHistory] = useState(false)
   const [saveTip, setSaveTip] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [pendingDiscard, setPendingDiscard] = useState<PendingDiscardAction | null>(null)
+  const [pendingDeleteRecord, setPendingDeleteRecord] = useState<WtSubmissionRecord | null>(null)
 
   const [loadedFeedback, setLoadedFeedback] = useState<string | null>(null)
   const [loadedScore, setLoadedScore] = useState<number | null>(null)
@@ -282,6 +292,7 @@ export default function WtWorkspace({
     clearSaveTipTimer()
     setSaving(false)
     setDraft('')
+    setLastSavedContent('')
     setCurrentSubId(undefined)
     setSubmissions([])
     setLoadedFeedback(null)
@@ -289,9 +300,13 @@ export default function WtWorkspace({
     setHandwritingDiagnosis(null)
     setSaveTip(null)
     setAiTrigger(null)
+    setPendingDiscard(null)
+    setPendingDeleteRecord(null)
     setSyncRevision((v) => v + 1)
     void loadHistory()
   }, [setKey, taskType, loadHistory, clearSaveTipTimer])
+
+  const isDirty = currentSubId !== undefined ? draft !== lastSavedContent : draft.trim().length > 0
 
   const wordCount = useMemo(() => countEnglishWords(draft), [draft])
   const sentenceCount = useMemo(() => countSentences(draft), [draft])
@@ -352,6 +367,7 @@ export default function WtWorkspace({
         return null
       }
       setCurrentSubId(saved.id)
+      setLastSavedContent(reqDraft)
       setSaveTip('已保存')
       toast.success('作答草稿已保存')
       clearSaveTipTimer()
@@ -448,12 +464,61 @@ export default function WtWorkspace({
 
   const handleLoadRecord = (rec: WtSubmissionRecord): void => {
     setDraft(rec.content)
+    setLastSavedContent(rec.content)
     setCurrentSubId(rec.id)
     setLoadedFeedback(rec.aiFeedback)
     setLoadedScore(rec.aiScore)
     setSyncRevision((v) => v + 1)
     if (rec.aiFeedback) {
       setRightTab('ai')
+    }
+  }
+
+  const resetToBlankDraft = (): void => {
+    setDraft('')
+    setLastSavedContent('')
+    setCurrentSubId(undefined)
+    setLoadedFeedback(null)
+    setLoadedScore(null)
+    setHandwritingDiagnosis(null)
+    setSyncRevision((v) => v + 1)
+  }
+
+  const handleRequestBack = (): void => {
+    if (isDirty) {
+      setPendingDiscard({ kind: 'back' })
+      return
+    }
+    onBack()
+  }
+
+  const handleRequestSwitchTask = (nextTaskType: WtTaskType): void => {
+    if (nextTaskType === taskType) return
+    if (isDirty) {
+      setPendingDiscard({ kind: 'switchTask', nextTaskType })
+      return
+    }
+    setTaskType(nextTaskType)
+  }
+
+  const handleRequestNewBlank = (): void => {
+    if (isDirty) {
+      setPendingDiscard({ kind: 'newBlank' })
+      return
+    }
+    resetToBlankDraft()
+  }
+
+  const executePendingDiscard = (): void => {
+    const action = pendingDiscard
+    setPendingDiscard(null)
+    if (!action) return
+    if (action.kind === 'back') {
+      onBack()
+    } else if (action.kind === 'switchTask') {
+      setTaskType(action.nextTaskType)
+    } else {
+      resetToBlankDraft()
     }
   }
 
@@ -501,7 +566,7 @@ export default function WtWorkspace({
               size="sm"
               variant="subtle"
               leftIcon={<ArrowLeftIcon size="sm" />}
-              onClick={onBack}
+              onClick={handleRequestBack}
             >
               返回套卷库
             </Button>
@@ -523,7 +588,7 @@ export default function WtWorkspace({
               aria-label="写作翻译题型切换"
               options={TASK_TYPE_OPTIONS}
               value={taskType}
-              onChange={setTaskType}
+              onChange={handleRequestSwitchTask}
             />
 
             {/* 30 分钟独立倒计时子组件 */}
@@ -539,9 +604,9 @@ export default function WtWorkspace({
       </Surface>
 
       {/* 双栏主工作区 */}
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
         {/* 左栏：题面 + 专注编辑器 + 历史记录 */}
-        <div className="space-y-4 xl:col-span-6">
+        <div className="space-y-4 lg:col-span-6">
           <Surface elevation="raised" padding="sm" className="space-y-3 p-4">
             {taskType === 'writing' ? (
               <>
@@ -644,21 +709,83 @@ export default function WtWorkspace({
             )}
 
             {/* 统计与硬约束校验条 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-fine">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="tnum text-ink-2">
-                  词数：<strong className="font-mono text-ink">{wordCount}</strong> 词
-                </span>
-                <span aria-hidden="true" className="text-line-strong">
-                  |
-                </span>
-                <span className="tnum text-ink-2">
-                  句数：<strong className="font-mono text-ink">{sentenceCount}</strong> 句
-                </span>
-                {wordStatus && <Badge tone={wordStatus.tone}>{wordStatus.label}</Badge>}
-                {openingCheck === 'ok' && <Badge tone="ok">首句照抄校验通过</Badge>}
-                {openingCheck === 'mismatch' && <Badge tone="bad">首句未原样照抄</Badge>}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-fine">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="tnum text-ink-2">
+                    词数：<strong className="font-mono text-ink">{wordCount}</strong> 词
+                  </span>
+                  <span aria-hidden="true" className="text-line-strong">
+                    |
+                  </span>
+                  <span className="tnum text-ink-2">
+                    句数：<strong className="font-mono text-ink">{sentenceCount}</strong> 句
+                  </span>
+                  {wordStatus && <Badge tone={wordStatus.tone}>{wordStatus.label}</Badge>}
+                  {openingCheck === 'ok' && <Badge tone="ok">首句照抄校验通过</Badge>}
+                  {openingCheck === 'mismatch' && <Badge tone="bad">首句未原样照抄</Badge>}
+                </div>
               </div>
+
+              {taskType === 'writing' && (() => {
+                const scaleMax = isCet4 ? 220 : 250
+                const minPct = (minWords / scaleMax) * 100
+                const maxPct = (maxWords / scaleMax) * 100
+                const fillPct = Math.min(100, (wordCount / scaleMax) * 100)
+                const barToneClass =
+                  wordCount >= minWords && wordCount <= maxWords
+                    ? 'bg-ok'
+                    : wordCount > maxWords
+                      ? 'bg-warn'
+                      : 'bg-accent'
+                return (
+                  <div className="space-y-1.5">
+                    <div
+                      role="progressbar"
+                      aria-label={`写作篇幅进度（黄金区间 ${minWords}–${maxWords} 词）`}
+                      aria-valuemin={0}
+                      aria-valuemax={maxWords}
+                      aria-valuenow={wordCount}
+                      aria-valuetext={`${wordCount} 词（建议 ${minWords}–${maxWords} 词）`}
+                      className="relative h-2 w-full overflow-hidden rounded-pill border border-line bg-surface-sunken"
+                    >
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-y-0 bg-ok-soft"
+                        style={{ left: `${minPct}%`, width: `${maxPct - minPct}%` }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className={cn(
+                          'relative h-full rounded-pill transition-[width,background-color] duration-200 motion-reduce:transition-none',
+                          barToneClass
+                        )}
+                        style={{ width: `${fillPct}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 w-px bg-ok/60"
+                        style={{ left: `${minPct}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-0 w-px bg-ok/60"
+                        style={{ left: `${maxPct}%` }}
+                      />
+                    </div>
+                    <div className="relative flex items-center justify-between font-mono text-micro text-ink-3 tnum">
+                      <span>0</span>
+                      <span
+                        className="absolute -translate-x-1/2 text-ok"
+                        style={{ left: `${(minPct + maxPct) / 2}%` }}
+                      >
+                        黄金区间 {minWords}–{maxWords} 词
+                      </span>
+                      <span>{scaleMax}+ 词</span>
+                    </div>
+                  </div>
+                )
+              })()}
             </div>
 
             {/* 操作按钮栏 */}
@@ -701,15 +828,8 @@ export default function WtWorkspace({
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!draft}
-                  onClick={() => {
-                    setDraft('')
-                    setCurrentSubId(undefined)
-                    setLoadedFeedback(null)
-                    setLoadedScore(null)
-                    setHandwritingDiagnosis(null)
-                    setSyncRevision((v) => v + 1)
-                  }}
+                  disabled={!draft && currentSubId === undefined}
+                  onClick={handleRequestNewBlank}
                 >
                   新建空白
                 </Button>
@@ -777,7 +897,7 @@ export default function WtWorkspace({
                         size="xs"
                         variant="ghost"
                         className="text-bad hover:bg-bad-soft"
-                        onClick={() => void handleDeleteRecord(rec.id)}
+                        onClick={() => setPendingDeleteRecord(rec)}
                       >
                         删除
                       </Button>
@@ -790,7 +910,7 @@ export default function WtWorkspace({
         </div>
 
         {/* 右栏：AI 名师指导 / 范文精析 / 提分词库 */}
-        <div className="space-y-3 xl:col-span-6">
+        <div className="space-y-3 lg:col-span-6">
           <Segmented
             aria-label="右栏辅助面板切换"
             fullWidth
@@ -866,6 +986,68 @@ export default function WtWorkspace({
           toast.success('已将手写转录内容填入作答区')
         }}
       />
+
+      <Dialog
+        open={pendingDiscard !== null}
+        onClose={() => setPendingDiscard(null)}
+        size="sm"
+        title={
+          pendingDiscard?.kind === 'back'
+            ? '有未保存的作答内容，确认返回套卷库？'
+            : pendingDiscard?.kind === 'switchTask'
+              ? '有未保存的作答内容，确认切换题型？'
+              : '有未保存的作答内容，确认新建空白？'
+        }
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setPendingDiscard(null)}>
+              继续编辑
+            </Button>
+            <Button variant="danger" size="sm" onClick={executePendingDiscard}>
+              {pendingDiscard?.kind === 'back'
+                ? '放弃并离开'
+                : pendingDiscard?.kind === 'switchTask'
+                  ? '放弃并切换'
+                  : '清空并新建'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          当前编辑区存在尚未保存的修改（{wordCount} 词），继续操作将丢失这些未保存内容。
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={pendingDeleteRecord !== null}
+        onClose={() => setPendingDeleteRecord(null)}
+        size="sm"
+        title="确认删除该条历史作答记录？"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setPendingDeleteRecord(null)}>
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                const target = pendingDeleteRecord
+                setPendingDeleteRecord(null)
+                if (target) void handleDeleteRecord(target.id)
+              }}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <p className="text-fine leading-relaxed text-ink-2">
+          {pendingDeleteRecord
+            ? `将永久删除 ${formatDateTime(pendingDeleteRecord.updatedAt)} 的作答记录（${pendingDeleteRecord.wordCount} 词）及其附带的 AI 批改反馈，删除后不可恢复。`
+            : ''}
+        </p>
+      </Dialog>
     </div>
   )
 }

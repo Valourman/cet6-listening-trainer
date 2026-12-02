@@ -286,7 +286,7 @@ export default function MockExamPage({
   if (error) {
     return (
       <div>
-        <PageHeader eyebrow="00 · FULL-PAPER MOCK EXAM" title="710 分全真整卷模考" />
+        <PageHeader eyebrow="05 · FULL-PAPER MOCK EXAM" title="710 分全真整卷模考" />
         <PageErrorState
           title="加载模考大厅失败"
           message={error}
@@ -299,7 +299,7 @@ export default function MockExamPage({
   if (!overview) {
     return (
       <div>
-        <PageHeader eyebrow="00 · FULL-PAPER MOCK EXAM" title="710 分全真整卷模考" />
+        <PageHeader eyebrow="05 · FULL-PAPER MOCK EXAM" title="710 分全真整卷模考" />
         <PageLoadingState title="正在配齐四六级全真整卷套卷…" />
       </div>
     )

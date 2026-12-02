@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AttemptResult, QuestionDetail, SectionCode } from '@shared/types/domain'
-import { SECTION_TITLES } from '@shared/types/domain'
+import {
+  CET4_SECTION_TITLES,
+  CET6_SECTION_TITLES,
+  type AttemptResult,
+  type QuestionDetail,
+  type SectionCode
+} from '@shared/types/domain'
 import { call } from '../lib/ipc'
 import { formatClock } from '../lib/format'
 import { cn } from '../lib/cn'
@@ -32,6 +37,8 @@ import LookupableText from '../components/vocab/LookupableText'
 interface ResultPageProps {
   result: AttemptResult
   questions?: QuestionDetail[]
+  /** 试卷级别（CET4/CET6），可选，未传时从 paperLabel/questions 自动推断 */
+  level?: 'CET4' | 'CET6'
   /** 试卷标题，如「2023年6月 第1套」 */
   paperLabel: string
   onBack: () => void
@@ -64,6 +71,23 @@ function easeOutExpo(t: number): number {
   return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)
 }
 
+function resolvePaperLevel(
+  level: 'CET4' | 'CET6' | undefined,
+  paperLabel: string,
+  questions?: QuestionDetail[]
+): 'CET4' | 'CET6' {
+  if (level) return level
+  if (questions && questions.length > 0) {
+    if (questions.some((q) => q.type === 'news')) return 'CET4'
+    if (questions.some((q) => q.type === 'lecture')) return 'CET6'
+  }
+  const upper = paperLabel.toUpperCase()
+  if (upper.includes('CET-4') || upper.includes('CET4') || paperLabel.includes('四级')) {
+    return 'CET4'
+  }
+  return 'CET6'
+}
+
 /**
  * 成绩单页（招牌时刻 #3「成绩单」）。
  *
@@ -73,6 +97,7 @@ function easeOutExpo(t: number): number {
 export default function ResultPage({
   result,
   questions,
+  level,
   paperLabel,
   onBack,
   onReviewInPlayer,
@@ -110,6 +135,9 @@ export default function ResultPage({
   const unanswered = unansweredItems.length
   const wrong = result.totalCount - result.correctCount - unanswered
   const issueCount = wrong + unanswered
+  const resolvedLevel = resolvePaperLevel(level, paperLabel, questions)
+  const sectionTitles = resolvedLevel === 'CET4' ? CET4_SECTION_TITLES : CET6_SECTION_TITLES
+  const wrongBookCount = wrong + (unansweredAdded ? unanswered : 0)
 
   const handleAddUnansweredToWrongBook = async (): Promise<void> => {
     if (unansweredItems.length === 0 || addingUnanswered || unansweredAdded) return
@@ -118,13 +146,13 @@ export default function ResultPage({
       const res = await call(() =>
         window.api.wrongbook.addBatch(
           unansweredItems.map((i) => i.questionId),
-          '词汇'
+          '未作答'
         )
       )
       setUnansweredAdded(true)
       toast.success(
         res.added > 0
-          ? `已将 ${res.added} 道未作答题加入错题本（标为「词汇」）`
+          ? `已将 ${res.added} 道未作答题加入错题本（标为「未作答」）`
           : '这些未作答题已在错题本中'
       )
     } catch (err) {
@@ -202,7 +230,7 @@ export default function ResultPage({
 
       <h1
         tabIndex={-1}
-        className="truncate font-display text-title font-medium tracking-tight text-ink focus:outline-none"
+        className="min-w-0 truncate font-display text-title font-medium tracking-tight text-ink focus:outline-none"
       >
         {paperLabel} · 成绩单
       </h1>
@@ -232,7 +260,7 @@ export default function ResultPage({
               onClick={onGoWrongBook}
               title="前往错题本集中攻克错题"
             >
-              前往错题本{wrong > 0 ? `（${wrong} 题）` : ''}
+              前往错题本{wrongBookCount > 0 ? `（${wrongBookCount} 题）` : ''}
             </Button>
           )}
         </div>
@@ -363,7 +391,9 @@ export default function ResultPage({
                           <span className="font-mono text-caption text-ink-3">
                             {SECTION_INDEX[code]} · SECTION {code}
                           </span>
-                          <Badge tone={SECTION_BADGE_TONE[code]}>{SECTION_TITLES[code]}</Badge>
+                          <Badge tone={SECTION_BADGE_TONE[code]}>
+                            {sectionTitles[code].replace(/^Section\s+[A-C]\s+/, '')}
+                          </Badge>
                         </div>
 
                         <div className="flex items-baseline gap-1">
@@ -376,7 +406,15 @@ export default function ResultPage({
                           </span>
                         </div>
 
-                        <div className="h-1.5 overflow-hidden rounded-pill bg-surface-sunken">
+                        <div
+                          role="progressbar"
+                          aria-label={`${sectionTitles[code]} 正确率`}
+                          aria-valuemin={0}
+                          aria-valuenow={rate}
+                          aria-valuemax={100}
+                          aria-valuetext={`${correct} / ${total}（${rate}%）`}
+                          className="h-1.5 overflow-hidden rounded-pill bg-surface-sunken"
+                        >
                           <div
                             className="ui-progress-fill h-full rounded-pill bg-accent"
                             style={{
@@ -607,9 +645,13 @@ export default function ResultPage({
               </Button>
             )}
             <span className="tnum text-caption text-ink-3">
-              {wrong > 0
-                ? `答错的 ${wrong} 题已自动加入错题本`
-                : '本次作答无新增错题，记录已保存'}
+              {wrong > 0 && unansweredAdded && unanswered > 0
+                ? `答错的 ${wrong} 题与未作答的 ${unanswered} 题均已加入错题本`
+                : wrong > 0
+                  ? `答错的 ${wrong} 题已自动加入错题本`
+                  : unansweredAdded && unanswered > 0
+                    ? `未作答的 ${unanswered} 题已加入错题本`
+                    : '本次作答无新增错题，记录已保存'}
             </span>
           </div>
         </ContentContainer>

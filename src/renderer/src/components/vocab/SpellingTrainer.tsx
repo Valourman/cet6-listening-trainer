@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WordbookWordCard } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
+import {
+  getEffectiveShortcutLabel,
+  isImeComposing,
+  isShortcutRecording,
+  matchesShortcut
+} from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, Button, Kbd } from '../ui'
 import { speakUSWord } from '../../lib/pronounce'
 import { USPronounceButton } from './PronounceControls'
@@ -23,6 +30,11 @@ export default function SpellingTrainer({
   onComplete,
   onMarkFamiliar
 }: SpellingTrainerProps): React.JSX.Element {
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
+  const replayLabel = getEffectiveShortcutLabel('vocab.spellingReplay', customShortcuts, '')
+  const spellingPlaceholder = replayLabel
+    ? `在此盲打拼写单词（${replayLabel} 重播美音 · Enter 继续）…`
+    : '在此盲打拼写单词（Enter 继续）…'
   const [typed, setTyped] = useState('')
   const [mistakeCount, setMistakeCount] = useState(0)
   const [revealed, setRevealed] = useState(false)
@@ -83,6 +95,7 @@ export default function SpellingTrainer({
     setRevealed(true)
     setTyped(target)
     setSolved(true)
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   const maskedExample = useMemo(
@@ -104,7 +117,7 @@ export default function SpellingTrainer({
           {card.phonetic && (
             <span className="font-mono text-body text-ink-3">{card.phonetic}</span>
           )}
-          <USPronounceButton word={target} shortcutHint="Alt+R" />
+          <USPronounceButton word={target} shortcutHint={replayLabel || undefined} />
         </div>
 
         <p className="mx-auto max-w-xl text-heading font-semibold text-ink">{card.definition}</p>
@@ -165,7 +178,14 @@ export default function SpellingTrainer({
             value={typed}
             onChange={(e) => handleInputChange(e.target.value)}
             onKeyDown={(e) => {
-              if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'r') {
+              if (isShortcutRecording() || isImeComposing(e.nativeEvent)) return
+              if (
+                matchesShortcut(
+                  e.nativeEvent,
+                  'vocab.spellingReplay',
+                  useSettingsStore.getState().customShortcuts
+                )
+              ) {
                 e.preventDefault()
                 speakUSWord(target)
                 return
@@ -180,9 +200,9 @@ export default function SpellingTrainer({
             autoCapitalize="none"
             spellCheck={false}
             aria-label="拼写输入框"
-            placeholder="在此盲打拼写单词（Alt+R 重播美音 · Enter 继续）…"
+            placeholder={spellingPlaceholder}
             className={cn(
-              'w-full rounded-ctl border bg-surface px-4 py-2.5 text-center font-mono text-body text-ink outline-none transition-colors',
+              'w-full rounded-ctl border bg-surface px-4 py-2.5 text-center font-mono text-body text-ink outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus/25',
               hasMismatch
                 ? 'border-bad focus:border-bad'
                 : isMatchedExact

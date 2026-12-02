@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { stripGradingMetaBlock } from '@shared/grading-meta-strip'
 import type { MasteredLevel } from '@shared/types/domain'
 import {
   WT_REVIEW_PRESET_TAGS,
@@ -62,7 +63,8 @@ export function WtReviewCard({
   collapsible,
   onToggle,
   onUpdate,
-  onGoWt
+  onGoWt,
+  onOpenWtSet
 }: {
   item: WtReviewItem
   expanded: boolean
@@ -70,6 +72,7 @@ export function WtReviewCard({
   onToggle: () => void
   onUpdate: (submissionId: number, patch: WtReviewPatchInput) => void
   onGoWt?: () => void
+  onOpenWtSet?: (setKey: string) => void
 }): React.JSX.Element {
   const [pane, setPane] = useState<ViewPane>(item.aiFeedback ? 'feedback' : 'draft')
   const [showPrompt, setShowPrompt] = useState(true)
@@ -224,7 +227,7 @@ export function WtReviewCard({
                     <span>AI 阅卷红笔精批与升格建议</span>
                     {item.aiModel && <span className="font-mono">{item.aiModel}</span>}
                   </div>
-                  <MarkdownView text={item.aiFeedback} />
+                  <MarkdownView text={stripGradingMetaBlock(item.aiFeedback)} />
                 </div>
               ) : (
                 <div className="flex flex-col items-center justify-center gap-2.5 rounded-ctl border border-dashed border-line-strong bg-surface-sunken/40 px-4 py-8 text-center">
@@ -236,8 +239,18 @@ export function WtReviewCard({
                     <Button size="xs" variant="outline" onClick={() => setPane('reference')}>
                       查看{isWriting ? '参考范文' : '参考译文'}
                     </Button>
-                    {onGoWt && (
-                      <Button size="xs" variant="primary" onClick={onGoWt}>
+                    {(onOpenWtSet || onGoWt) && (
+                      <Button
+                        size="xs"
+                        variant="primary"
+                        onClick={() => {
+                          if (onOpenWtSet && item.setKey) {
+                            onOpenWtSet(item.setKey)
+                          } else {
+                            onGoWt?.()
+                          }
+                        }}
+                      >
                         前往写作翻译
                       </Button>
                     )}

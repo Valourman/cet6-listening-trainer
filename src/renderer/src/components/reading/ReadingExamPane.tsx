@@ -7,9 +7,29 @@ import type {
   ReadingSectionCode
 } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import { prefersReducedMotion } from '../../lib/view-transition'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
-import { Badge, Button, Collapsible, FlagIcon, MarkdownView, Surface } from '../ui'
+import {
+  Badge,
+  Button,
+  CheckIcon,
+  CloseIcon,
+  Collapsible,
+  FlagIcon,
+  IconButton,
+  MarkdownView,
+  Surface
+} from '../ui'
 import { ReadingTypographyPopover } from './ReadingTypographyPopover'
 
 export interface ReadingExamPaneProps {
@@ -33,6 +53,7 @@ export interface ReadingExamPaneProps {
   onAskAiQuestion?: (passage: ReadingPassageDetail, question: ReadingQuestionDetail) => void
   onAskAiLongSentence?: (passage: ReadingPassageDetail, sentence: string) => void
   onAskAiCloze?: (passage: ReadingPassageDetail, question: ReadingQuestionDetail) => void
+  className?: string
 }
 
 const SECTION_LABELS: Record<ReadingSectionCode, string> = {
@@ -101,8 +122,10 @@ export default function ReadingExamPane({
   onToggleFlag,
   onAskAiQuestion,
   onAskAiLongSentence,
-  onAskAiCloze
+  onAskAiCloze,
+  className
 }: ReadingExamPaneProps): React.JSX.Element {
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const currentPassage =
     passages.find((p) => p.sectionCode === activeSection) ?? passages[0] ?? null
   const currentPassageId = currentPassage?.id ?? null
@@ -114,6 +137,8 @@ export default function ReadingExamPane({
   const [expandedExplanations, setExpandedExplanations] = useState<Record<number, boolean>>({})
   const [paraHighlights, setParaHighlights] = useState<Record<string, boolean>>({})
   const leftPaneRef = useRef<HTMLDivElement | null>(null)
+  const rightPaneRef = useRef<HTMLDivElement | null>(null)
+  const sectionTabRefs = useRef<Partial<Record<ReadingSectionCode, HTMLButtonElement | null>>>({})
   const highlightTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -123,7 +148,23 @@ export default function ReadingExamPane({
       window.clearTimeout(highlightTimerRef.current)
       highlightTimerRef.current = null
     }
-  }, [activeSection, currentPassageId])
+    if (leftPaneRef.current) leftPaneRef.current.scrollTop = 0
+    if (rightPaneRef.current) rightPaneRef.current.scrollTop = 0
+    if (currentPassage?.passageType === 'banked_cloze' && currentPassage.questions[0]) {
+      setActiveBlankQNo(currentPassage.questions[0].qNo)
+    }
+  }, [activeSection, currentPassageId, currentPassage])
+
+  useEffect(() => {
+    if (currentPassage?.passageType !== 'banked_cloze') return
+    const target = leftPaneRef.current?.querySelector<HTMLElement>(
+      `[data-blank-qno="${activeBlankQNo}"]`
+    )
+    target?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'center'
+    })
+  }, [activeBlankQNo, currentPassageId, currentPassage?.passageType])
 
   useEffect(() => {
     return () => {
@@ -140,23 +181,23 @@ export default function ReadingExamPane({
       ? focusedQuestionId
       : (currentQuestions[0]?.id ?? null)
 
-  // 阅读双栏键盘流：J/K 切题，A-D 直接选答（Section C 仔细阅读）
+  // 阅读双栏键盘流：切题快捷键与 Section C A-D 直接选答
   useEffect(() => {
     if (readonly || currentQuestions.length === 0 || !currentPassage) return
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
+      if (isImeComposing(event) || isShortcutRecording() || hasOpenModal() || hasOpenPopover()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      const key = event.key
-      const upper = key.toUpperCase()
+      const custom = useSettingsStore.getState().customShortcuts
+      const isNext = matchesShortcut(event, 'reading.nextQuestion', custom)
+      const isPrev = matchesShortcut(event, 'reading.prevQuestion', custom)
 
-      if (upper === 'J' || upper === 'K' || key === 'ArrowDown' || key === 'ArrowUp') {
+      if (isNext || isPrev) {
+        const delta = isNext ? 1 : -1
         if (currentPassage.passageType === 'banked_cloze') {
           const idx = currentQuestions.findIndex((q) => q.qNo === activeBlankQNo)
           const base = idx >= 0 ? idx : 0
-          const delta = upper === 'J' || key === 'ArrowDown' ? 1 : -1
           const nextIdx = Math.max(0, Math.min(currentQuestions.length - 1, base + delta))
           const nextQ = currentQuestions[nextIdx]
           if (nextQ) {
@@ -168,7 +209,6 @@ export default function ReadingExamPane({
 
         const idx = currentQuestions.findIndex((q) => q.id === effectiveFocusedQId)
         const base = idx >= 0 ? idx : 0
-        const delta = upper === 'J' || key === 'ArrowDown' ? 1 : -1
         const nextIdx = Math.max(0, Math.min(currentQuestions.length - 1, base + delta))
         const nextQ = currentQuestions[nextIdx]
         if (nextQ) {
@@ -176,11 +216,17 @@ export default function ReadingExamPane({
           setFocusedQuestionId(nextQ.id)
           document
             .querySelector<HTMLElement>(`[data-reading-q-id="${nextQ.id}"]`)
-            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+            ?.scrollIntoView({
+              behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+              block: 'nearest'
+            })
         }
         return
       }
 
+      if (event.metaKey || event.ctrlKey || event.altKey) return
+
+      const upper = event.key.toUpperCase()
       if (
         currentPassage.passageType === 'careful' &&
         (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D')
@@ -276,7 +322,10 @@ export default function ReadingExamPane({
     const target = leftPaneRef.current?.querySelector<HTMLElement>(
       `[data-para-label="${paraLabel}"]`
     )
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target?.scrollIntoView({
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      block: 'center'
+    })
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current)
     }
@@ -306,12 +355,12 @@ export default function ReadingExamPane({
     const activeQ = blankQByNo.get(activeBlankQNo) ?? currentPassage.questions[0]
 
     return (
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 @[920px]/reading:grid-cols-12">
         {/* 左栏：带交互填空槽的文章 */}
         <div
           ref={leftPaneRef}
           onMouseUp={handleLeftMouseUp}
-          className="lg:col-span-7 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
+          className="min-h-0 @[920px]/reading:col-span-7 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
         >
         <Surface
           elevation="raised"
@@ -355,9 +404,11 @@ export default function ReadingExamPane({
                       <button
                         key={i}
                         type="button"
+                        data-blank-qno={qNo}
+                        aria-current={isActive ? 'true' : undefined}
                         onClick={() => setActiveBlankQNo(qNo)}
                         className={cn(
-                          'mx-1 inline-flex items-center gap-1 rounded-ctl border px-2 py-0.5 font-mono text-[0.88em] align-baseline transition-colors',
+                          'mx-1 inline-flex items-center gap-1 rounded-ctl border px-2 py-0.5 font-mono text-fine align-baseline transition-colors',
                           res
                             ? res.isCorrect
                               ? 'border-ok bg-ok-soft text-ok'
@@ -369,14 +420,14 @@ export default function ReadingExamPane({
                                 : 'border-dashed border-line-strong bg-canvas text-ink-3 hover:border-accent'
                         )}
                       >
-                        <span className="text-[0.75em] opacity-75">{qNo}</span>
+                        <span className="text-micro opacity-75">{qNo}</span>
                         <span>
                           {selectedWord
                             ? `${selectedLbl}) ${selectedWord}`
                             : '______'}
                         </span>
                         {res && !res.isCorrect && (
-                          <span className="ml-1 text-[0.78em] font-semibold text-ok">
+                          <span className="ml-1 text-caption font-semibold text-ok">
                             → {res.answerLabel}) {wordByLabel.get(res.answerLabel)}
                           </span>
                         )}
@@ -391,7 +442,10 @@ export default function ReadingExamPane({
         </div>
 
         {/* 右栏：15 选 10 词池 + 当前题槽位控制 */}
-        <div className="space-y-3 lg:col-span-5 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto">
+        <div
+          ref={rightPaneRef}
+          className="min-h-0 space-y-3 @[920px]/reading:col-span-5 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
+        >
           <Surface elevation="raised" padding="md" className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-body font-semibold text-ink">
@@ -439,7 +493,7 @@ export default function ReadingExamPane({
             </div>
 
             {/* A–O 15 个词卡 */}
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 @[920px]/reading:grid-cols-1 @[1080px]/reading:grid-cols-2">
               {(currentPassage.wordBank ?? []).map((item) => {
                 const usedBy = usedBankLabels.get(item.label) ?? []
                 const isUsedByActive = activeQ ? answers[activeQ.id] === item.label : false
@@ -542,12 +596,12 @@ export default function ReadingExamPane({
   }
 
   const renderSectionB = (): React.JSX.Element => (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 @[920px]/reading:grid-cols-12">
       {/* 左栏：[A]–[P] 段落卡片 */}
       <div
         ref={leftPaneRef}
         onMouseUp={handleLeftMouseUp}
-        className="space-y-3 lg:col-span-7 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-1"
+        className="min-h-0 space-y-3 @[920px]/reading:col-span-7 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
       >
         <Surface elevation="raised" padding="sm" className="px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -572,7 +626,7 @@ export default function ReadingExamPane({
                 elevation="raised"
                 padding="md"
                 className={cn(
-                  'space-y-2 transition-all duration-200',
+                  'space-y-2 transition-[border-color,background-color,box-shadow] duration-200',
                   isTargetHighlight && 'border-accent ring-2 ring-accent/40 bg-accent-soft/20',
                   isMarked && !isTargetHighlight && 'border-warn/60 bg-warn-soft/15'
                 )}
@@ -589,15 +643,17 @@ export default function ReadingExamPane({
                     ))}
                   </div>
                   {!examStrictMode && (
-                    <button
-                      type="button"
+                    <Button
+                      size="xs"
+                      variant={isMarked ? 'subtle' : 'ghost'}
+                      aria-pressed={isMarked}
                       onClick={() =>
                         setParaHighlights((prev) => ({ ...prev, [lbl]: !prev[lbl] }))
                       }
-                      className="text-micro text-ink-3 hover:text-accent"
+                      className={cn(isMarked && 'text-warn')}
                     >
                       {isMarked ? '取消标记' : '标记重点'}
-                    </button>
+                    </Button>
                   )}
                 </div>
 
@@ -615,7 +671,10 @@ export default function ReadingExamPane({
       </div>
 
       {/* 右栏：36–45 待匹配陈述句 */}
-      <div className="space-y-3 lg:col-span-5 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-1">
+      <div
+        ref={rightPaneRef}
+        className="min-h-0 space-y-3 @[920px]/reading:col-span-5 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
+      >
         {currentPassage.questions.map((q) => {
           const sel = answers[q.id] ?? null
           const res = resultMap.get(q.id)
@@ -628,6 +687,7 @@ export default function ReadingExamPane({
               key={q.id}
               data-reading-q-id={q.id}
               onClick={() => setFocusedQuestionId(q.id)}
+              onFocus={() => setFocusedQuestionId(q.id)}
             >
               <Surface
                 elevation="raised"
@@ -656,17 +716,15 @@ export default function ReadingExamPane({
                     </Button>
                   )}
                   {onToggleFlag && !readonly && (
-                    <button
-                      type="button"
-                      aria-label={`标记第 ${q.qNo} 题`}
+                    <IconButton
+                      label={`标记第 ${q.qNo} 题`}
+                      active={isFlagged}
+                      size="sm"
                       onClick={() => onToggleFlag(q.id)}
-                      className={cn(
-                        'rounded-sm p-1 transition-colors',
-                        isFlagged ? 'text-warn' : 'text-ink-4 hover:text-ink-2'
-                      )}
+                      className={cn(isFlagged && 'text-warn')}
                     >
                       <FlagIcon size="xs" filled={isFlagged} />
-                    </button>
+                    </IconButton>
                   )}
                 </div>
               </div>
@@ -751,12 +809,12 @@ export default function ReadingExamPane({
   )
 
   const renderSectionC = (): React.JSX.Element => (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 @[920px]/reading:grid-cols-12">
       {/* 左栏：文章正文 */}
       <div
         ref={leftPaneRef}
         onMouseUp={handleLeftMouseUp}
-        className="lg:col-span-7 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto"
+        className="min-h-0 @[920px]/reading:col-span-7 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
       >
       <Surface
         elevation="raised"
@@ -808,7 +866,10 @@ export default function ReadingExamPane({
       </div>
 
       {/* 右栏：5 道选择题 */}
-      <div className="space-y-3 lg:col-span-5 lg:max-h-[calc(100vh-14rem)] lg:overflow-y-auto lg:pr-1">
+      <div
+        ref={rightPaneRef}
+        className="min-h-0 space-y-3 @[920px]/reading:col-span-5 @[920px]/reading:h-full @[920px]/reading:overflow-y-auto @[920px]/reading:pr-1"
+      >
         {currentPassage.questions.map((q) => {
           const sel = answers[q.id] ?? null
           const res = resultMap.get(q.id)
@@ -823,6 +884,7 @@ export default function ReadingExamPane({
               key={q.id}
               data-reading-q-id={q.id}
               onClick={() => setFocusedQuestionId(q.id)}
+              onFocus={() => setFocusedQuestionId(q.id)}
             >
               <Surface
                 elevation="raised"
@@ -841,17 +903,15 @@ export default function ReadingExamPane({
                   )}
                 </div>
                 {onToggleFlag && !readonly && (
-                  <button
-                    type="button"
-                    aria-label={`标记第 ${q.qNo} 题`}
+                  <IconButton
+                    label={`标记第 ${q.qNo} 题`}
+                    active={isFlagged}
+                    size="sm"
                     onClick={() => onToggleFlag(q.id)}
-                    className={cn(
-                      'rounded-sm p-1 transition-colors',
-                      isFlagged ? 'text-warn' : 'text-ink-4 hover:text-ink-2'
-                    )}
+                    className={cn(isFlagged && 'text-warn')}
                   >
                     <FlagIcon size="xs" filled={isFlagged} />
-                  </button>
+                  </IconButton>
                 )}
               </div>
 
@@ -865,25 +925,37 @@ export default function ReadingExamPane({
               </p>
               {readonly && q.stemZh && <p className="text-fine leading-relaxed text-ink-3">{q.stemZh}</p>}
 
-              <div className="space-y-1.5">
+              <div role="radiogroup" aria-label={`第 ${q.qNo} 题选项`} className="space-y-1.5">
                 {opts.map((opt) => {
                   const isPicked = sel === opt.label
                   const isAnswer = res?.answerLabel === opt.label
+                  const isWrongPicked = Boolean(res && isPicked && !isAnswer)
+                  const handlePickOption = (): void => {
+                    if (readonly || isRecentWordLookupInteraction()) return
+                    onSelectAnswer(q.id, isPicked ? null : opt.label)
+                  }
                   return (
-                    <button
+                    <div
                       key={opt.label}
-                      type="button"
-                      disabled={readonly}
-                      onClick={() => {
-                        if (readonly || isRecentWordLookupInteraction()) return
-                        onSelectAnswer(q.id, isPicked ? null : opt.label)
+                      role="radio"
+                      aria-checked={isPicked}
+                      aria-disabled={readonly || undefined}
+                      tabIndex={readonly ? -1 : 0}
+                      onClick={handlePickOption}
+                      onKeyDown={(e) => {
+                        if (readonly) return
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handlePickOption()
+                        }
                       }}
                       className={cn(
-                        'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2.5 text-left transition-colors',
+                        'flex w-full items-start gap-2.5 rounded-ctl border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2',
+                        !readonly && 'cursor-pointer',
                         res
                           ? isAnswer
                             ? 'border-ok bg-ok-soft text-ok'
-                            : isPicked
+                            : isWrongPicked
                               ? 'border-bad bg-bad-soft text-bad'
                               : 'border-line bg-surface'
                           : isPicked
@@ -894,12 +966,34 @@ export default function ReadingExamPane({
                       <span
                         className={cn(
                           'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm font-mono text-fine font-semibold',
-                          isPicked && !res
-                            ? 'bg-accent text-accent-ink'
-                            : 'bg-surface-sunken text-ink-2'
+                          res
+                            ? isAnswer
+                              ? 'bg-ok text-ok-ink'
+                              : isWrongPicked
+                                ? 'bg-bad text-bad-ink'
+                                : 'bg-surface-sunken text-ink-2'
+                            : isPicked
+                              ? 'bg-accent text-accent-ink'
+                              : 'bg-surface-sunken text-ink-2'
                         )}
                       >
-                        {opt.label}
+                        {res ? (
+                          isAnswer ? (
+                            <>
+                              <span className="sr-only">{opt.label}</span>
+                              <CheckIcon size="xs" />
+                            </>
+                          ) : isWrongPicked ? (
+                            <>
+                              <span className="sr-only">{opt.label}</span>
+                              <CloseIcon size="xs" />
+                            </>
+                          ) : (
+                            opt.label
+                          )
+                        ) : (
+                          opt.label
+                        )}
                       </span>
                       <span className="flex-1 font-serif text-reading-option leading-[1.65] text-ink">
                         <LookupableText
@@ -912,7 +1006,7 @@ export default function ReadingExamPane({
                           sharedWords={focus.sharedWords}
                         />
                       </span>
-                    </button>
+                    </div>
                   )
                 })}
               </div>
@@ -958,22 +1052,57 @@ export default function ReadingExamPane({
   )
 
   const currentAnsweredCount = currentQuestions.filter((q) => Boolean(answers[q.id])).length
+  const nextReadingLabel = getEffectiveShortcutLabel('reading.nextQuestion', customShortcuts, '')
+  const prevReadingLabel = getEffectiveShortcutLabel('reading.prevQuestion', customShortcuts, '')
+  const readingNavHint =
+    nextReadingLabel && prevReadingLabel
+      ? `${nextReadingLabel}/${prevReadingLabel} 切题`
+      : nextReadingLabel
+        ? `${nextReadingLabel} 下一题`
+        : prevReadingLabel
+          ? `${prevReadingLabel} 上一题`
+          : ''
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={cn('@container/reading flex min-h-0 flex-col gap-3', className)}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         {passages.length > 1 && onChangeSection ? (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="阅读篇章切换"
+            className="flex flex-wrap items-center gap-1.5"
+            onKeyDown={(e) => {
+              const idx = passages.findIndex((p) => p.sectionCode === currentPassage.sectionCode)
+              if (idx < 0) return
+              let nextIdx = -1
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % passages.length
+              else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + passages.length) % passages.length
+              else if (e.key === 'Home') nextIdx = 0
+              else if (e.key === 'End') nextIdx = passages.length - 1
+              if (nextIdx >= 0) {
+                e.preventDefault()
+                const nextCode = passages[nextIdx]!.sectionCode
+                onChangeSection(nextCode)
+                sectionTabRefs.current[nextCode]?.focus()
+              }
+            }}
+          >
             {passages.map((p) => {
               const answeredCount = p.questions.filter((q) => Boolean(answers[q.id])).length
               const isCur = p.sectionCode === currentPassage.sectionCode
               return (
                 <button
                   key={p.sectionCode}
+                  ref={(el) => {
+                    sectionTabRefs.current[p.sectionCode] = el
+                  }}
                   type="button"
+                  role="tab"
+                  aria-selected={isCur}
+                  tabIndex={isCur ? 0 : -1}
                   onClick={() => onChangeSection(p.sectionCode)}
                   className={cn(
-                    'inline-flex min-h-8 items-center gap-2 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
+                    'inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-ctl border px-3 py-1 text-fine font-medium transition-colors',
                     isCur
                       ? 'border-accent bg-accent-soft text-accent'
                       : 'border-line bg-surface text-ink-2 hover:bg-surface-sunken'
@@ -990,8 +1119,12 @@ export default function ReadingExamPane({
         ) : (
           <span className="tnum text-caption text-ink-3">
             本篇已答 {currentAnsweredCount}/{currentQuestions.length} 题
-            {!readonly &&
-              ` · J/K 切题${currentPassage.passageType === 'careful' ? ' · A–D 选答' : ''}`}
+            {!readonly && (
+              <>
+                {readingNavHint ? ` · ${readingNavHint}` : ''}
+                {currentPassage.passageType === 'careful' ? ' · A–D 选答' : ''}
+              </>
+            )}
           </span>
         )}
 

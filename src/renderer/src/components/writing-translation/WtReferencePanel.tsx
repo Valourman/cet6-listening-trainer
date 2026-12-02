@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { WtSetDetail, WtTaskType } from '@shared/types/domain'
 import { useSettingsStore } from '../../stores/settings.store'
 import LookupableText from '../vocab/LookupableText'
@@ -16,8 +16,18 @@ export default function WtReferencePanel({
   const [revealed, setRevealed] = useState(false)
   const [showCn, setShowCn] = useState(true)
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
   const clickWordLookup = useSettingsStore((s) => s.clickWordLookup)
   const setClickWordLookup = useSettingsStore((s) => s.setClickWordLookup)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   const handleCopyRef = (text: string): void => {
     void navigator.clipboard
@@ -25,7 +35,13 @@ export default function WtReferencePanel({
       .then(() => {
         setCopied(true)
         toast.success('已复制到剪贴板')
-        window.setTimeout(() => setCopied(false), 1600)
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current)
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null
+          setCopied(false)
+        }, 1600)
       })
       .catch(() => {})
   }

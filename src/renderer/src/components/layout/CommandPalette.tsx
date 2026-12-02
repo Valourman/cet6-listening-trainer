@@ -8,7 +8,10 @@ import type {
 } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
 import { call, IpcError } from '../../lib/ipc'
+import { getEffectiveShortcutLabel } from '../../lib/shortcuts'
 import type { ResolvedThemeEntry } from '../../lib/theme-presets'
+import { useAnnotationStore } from '../../stores/annotation.store'
+import { useSettingsStore } from '../../stores/settings.store'
 import { Badge, EmptyState, Kbd, toast } from '../ui'
 import {
   BookOpenIcon,
@@ -61,6 +64,7 @@ export interface CommandPaletteProps {
   sidebarCollapsed: boolean
   onOpenSettings: () => void
   onOpenShortcuts: () => void
+  onOpenShortcutsSettings?: () => void
   onOpenDevGallery?: () => void
 }
 
@@ -164,16 +168,49 @@ export function CommandPalette({
   sidebarCollapsed,
   onOpenSettings,
   onOpenShortcuts,
+  onOpenShortcutsSettings,
   onOpenDevGallery
 }: CommandPaletteProps): React.JSX.Element {
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const baseId = useId()
   const listboxId = `${baseId}-listbox`
   const internalRef = useRef<HTMLDialogElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const optionRefs = useRef<Array<HTMLDivElement | null>>([])
   const programmaticClosingRef = useRef(false)
+  const needsFocusRestoreRef = useRef(false)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  const restorePreviousFocus = useCallback(() => {
+    if (!needsFocusRestoreRef.current) return
+    needsFocusRestoreRef.current = false
+    const prev = previousFocusRef.current
+    previousFocusRef.current = null
+    requestAnimationFrame(() => {
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) {
+        return
+      }
+      if (
+        prev &&
+        prev.isConnected &&
+        prev !== document.body &&
+        !prev.closest('dialog:not([open])') &&
+        prev.offsetParent !== null
+      ) {
+        prev.focus({ preventScroll: true })
+        return
+      }
+      const fallback = document.querySelector<HTMLElement>('main h1, [data-focus-fallback]')
+      if (fallback && fallback.isConnected) {
+        if (!fallback.hasAttribute('tabindex')) {
+          fallback.setAttribute('tabindex', '-1')
+        }
+        fallback.focus({ preventScroll: true })
+      }
+    })
+  }, [])
 
   const setDialogRef = useCallback(
     (node: HTMLDialogElement | null) => {
@@ -472,7 +509,21 @@ export function CommandPalette({
       }
     })
 
+    const annotationToggleLabel = getEffectiveShortcutLabel('annotation.toggle', customShortcuts, '')
+    const openSettingsLabel = getEffectiveShortcutLabel('global.openSettings', customShortcuts, '')
+    const shortcutsHelpLabel = getEffectiveShortcutLabel('global.shortcutsHelp', customShortcuts, '')
+
     const actionEntries: PaletteEntry[] = [
+      {
+        id: 'action-annotation-pen',
+        group: 'actions' as const,
+        title: '开启 / 关闭做题圈点笔',
+        subtitle: '在当前页面悬浮手写圈点、荧光笔标注或画直线（不挡滚动与按键）',
+        shortcut: annotationToggleLabel || undefined,
+        icon: <PenLineIcon size="sm" />,
+        searchText: `annotation pen highlighter draw 画笔 圈点 荧光笔 批注 标注 ${annotationToggleLabel}`.trim(),
+        run: () => useAnnotationStore.getState().togglePanel()
+      },
       {
         id: 'action-theme',
         group: 'actions' as const,
@@ -510,8 +561,9 @@ export function CommandPalette({
         group: 'actions' as const,
         title: '打开模型与偏好设置',
         subtitle: '配置 AI 模型、外观主题及精听默认选项',
+        shortcut: openSettingsLabel || undefined,
         icon: <SettingsIcon size="sm" />,
-        searchText: 'settings 模型 设置 api key 盲听 隐藏题干',
+        searchText: `settings 模型 设置 api key 盲听 隐藏题干 ${openSettingsLabel}`.trim(),
         run: () => onOpenSettings()
       },
       {
@@ -519,10 +571,19 @@ export function CommandPalette({
         group: 'actions' as const,
         title: '查看键盘快捷键清单',
         subtitle: '全局导航、精听播放器、答题与听写全部快捷键',
-        shortcut: '?',
+        shortcut: shortcutsHelpLabel || undefined,
         icon: <KeyboardIcon size="sm" />,
-        searchText: 'shortcuts 快捷键 帮助 help ?',
+        searchText: `shortcuts 快捷键 帮助 help ${shortcutsHelpLabel}`.trim(),
         run: () => onOpenShortcuts()
+      },
+      {
+        id: 'action-customize-shortcuts',
+        group: 'actions' as const,
+        title: '自定义键盘快捷键',
+        subtitle: '修改全局导航、播放器、做题与圈点画笔按键绑定或恢复默认',
+        icon: <KeyboardIcon size="sm" />,
+        searchText: 'shortcuts keybinding custom 自定义 快捷键 改键 绑定',
+        run: () => onOpenShortcutsSettings?.()
       },
       ...(onOpenDevGallery && !isMockLocked
         ? [
@@ -574,13 +635,23 @@ export function CommandPalette({
     onToggleSidebar,
     onOpenSettings,
     onOpenShortcuts,
-    onOpenDevGallery
+    onOpenShortcutsSettings,
+    onOpenDevGallery,
+    customShortcuts
   ])
 
   // 搜索变化时归零选中索引
   useEffect(() => {
     setActiveIndex(0)
   }, [query, open])
+
+  // 异步结果数量变化时钳制 activeIndex，防止越界
+  useEffect(() => {
+    setActiveIndex((prev) => {
+      if (filteredEntries.length === 0) return 0
+      return prev >= filteredEntries.length ? filteredEntries.length - 1 : prev
+    })
+  }, [filteredEntries.length])
 
   // 确保高亮项在列表视口内
   useEffect(() => {
@@ -589,7 +660,7 @@ export function CommandPalette({
     target?.scrollIntoView({ block: 'nearest' })
   }, [activeIndex, open, filteredEntries.length])
 
-  // 同步 open -> 原生 showModal / close
+  // 同步 open -> 原生 showModal / close（打开前记录焦点，关闭后归还）
   useEffect(() => {
     const dialog = internalRef.current
     if (!dialog) return
@@ -600,6 +671,9 @@ export function CommandPalette({
       setQuery('')
       setActiveIndex(0)
       if (!dialog.open) {
+        previousFocusRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null
+        needsFocusRestoreRef.current = true
         dialog.showModal()
       }
       requestAnimationFrame(() => {
@@ -607,9 +681,24 @@ export function CommandPalette({
       })
     } else if (dialog.open) {
       programmaticClosingRef.current = true
-      void closePaletteDialog(dialog)
+      void closePaletteDialog(dialog).then(() => {
+        if (!dialog.open) {
+          restorePreviousFocus()
+        }
+      })
     }
-  }, [open])
+  }, [open, restorePreviousFocus])
+
+  useEffect(() => {
+    const dialog = internalRef.current
+    return () => {
+      if (dialog?.open) {
+        programmaticClosingRef.current = true
+        dialog.close()
+      }
+      restorePreviousFocus()
+    }
+  }, [restorePreviousFocus])
 
   // 监听原生 cancel / close 与不支持 closedby 时的背景点击
   useEffect(() => {
@@ -625,6 +714,7 @@ export function CommandPalette({
       dialog.returnValue = ''
       const wasProgrammatic = programmaticClosingRef.current
       programmaticClosingRef.current = false
+      restorePreviousFocus()
       if (!wasProgrammatic) {
         onCloseRef.current()
       }
@@ -662,7 +752,7 @@ export function CommandPalette({
       dialog.removeEventListener('close', handleClose)
       cleanupBackdrop?.()
     }
-  }, [])
+  }, [restorePreviousFocus])
 
   const requestClose = useCallback(() => {
     const dialog = internalRef.current
@@ -748,7 +838,7 @@ export function CommandPalette({
       ref={setDialogRef}
       data-fast-dialog="true"
       aria-label="全局命令面板"
-      className="ui-dialog m-auto mt-16 w-full max-w-2xl rounded-lg border border-line-strong bg-surface p-0 text-ink shadow-lg"
+      className="ui-dialog m-auto mt-16 w-[calc(100%-2rem)] max-w-2xl rounded-lg border border-line-strong bg-surface p-0 text-ink shadow-lg"
       {...closedByAttr}
     >
       <div className="flex flex-col">
@@ -810,7 +900,7 @@ export function CommandPalette({
           id={listboxId}
           role="listbox"
           aria-label="命令面板候选列表"
-          className="max-h-96 overflow-y-auto p-2"
+          className="ui-scroll-shadows max-h-[min(24rem,calc(100dvh-13rem))] overflow-y-auto p-2"
         >
           {filteredEntries.length === 0 ? (
             <EmptyState

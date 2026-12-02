@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import type { VocabLevel, VocabLookupResult } from '@shared/types/domain'
 import { call, IpcError } from '../../lib/ipc'
 import { speakUSWord } from '../../lib/pronounce'
+import { isImeComposing } from '../../lib/shortcuts'
 
 const LEVEL_LABELS: Record<VocabLevel, { text: string; tone: 'neutral' | 'brand' | 'warn' | 'ok' }> = {
   basic: { text: '基础', tone: 'neutral' },
@@ -260,7 +261,9 @@ export default function WordLookupPopover({
         return
       }
       setAdded(true)
-      toast.success(`已将 "${targetWord}" 加入生词本`)
+      toast.success(
+        result?.personal ? `已更新 "${targetWord}" 的生词释义` : `已将 "${targetWord}" 加入生词本`
+      )
     } catch (err) {
       if (!mountedRef.current || currentWordRef.current !== reqWord || addSeqRef.current !== reqSeq) {
         return
@@ -363,7 +366,7 @@ export default function WordLookupPopover({
           </IconButton>
         </div>
 
-        <div className="mt-3 min-h-12 space-y-2.5">
+        <div className="mt-3 max-h-[55vh] min-h-12 space-y-2.5 overflow-y-auto pr-0.5">
           {loading ? (
             <div className="flex items-center justify-center gap-1.5 py-3 text-fine text-ink-3">
               <Spinner size="sm" />
@@ -470,6 +473,18 @@ export default function WordLookupPopover({
                 size="sm"
                 value={customDef}
                 onChange={(e) => setCustomDef(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    !isImeComposing(e.nativeEvent) &&
+                    !loading &&
+                    !aiLoading &&
+                    !adding
+                  ) {
+                    e.preventDefault()
+                    void handleAddToVocab()
+                  }
+                }}
                 placeholder="例如：n. 概念；想法"
                 aria-label="自定义释义"
               />
@@ -477,9 +492,25 @@ export default function WordLookupPopover({
           )}
         </div>
 
-        <div className="mt-3.5 flex items-center justify-between border-t border-line pt-2.5">
+        <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-line pt-2.5">
           {added ? (
-            <Badge tone="ok">已存入生词本</Badge>
+            <Badge tone="ok">{result?.personal ? '已更新生词释义' : '已存入生词本'}</Badge>
+          ) : result?.personal ? (
+            <>
+              <Badge tone={result.personal.mastered ? 'ok' : 'brand'}>
+                已在生词本 ·{' '}
+                {result.personal.mastered ? '已掌握' : `复习 ${result.personal.srsReps} 次`}
+              </Badge>
+              <Button
+                variant="subtle"
+                size="sm"
+                onClick={() => void handleAddToVocab()}
+                disabled={loading || aiLoading || adding}
+                loading={adding}
+              >
+                {adding ? '正在更新…' : '更新生词释义'}
+              </Button>
+            </>
           ) : (
             <Button
               variant="primary"

@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WrongBookItem } from '@shared/types/domain'
 import { cn } from '../../lib/cn'
-import { hasOpenModal, hasOpenPopover, isImeComposing, isTextInputTarget } from '../../lib/shortcuts'
+import { setForegroundAudioActive } from '../../lib/audio-ducking'
+import { formatClock } from '../../lib/format'
+import {
+  getEffectiveShortcutLabel,
+  hasOpenModal,
+  hasOpenPopover,
+  isImeComposing,
+  isShortcutCustomized,
+  isShortcutRecording,
+  isTextInputTarget,
+  matchesShortcut
+} from '../../lib/shortcuts'
+import { useSettingsStore } from '../../stores/settings.store'
 import {
   AlertCircleIcon,
   ArrowRightIcon,
@@ -9,7 +21,11 @@ import {
   Button,
   CheckCircleIcon,
   Kbd,
-  Surface
+  PauseIcon,
+  PlayIcon,
+  Surface,
+  VolumeIcon,
+  toast
 } from '../ui'
 import AiExplanation from '../ai/AiExplanation'
 import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
@@ -40,12 +56,23 @@ export function ReviewMode({
   onUpdate: (questionId: number, patch: WrongBookPatch) => void
   onOpenSettings?: () => void
 }): React.JSX.Element {
+  const customShortcuts = useSettingsStore((s) => s.customShortcuts)
   const [index, setIndex] = useState(0)
   const [selected, setSelected] = useState<string | null>(null)
   const [results, setResults] = useState<boolean[]>([])
   const [finished, setFinished] = useState(false)
+  const [clipPlaying, setClipPlaying] = useState(false)
+  const [clipError, setClipError] = useState<string | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
   const startedAtRef = useRef<number>(Date.now())
   const activityRecordedRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    setForegroundAudioActive('wrongbook', clipPlaying && !finished)
+    return () => {
+      setForegroundAudioActive('wrongbook', false)
+    }
+  }, [clipPlaying, finished])
 
   useEffect(() => {
     if (!finished || activityRecordedRef.current || results.length === 0) return
@@ -65,6 +92,81 @@ export function ReviewMode({
   const total = questions.length
   const current = questions[index]
   const revealed = selected !== null
+
+  const clipStartSec = Math.max(0, (current?.audioStartMs ?? 0) / 1000)
+  const clipEndSec =
+    current?.audioEndMs != null && current.audioEndMs > (current.audioStartMs ?? 0)
+      ? current.audioEndMs / 1000
+      : null
+
+  const stopClip = useCallback((): void => {
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+    }
+    setClipPlaying(false)
+  }, [])
+
+  useEffect(() => {
+    const audio = audioRef.current
+    if (audio) {
+      audio.pause()
+    }
+    setClipPlaying(false)
+    setClipError(null)
+    return () => {
+      if (audio) {
+        audio.pause()
+      }
+      setForegroundAudioActive('wrongbook', false)
+    }
+  }, [current?.questionId, finished])
+
+  const handleToggleClip = useCallback((): void => {
+    if (!current?.audioUrl) return
+    const audio = audioRef.current
+    if (!audio) return
+
+    if (clipPlaying) {
+      stopClip()
+      return
+    }
+
+    setClipError(null)
+    const startAndPlay = (): void => {
+      try {
+        if (
+          Math.abs(audio.currentTime - clipStartSec) > 0.3 ||
+          (clipEndSec !== null && audio.currentTime >= clipEndSec)
+        ) {
+          audio.currentTime = clipStartSec
+        }
+      } catch {
+        // 某些解码器在 metadata 未就绪时拒绝 seek，由 onLoadedMetadata 兜底
+      }
+      void audio
+        .play()
+        .then(() => {
+          setClipPlaying(true)
+        })
+        .catch(() => {
+          setClipPlaying(false)
+          setClipError('原音片段播放失败，请检查音频文件')
+          toast.error('原音片段播放失败，请检查音频文件')
+        })
+    }
+
+    if (audio.readyState >= 1) {
+      startAndPlay()
+    } else {
+      const onMeta = (): void => {
+        audio.removeEventListener('loadedmetadata', onMeta)
+        startAndPlay()
+      }
+      audio.addEventListener('loadedmetadata', onMeta)
+      audio.load()
+    }
+  }, [current?.audioUrl, clipPlaying, clipStartSec, clipEndSec, stopClip])
 
   const choose = useCallback(
     (label: string): void => {
@@ -86,20 +188,29 @@ export function ReviewMode({
     }
   }, [index, total])
 
-  // 键盘快捷键：A–D 选择，揭示后 Enter / ArrowRight / K 下一题，Esc 退出（带弹窗/Popover/输入框守卫）
+  // 键盘快捷键：A–D 选择，揭示后下一题，退出快捷键（带录制态/弹窗/Popover/输入框守卫）
   useEffect(() => {
     if (total === 0 || finished) return
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (isImeComposing(event) || hasOpenModal() || hasOpenPopover()) return
+      if (isImeComposing(event) || isShortcutRecording() || hasOpenModal() || hasOpenPopover()) return
       if (isTextInputTarget(event.target)) return
-      if (event.metaKey || event.ctrlKey || event.altKey) return
 
-      if (event.key === 'Escape') {
+      const custom = useSettingsStore.getState().customShortcuts
+
+      if (matchesShortcut(event, 'wrongbook.exit', custom)) {
         event.preventDefault()
         onExit()
         return
       }
+
+      if (revealed && matchesShortcut(event, 'wrongbook.next', custom)) {
+        event.preventDefault()
+        next()
+        return
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) return
 
       if (!revealed && current) {
         const upper = event.key.toUpperCase()
@@ -107,12 +218,6 @@ export function ReviewMode({
           event.preventDefault()
           choose(upper)
         }
-        return
-      }
-
-      if (revealed && (event.key === 'Enter' || event.key === 'ArrowRight' || event.key === 'k' || event.key === 'K')) {
-        event.preventDefault()
-        next()
       }
     }
 
@@ -151,6 +256,9 @@ export function ReviewMode({
 
   const isCorrect = selected === current.answerLabel
   const meta = deriveWrongItemMeta(current)
+  const nextLabel = getEffectiveShortcutLabel('wrongbook.next', customShortcuts, '')
+  const nextCustomized = isShortcutCustomized('wrongbook.next', customShortcuts)
+  const exitLabel = getEffectiveShortcutLabel('wrongbook.exit', customShortcuts, '')
 
   return (
     <ReviewSessionShell
@@ -164,12 +272,23 @@ export function ReviewMode({
           <span className="flex items-center gap-1">
             <Kbd>A</Kbd>–<Kbd>D</Kbd> 作答
           </span>
-          <span className="flex items-center gap-1">
-            <Kbd>Enter</Kbd> / <Kbd>→</Kbd> 下一题
-          </span>
-          <span className="flex items-center gap-1">
-            <Kbd>Esc</Kbd> 退出
-          </span>
+          {nextLabel && (
+            <span className="flex items-center gap-1">
+              {nextCustomized ? (
+                <Kbd>{nextLabel}</Kbd>
+              ) : (
+                <>
+                  <Kbd>Enter</Kbd> / <Kbd>→</Kbd>
+                </>
+              )}{' '}
+              下一题
+            </span>
+          )}
+          {exitLabel && (
+            <span className="flex items-center gap-1">
+              <Kbd>{exitLabel}</Kbd> 退出
+            </span>
+          )}
         </>
       }
     >
@@ -186,20 +305,94 @@ export function ReviewMode({
               {meta.level} · Section {current.section} · {meta.typeLabel}
             </Badge>
           </div>
-          <span className="tnum font-mono text-caption text-ink-3">
-            历史错 {current.wrongCount} 次
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {current.audioUrl && (
+              <Button
+                size="xs"
+                variant={clipPlaying ? 'primary' : 'outline'}
+                leftIcon={clipPlaying ? <PauseIcon size="xs" /> : <PlayIcon size="xs" />}
+                onClick={handleToggleClip}
+                aria-label={clipPlaying ? '暂停原音片段' : '播放原音片段'}
+                title={
+                  current.audioStartMs != null &&
+                  current.audioEndMs != null &&
+                  current.audioEndMs > current.audioStartMs
+                    ? `原音区间 ${formatClock(current.audioStartMs)}–${formatClock(current.audioEndMs)}`
+                    : '播放所属原音'
+                }
+              >
+                {clipPlaying ? '暂停原音' : '重听原音'}
+                {current.audioStartMs != null &&
+                  current.audioEndMs != null &&
+                  current.audioEndMs > current.audioStartMs && (
+                    <span className="tnum ml-1 font-mono opacity-80">
+                      {formatClock(current.audioStartMs)}–{formatClock(current.audioEndMs)}
+                    </span>
+                  )}
+              </Button>
+            )}
+            <span className="tnum font-mono text-caption text-ink-3">
+              历史错 {current.wrongCount} 次
+            </span>
+          </div>
         </div>
 
         <div className="px-5 py-5">
+          {current.audioUrl && (
+            <audio
+              key={`audio-${current.questionId}`}
+              ref={audioRef}
+              src={current.audioUrl}
+              preload="metadata"
+              className="hidden"
+              onTimeUpdate={(e) => {
+                if (clipEndSec !== null && e.currentTarget.currentTime >= clipEndSec) {
+                  e.currentTarget.pause()
+                  try {
+                    e.currentTarget.currentTime = clipStartSec
+                  } catch {
+                    // ignore
+                  }
+                  setClipPlaying(false)
+                }
+              }}
+              onEnded={() => setClipPlaying(false)}
+              onError={() => {
+                setClipPlaying(false)
+                setClipError('原音片段读取失败，请检查音频素材')
+              }}
+            />
+          )}
+
+          {clipError && (
+            <p className="mb-3 flex items-center gap-1.5 rounded-ctl border border-bad/30 bg-bad-soft px-3 py-2 text-caption text-bad">
+              <VolumeIcon size="xs" className="shrink-0" />
+              <span>{clipError}</span>
+            </p>
+          )}
+
           {current.stem ? (
             <p className="max-w-[68ch] text-reading leading-[1.68] text-ink">
               <LookupableText text={current.stem} questionId={current.questionId} clickLookup />
             </p>
           ) : (
-            <p className="rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
-              本题题干在音频中朗读，请根据选项回顾记忆（点击英文可查词）
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-fine text-ink-3">
+              <span>
+                {current.audioUrl
+                  ? '本题题干在音频中朗读，可点击右上或右侧按钮重听原音片段（点击英文可查词）'
+                  : '本题题干在音频中朗读，请根据选项回顾记忆（点击英文可查词）'}
+              </span>
+              {current.audioUrl && (
+                <Button
+                  size="xs"
+                  variant={clipPlaying ? 'primary' : 'subtle'}
+                  leftIcon={clipPlaying ? <PauseIcon size="xs" /> : <PlayIcon size="xs" />}
+                  onClick={handleToggleClip}
+                >
+                  {clipPlaying ? '暂停' : '听原音'}
+                </Button>
+              )}
+            </div>
           )}
 
           <ul role="radiogroup" aria-label={`第 ${current.qNo} 题选项`} className="mt-4 space-y-2">

@@ -30,19 +30,19 @@ interface ReadingLibraryPageProps {
   onConsumeInitialPaperId?: () => void
 }
 
-type LevelFilter = 'all' | 'CET4' | 'CET6'
+type LevelFilter = 'all' | 'CET6' | 'CET4'
 type StatusFilter = 'all' | 'practiced' | 'unpracticed'
 
 const LEVEL_FILTERS: SegmentedOption<LevelFilter>[] = [
   { value: 'all', label: '全部级别' },
-  { value: 'CET4', label: 'CET-4 四级' },
-  { value: 'CET6', label: 'CET-6 六级' }
+  { value: 'CET6', label: 'CET-6 六级' },
+  { value: 'CET4', label: 'CET-4 四级' }
 ]
 
 const STATUS_FILTERS: SegmentedOption<StatusFilter>[] = [
   { value: 'all', label: '全部状态' },
-  { value: 'practiced', label: '已做过' },
-  { value: 'unpracticed', label: '未做过' }
+  { value: 'practiced', label: '已作答' },
+  { value: 'unpracticed', label: '未作答' }
 ]
 
 export default function ReadingLibraryPage({
@@ -144,6 +144,22 @@ export default function ReadingLibraryPage({
     [activeSessionKey]
   )
 
+  const runWithFilterTransition = useCallback((applyUpdate: () => void) => {
+    runViewTransition({
+      kind: 'filter',
+      update: applyUpdate
+    })
+  }, [])
+
+  const resetAllFilters = useCallback(() => {
+    runWithFilterTransition(() => {
+      setLevelFilter('all')
+      setStatusFilter('all')
+      setYearFilter('all')
+      setSearchQuery('')
+    })
+  }, [runWithFilterTransition])
+
   if (activeSession && activeSessionKey) {
     return (
       <ReadingWorkspace
@@ -184,10 +200,16 @@ export default function ReadingLibraryPage({
     })
   }
 
+  const hasActiveFilter =
+    levelFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    yearFilter !== 'all' ||
+    searchQuery.trim().length > 0
+
   if (error) {
     return (
       <div>
-        <PageHeader eyebrow="02 · READING" title="阅读理解" />
+        <PageHeader eyebrow="03 · READING" title="阅读理解" />
         <PageErrorState
           title="加载阅读真题库失败"
           message={error}
@@ -200,7 +222,7 @@ export default function ReadingLibraryPage({
   if (!papers) {
     return (
       <div>
-        <PageHeader eyebrow="02 · READING" title="阅读理解" />
+        <PageHeader eyebrow="03 · READING" title="阅读理解" />
         <PageLoadingState title="正在加载四六级阅读理解题库…" />
       </div>
     )
@@ -212,7 +234,7 @@ export default function ReadingLibraryPage({
   return (
     <div>
       <PageHeader
-        eyebrow="02 · READING"
+        eyebrow="03 · READING"
         title="阅读理解"
         description={`共 ${papers.length} 套完整真题（CET-4 ${cet4Total} 套 + CET-6 ${cet6Total} 套）· 支持 选词填空 / 长篇匹配 / 仔细阅读 桌面双栏精练与 248.5 分制模考`}
         aside={`${papers.length} 套`}
@@ -226,24 +248,32 @@ export default function ReadingLibraryPage({
               aria-label="级别筛选"
               options={LEVEL_FILTERS}
               value={levelFilter}
-              onChange={setLevelFilter}
+              onChange={(next) => runWithFilterTransition(() => setLevelFilter(next))}
             />
             <Segmented
               aria-label="作答状态筛选"
               options={STATUS_FILTERS}
               value={statusFilter}
-              onChange={setStatusFilter}
+              onChange={(next) => runWithFilterTransition(() => setStatusFilter(next))}
             />
             <Select
               aria-label="年份筛选"
               size="sm"
               value={yearFilter === 'all' ? 'all' : String(yearFilter)}
-              onChange={(e) =>
-                setYearFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
-              }
+              onChange={(e) => {
+                const val = e.target.value
+                runWithFilterTransition(() =>
+                  setYearFilter(val === 'all' ? 'all' : Number(val))
+                )
+              }}
               options={yearOptions}
               containerClassName="w-28"
             />
+            {hasActiveFilter && (
+              <Button variant="ghost" size="sm" onClick={resetAllFilters} className="min-h-8">
+                重置筛选
+              </Button>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -268,16 +298,7 @@ export default function ReadingLibraryPage({
             title="没有符合条件的阅读套卷"
             hint="尝试重置级别、年份或关键词筛选条件。"
             action={
-              <Button
-                size="sm"
-                variant="subtle"
-                onClick={() => {
-                  setLevelFilter('all')
-                  setStatusFilter('all')
-                  setYearFilter('all')
-                  setSearchQuery('')
-                }}
-              >
+              <Button size="sm" variant="subtle" onClick={resetAllFilters}>
                 重置筛选
               </Button>
             }
@@ -311,7 +332,7 @@ export default function ReadingLibraryPage({
                           最近 {paper.lastScore.toFixed(1)} / 248.5
                         </Badge>
                       ) : (
-                        <Badge tone="neutral">未练习</Badge>
+                        <Badge tone="neutral">未作答</Badge>
                       )}
                     </div>
 
@@ -374,14 +395,15 @@ export default function ReadingLibraryPage({
                           ['C2', '精读 C2']
                         ] as const
                       ).map(([code, label]) => (
-                        <button
+                        <Button
                           key={code}
-                          type="button"
+                          size="xs"
+                          variant="subtle"
                           onClick={() => startSession(paper.id, code, 'practice')}
-                          className="rounded-sm border border-line bg-surface-sunken px-2 py-0.5 text-caption text-ink-2 transition-colors hover:border-accent hover:text-accent"
+                          className="border border-line bg-surface-sunken text-ink-2 hover:border-accent hover:text-accent"
                         >
                           {label}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>

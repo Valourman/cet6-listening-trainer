@@ -69,7 +69,8 @@ async function closeDialogWithAnimation(dialog: HTMLDialogElement): Promise<void
 const DIALOG_WIDTH = {
   sm: 'max-w-md',
   md: 'max-w-xl',
-  lg: 'max-w-2xl'
+  lg: 'max-w-2xl',
+  xl: 'max-w-5xl'
 }
 
 export interface DialogProps {
@@ -77,7 +78,7 @@ export interface DialogProps {
   onClose: () => void
   title: string
   description?: string
-  size?: 'sm' | 'md' | 'lg'
+  size?: 'sm' | 'md' | 'lg' | 'xl'
   /** 是否允许点击遮罩背景关闭（默认 true） */
   lightDismiss?: boolean
   footer?: ReactNode
@@ -256,7 +257,12 @@ export function Dialog({
           </IconButton>
         </header>
 
-        <div className={cn('overflow-y-auto px-6 text-body text-ink-2', bodyClassName ?? 'max-h-96 py-5')}>
+        <div
+          className={cn(
+            'ui-scroll-shadows overflow-y-auto px-6 text-body text-ink-2',
+            bodyClassName ?? 'max-h-96 py-5'
+          )}
+        >
           {children}
         </div>
 
@@ -274,12 +280,13 @@ export function Dialog({
  * Popover（Popover API + CSS Anchor Positioning + 边界自动翻转）
  * ============================================================================ */
 
-export type PopoverPlacement = 'bottom-start' | 'bottom' | 'bottom-end' | 'top'
+export type PopoverPlacement = 'bottom-start' | 'bottom' | 'bottom-end' | 'top' | 'right' | 'left'
+export type PopoverRole = 'dialog' | 'group' | 'none'
 
 export interface PopoverTriggerProps {
   popoverTarget: string
   'aria-expanded': boolean
-  'aria-haspopup': 'dialog'
+  'aria-haspopup'?: 'dialog'
   'data-state': 'open' | 'closed'
   style: React.CSSProperties
 }
@@ -292,6 +299,9 @@ export interface PopoverProps {
   renderTrigger: (props: PopoverTriggerProps, state: PopoverTriggerState) => ReactNode
   children: ReactNode | ((helpers: { close: () => void }) => ReactNode)
   placement?: PopoverPlacement
+  /** 面板语义角色：默认 dialog（配对 aria-haspopup="dialog"）；按钮组可传 group 或 none 避免误标 */
+  role?: PopoverRole
+  'aria-label'?: string
   className?: string
 }
 
@@ -303,6 +313,8 @@ export function Popover({
   renderTrigger,
   children,
   placement = 'bottom-start',
+  role = 'dialog',
+  'aria-label': ariaLabel,
   className
 }: PopoverProps): React.JSX.Element {
   const rawId = useId()
@@ -343,7 +355,7 @@ export function Popover({
         {
           popoverTarget: popoverId,
           'aria-expanded': open,
-          'aria-haspopup': 'dialog',
+          ...(role === 'dialog' ? { 'aria-haspopup': 'dialog' as const } : {}),
           'data-state': open ? 'open' : 'closed',
           style: { ['anchorName' as string]: anchorName }
         },
@@ -353,6 +365,8 @@ export function Popover({
         ref={panelRef}
         id={popoverId}
         popover="auto"
+        role={role === 'none' ? undefined : role}
+        aria-label={ariaLabel}
         data-placement={placement}
         style={{ ['positionAnchor' as string]: anchorName }}
         className={cn(
@@ -389,6 +403,7 @@ export interface TooltipProps {
   placement?: PopoverPlacement
   children: (triggerProps: {
     'aria-describedby': string
+    title: undefined
     onMouseEnter: () => void
     onMouseLeave: () => void
     onFocus: () => void
@@ -453,6 +468,7 @@ export function Tooltip({
     <>
       {children({
         'aria-describedby': tooltipId,
+        title: undefined,
         onMouseEnter: show,
         onMouseLeave: scheduleHide,
         onFocus: show,
@@ -626,6 +642,7 @@ function ToastCard({ item }: { item: ToastItem }): React.JSX.Element {
 export function ToastProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const [items, setItems] = useState<ToastItem[]>(() => [...toastQueue])
   const regionRef = useRef<HTMLDivElement | null>(null)
+  const prevToastIdsRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     listeners.add(setItems)
@@ -640,16 +657,24 @@ export function ToastProvider({ children }: { children: ReactNode }): React.JSX.
       hidePopover?: () => void
     }) | null
     if (!el) return
+    const hasAdded = items.some((item) => !prevToastIdsRef.current.has(item.id))
+    prevToastIdsRef.current = new Set(items.map((item) => item.id))
     try {
-      if (items.length > 0 && !el.matches(':popover-open')) {
-        el.showPopover?.()
-      } else if (items.length === 0 && el.matches(':popover-open')) {
+      const isOpen = el.matches(':popover-open')
+      if (items.length > 0) {
+        if (!isOpen) {
+          el.showPopover?.()
+        } else if (hasAdded && document.querySelector('dialog[open]')) {
+          el.hidePopover?.()
+          el.showPopover?.()
+        }
+      } else if (isOpen) {
         el.hidePopover?.()
       }
     } catch {
       // 忽略浏览器环境兼容异常
     }
-  }, [items.length])
+  }, [items])
 
   const latestAnnouncement = items[items.length - 1]
     ? `${items[items.length - 1].title ? items[items.length - 1].title + '：' : ''}${items[items.length - 1].message}`

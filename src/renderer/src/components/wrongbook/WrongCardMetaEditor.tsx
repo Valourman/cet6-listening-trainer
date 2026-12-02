@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { cn } from '../../lib/cn'
+import { isImeComposing } from '../../lib/shortcuts'
 import { CloseIcon, PenLineIcon, PlusIcon } from '../ui'
 
 /** ISO / SQLite 时间串 → 相对时间或 MM-DD */
@@ -130,7 +131,9 @@ export function WrongCardMetaEditor({
             onChange={(e) => setTagDraft(e.target.value)}
             onBlur={commitTag}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
+              if (e.key === 'Enter' && !isImeComposing(e.nativeEvent)) {
+                e.currentTarget.blur()
+              }
               if (e.key === 'Escape') {
                 setTagDraft('')
                 setAddingTag(false)
@@ -179,10 +182,15 @@ export function WrongCardMetaEditor({
           <button
             type="button"
             onClick={startNote}
-            className="flex min-h-8 w-full items-center gap-2 rounded-ctl border border-line bg-surface-sunken/70 px-3 py-1.5 text-left text-fine transition-colors hover:border-line-strong"
+            className="flex min-h-8 w-full items-start gap-2 rounded-ctl border border-line bg-surface-sunken/70 px-3 py-1.5 text-left text-fine transition-colors hover:border-line-strong"
           >
-            <PenLineIcon size="sm" className="shrink-0 text-ink-3" />
-            <span className={cn('truncate', note ? 'selectable text-ink-2' : 'text-ink-3')}>
+            <PenLineIcon size="sm" className="mt-0.5 shrink-0 text-ink-3" />
+            <span
+              className={cn(
+                'line-clamp-2 whitespace-pre-wrap break-words',
+                note ? 'selectable text-ink-2' : 'text-ink-3'
+              )}
+            >
               {note || emptyNoteText}
             </span>
           </button>

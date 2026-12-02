@@ -46,6 +46,7 @@ interface WrongBookPageProps {
   onGoLibrary: () => void
   onNavigateTab?: (tab: WrongBookNavTarget) => void
   onOpenSettings?: () => void
+  onOpenWtSet?: (setKey: string) => void
   initialSubject?: SubjectTab
   onConsumeInitialSubject?: () => void
 }
@@ -54,6 +55,7 @@ export default function WrongBookPage({
   onGoLibrary,
   onNavigateTab,
   onOpenSettings,
+  onOpenWtSet,
   initialSubject,
   onConsumeInitialSubject
 }: WrongBookPageProps): React.JSX.Element {
@@ -557,7 +559,7 @@ export default function WrongBookPage({
     <div>
       {!readingReviewActive && (
         <PageHeader
-          eyebrow="Wrong Book · All Subjects"
+          eyebrow="07 · WRONG BOOK"
           title="全科错题本"
           description="听力原音复听与自适应重练 · 阅读定位重做与真题精解 · 写译低分与范文对照复盘"
           actions={
@@ -702,7 +704,7 @@ export default function WrongBookPage({
       {/* 科目 1：听力错题（100% 兼容原有全功能 + 原音复听/上次误选/解析补强） */}
       {subjectTab === 'listening' && (
         <div className="space-y-5">
-          <div className="sticky top-0 z-20 -mx-2 border-b border-line bg-canvas px-2 py-2.5">
+          <div className="sticky top-0 z-20 -mx-2 border-b border-line bg-canvas px-2 py-2">
             <FilterBar
               mastered={mastered}
               section={section}
@@ -719,6 +721,7 @@ export default function WrongBookPage({
               onYear={setYear}
               onQuestionType={setQuestionType}
               onTag={setTag}
+              onReset={resetAllFilters}
             />
           </div>
 
@@ -851,6 +854,7 @@ export default function WrongBookPage({
         <WtReviewPanel
           showAll={showAll}
           onGoWt={() => goTarget('writing-translation')}
+          onOpenWtSet={onOpenWtSet}
           onSummaryChange={() => void loadSummary()}
         />
       )}

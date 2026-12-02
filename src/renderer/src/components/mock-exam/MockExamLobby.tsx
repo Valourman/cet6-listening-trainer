@@ -10,6 +10,7 @@ import {
   AlertTriangleIcon,
   Badge,
   Button,
+  Dialog,
   EmptyState,
   Input,
   SearchIcon,
@@ -57,6 +58,8 @@ export default function MockExamLobby({
   const [level, setLevel] = useState<'CET4' | 'CET6'>('CET6')
   const [mode, setMode] = useState<MockExamMode>('strict')
   const [query, setQuery] = useState('')
+  const [pendingAbandonSession, setPendingAbandonSession] =
+    useState<MockIncompleteSessionInfo | null>(null)
   const isBusy = busyAction !== null
 
   const filteredPapers = overview.papers.filter((p) => {
@@ -69,7 +72,7 @@ export default function MockExamLobby({
   return (
     <div>
       <PageHeader
-        eyebrow="00 · FULL-PAPER MOCK EXAM"
+        eyebrow="05 · FULL-PAPER MOCK EXAM"
         title="710 分全真整卷模考中心"
         description="严格还原四六级「两张答题卡分段硬限时 + 收缴答题卡 1」真实考场流程，交卷自动归集听力错题、同步阅读与写译记录并产出四维 710 分诊断报告。"
         aside={
@@ -111,7 +114,7 @@ export default function MockExamLobby({
                   variant="ghost"
                   disabled={isBusy}
                   loading={busyAction === `abandon:${overview.incompleteSession.sessionId}`}
-                  onClick={() => onAbandonSession(overview.incompleteSession!.sessionId)}
+                  onClick={() => setPendingAbandonSession(overview.incompleteSession!)}
                 >
                   放弃本次
                 </Button>
@@ -332,6 +335,48 @@ export default function MockExamLobby({
           </Surface>
         )}
       </div>
+
+      <Dialog
+        open={pendingAbandonSession !== null}
+        onClose={() => setPendingAbandonSession(null)}
+        size="sm"
+        title="放弃未完成的模考？"
+        description="放弃后将永久清除本次断点保存的作答草稿与答题卡进度，不可恢复。"
+        footer={
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setPendingAbandonSession(null)}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={isBusy}
+              onClick={() => {
+                const target = pendingAbandonSession
+                setPendingAbandonSession(null)
+                if (target) onAbandonSession(target.sessionId)
+              }}
+            >
+              确认放弃
+            </Button>
+          </>
+        }
+      >
+        {pendingAbandonSession && (
+          <div className="space-y-2 text-body leading-relaxed text-ink-2">
+            <p>
+              即将清除套卷：<strong className="font-semibold text-ink">{pendingAbandonSession.title}</strong>
+            </p>
+            <p className="text-fine text-ink-3">
+              当前阶段：{STAGE_LABEL[pendingAbandonSession.currentStage] ?? '进行中'}
+            </p>
+          </div>
+        )}
+      </Dialog>
     </div>
   )
 }

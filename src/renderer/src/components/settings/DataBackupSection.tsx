@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { UpdateStatus } from '@shared/types/domain'
 import { call } from '../../lib/ipc'
 import { Button, Divider, InlineAlert, SectionLabel } from '../ui'
@@ -28,6 +28,24 @@ export function DataBackupSection({
   const [dataBusy, setDataBusy] = useState<'backup' | 'restore' | 'vocab' | 'wrongbook' | null>(null)
   const [updateBusy, setUpdateBusy] = useState<'check' | 'download' | null>(null)
   const [appVersion, setAppVersion] = useState<string | null>(null)
+  const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false)
+  const restoreCancelBtnRef = useRef<HTMLButtonElement | null>(null)
+  const restoreConfirmTitleId = useId()
+  const restoreConfirmDescId = useId()
+
+  useEffect(() => {
+    if (lockDangerActions && confirmRestoreOpen) {
+      setConfirmRestoreOpen(false)
+    }
+  }, [lockDangerActions, confirmRestoreOpen])
+
+  useEffect(() => {
+    if (!confirmRestoreOpen) return
+    const raf = requestAnimationFrame(() => {
+      restoreCancelBtnRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [confirmRestoreOpen])
 
   useEffect(() => {
     if (updateStatus?.currentVersion) return
@@ -46,9 +64,33 @@ export function DataBackupSection({
 
   const resolvedVersion = updateStatus?.currentVersion || appVersion || '—'
 
+  const handleRestoreBackup = async (): Promise<void> => {
+    if (lockDangerActions) return
+    setDataBusy('restore')
+    onDataNoticeChange(null)
+    try {
+      const res = await call(() => window.api.data.importBackup())
+      if (!res.canceled && res.restored) {
+        onDataNoticeChange({
+          tone: 'warn',
+          needsRelaunch: true,
+          message:
+            '数据库已从备份恢复（恢复前已自动快照当前库）。请点击「立即重启应用」加载新库；若系跨设备迁移，重启后请重新填入 API Key。'
+        })
+      }
+    } catch (e) {
+      onDataNoticeChange({
+        tone: 'bad',
+        message: `恢复失败：${e instanceof Error ? e.message : String(e)}`
+      })
+    } finally {
+      setDataBusy(null)
+    }
+  }
+
   return (
     <section id="settings-group-data" className="space-y-4">
-      <SectionLabel index="04" ruled>
+      <SectionLabel index="05" ruled>
         数据与备份
       </SectionLabel>
 
@@ -98,29 +140,11 @@ export function DataBackupSection({
           size="sm"
           loading={dataBusy === 'restore'}
           disabled={dataBusy !== null || lockDangerActions}
+          aria-expanded={confirmRestoreOpen}
           title={lockDangerActions ? '全真模考进行中，请先交卷或退出考场后再恢复数据库' : undefined}
-          onClick={async () => {
+          onClick={() => {
             if (lockDangerActions) return
-            setDataBusy('restore')
-            onDataNoticeChange(null)
-            try {
-              const res = await call(() => window.api.data.importBackup())
-              if (!res.canceled && res.restored) {
-                onDataNoticeChange({
-                  tone: 'warn',
-                  needsRelaunch: true,
-                  message:
-                    '数据库已从备份恢复（恢复前已自动快照当前库）。请点击「立即重启应用」加载新库；若系跨设备迁移，重启后请重新填入 API Key。'
-                })
-              }
-            } catch (e) {
-              onDataNoticeChange({
-                tone: 'bad',
-                message: `恢复失败：${e instanceof Error ? e.message : String(e)}`
-              })
-            } finally {
-              setDataBusy(null)
-            }
+            setConfirmRestoreOpen((prev) => !prev)
           }}
         >
           从备份恢复数据库
@@ -184,6 +208,49 @@ export function DataBackupSection({
           导出全科错题讲义 (Markdown)
         </Button>
       </div>
+
+      {confirmRestoreOpen && (
+        <div
+          role="alertdialog"
+          aria-labelledby={restoreConfirmTitleId}
+          aria-describedby={restoreConfirmDescId}
+          className="space-y-2.5 rounded-ctl border border-warn/40 bg-warn-soft/30 p-3.5"
+        >
+          <div className="space-y-1">
+            <p id={restoreConfirmTitleId} className="text-fine font-semibold text-ink">
+              确认从备份恢复数据库？
+            </p>
+            <p id={restoreConfirmDescId} className="text-caption leading-relaxed text-ink-2">
+              选择备份文件后将<strong className="font-semibold text-ink">替换当前本地数据库</strong>
+              （恢复前系统会自动快照保留当前库），且必须
+              <strong className="font-semibold text-ink">重启应用</strong>才能加载新数据。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              ref={restoreCancelBtnRef}
+              size="xs"
+              variant="ghost"
+              disabled={dataBusy === 'restore'}
+              onClick={() => setConfirmRestoreOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              size="xs"
+              variant="danger"
+              loading={dataBusy === 'restore'}
+              disabled={dataBusy !== null || lockDangerActions}
+              onClick={() => {
+                setConfirmRestoreOpen(false)
+                void handleRestoreBackup()
+              }}
+            >
+              确认恢复并选择文件
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* needsRelaunch 横幅已提升至设置弹窗顶部持久展示；此处仅展示普通导出/错误提示 */}
       {dataNotice && !dataNotice.needsRelaunch && (

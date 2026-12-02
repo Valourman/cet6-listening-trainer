@@ -181,12 +181,9 @@ function ChartCard({
   return (
     <div className="rise-stagger flex" style={{ '--stagger-i': staggerIndex } as CSSProperties}>
       <Surface elevation="raised" padding="md" className="flex w-full flex-col">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <SectionLabel index={index} ruled className="flex-1">
-            {title}
-          </SectionLabel>
-          {headerRight && <div className="shrink-0">{headerRight}</div>}
-        </div>
+        <SectionLabel index={index} ruled aside={headerRight}>
+          {title}
+        </SectionLabel>
         {empty || !option ? (
           <div className="flex h-72 min-h-72 flex-col items-center justify-center gap-3 text-center text-fine text-ink-3">
             <span>{emptyHint}</span>
@@ -351,7 +348,7 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
     return (
       <div>
         <PageHeader
-          eyebrow="Analytics"
+          eyebrow="08 · ANALYTICS"
           title="学习统计"
           description="全科进度、四维能力与历次趋势"
         />
@@ -397,7 +394,7 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
   return (
     <div>
       <PageHeader
-        eyebrow="Analytics"
+        eyebrow="08 · ANALYTICS"
         title="学习统计"
         description="全科进度、四维能力与历次趋势"
         actions={
