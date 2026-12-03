@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type {
   VocabItem,
   VocabLookupResult,
+  VocabOrderPolicy,
   VocabQuery,
+  WordbookCardMode,
+  WordbookChoiceOption,
   WordbookId,
   WordbookSessionResult,
   WordbookStudyMode,
-  WordbookSummary
+  WordbookSummary,
+  WordbookWordCard
 } from '@shared/types/domain'
 import { call, IpcError } from '../lib/ipc'
 import { cn } from '../lib/cn'
 import { speakUSWord, stopPronunciation, warmupUSVoices } from '../lib/pronounce'
+import { PRESET_STUDY_METHODS, resolveActiveStudyMethod } from '../lib/study-methods'
 import {
   getEffectiveShortcutLabel,
   hasOpenModal,
@@ -40,6 +45,7 @@ import {
   EmptyState,
   Input,
   Kbd,
+  PlusIcon,
   SearchIcon,
   Segmented,
   SparklesIcon,
@@ -49,7 +55,14 @@ import {
   toast,
   type SegmentedOption
 } from '../components/ui'
-import { AutoPronounceToggle, USPronounceButton } from '../components/vocab/PronounceControls'
+import CustomWordbookManageModal from '../components/vocab/CustomWordbookManageModal'
+import CustomWordbookModal from '../components/vocab/CustomWordbookModal'
+import {
+  AutoPronounceToggle,
+  PronounceSettingsPopover,
+  USPronounceButton
+} from '../components/vocab/PronounceControls'
+import StudyMethodModal from '../components/vocab/StudyMethodModal'
 import WordbookDashboard from '../components/vocab/WordbookDashboard'
 import VocabSessionPlayer from '../components/vocab/VocabSessionPlayer'
 
@@ -168,6 +181,75 @@ function getMasteryInfo(item: VocabItem): MasteryInfo {
   }
 }
 
+const PERSONAL_FALLBACK_DISTRACTORS: readonly WordbookChoiceOption[] = [
+  { word: 'ambiguous', definition: 'adj. 模棱两可的；含糊不清的' },
+  { word: 'resilient', definition: 'adj. 有弹性的；能迅速恢复的' },
+  { word: 'deteriorate', definition: 'v. 恶化，变坏' },
+  { word: 'alleviate', definition: 'v. 减轻，缓和' },
+  { word: 'fluctuate', definition: 'v. 波动，起伏' },
+  { word: 'substantial', definition: 'adj. 大量的；实质性的' },
+  { word: 'inevitable', definition: 'adj. 不可避免的，必然的' },
+  { word: 'paradigm', definition: 'n. 范例，模式' }
+]
+
+const PERSONAL_BOOK_ID = '__personal__'
+
+function shuffleArray<T>(list: readonly T[]): T[] {
+  const arr = [...list]
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = arr[i]!
+    arr[i] = arr[j]!
+    arr[j] = tmp
+  }
+  return arr
+}
+
+function orderPersonalItems(list: readonly VocabItem[], policy: VocabOrderPolicy): VocabItem[] {
+  const arr = [...list]
+  if (policy === 'random') {
+    return shuffleArray(arr)
+  }
+  if (policy === 'hard_first') {
+    return arr.sort((a, b) => {
+      if (a.srsReps !== b.srsReps) return a.srsReps - b.srsReps
+      return a.srsEase - b.srsEase
+    })
+  }
+  return arr
+}
+
+function buildPersonalChoices(
+  target: VocabItem,
+  pool: readonly VocabItem[]
+): WordbookChoiceOption[] {
+  const targetWordLower = target.word.trim().toLowerCase()
+  const usedWords = new Set<string>([targetWordLower])
+  const usedDefs = new Set<string>([target.definition.trim()])
+  const distractors: WordbookChoiceOption[] = []
+
+  for (const candidate of shuffleArray(pool)) {
+    if (distractors.length >= 3) break
+    const wLower = candidate.word.trim().toLowerCase()
+    const def = candidate.definition.trim()
+    if (!wLower || !def || usedWords.has(wLower) || usedDefs.has(def)) continue
+    usedWords.add(wLower)
+    usedDefs.add(def)
+    distractors.push({ word: candidate.word, definition: candidate.definition })
+  }
+
+  for (const fallback of shuffleArray(PERSONAL_FALLBACK_DISTRACTORS)) {
+    if (distractors.length >= 3) break
+    const wLower = fallback.word.toLowerCase()
+    if (usedWords.has(wLower) || usedDefs.has(fallback.definition)) continue
+    usedWords.add(wLower)
+    usedDefs.add(fallback.definition)
+    distractors.push(fallback)
+  }
+
+  return shuffleArray([{ word: target.word, definition: target.definition }, ...distractors])
+}
+
 export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.Element {
   const [viewTab, setViewTab] = useState<VocabTabView>('wordbooks')
   const [books, setBooks] = useState<WordbookSummary[] | null>(null)
@@ -175,6 +257,17 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   const [activeBookId, setActiveBookId] = useState<WordbookId>('cet6_core')
   const [bookSession, setBookSession] = useState<WordbookSessionResult | null>(null)
   const [bookSessionExtraNew, setBookSessionExtraNew] = useState(false)
+  const [bookSessionKind, setBookSessionKind] = useState<'wordbook' | 'personal'>('wordbook')
+  const [startingPersonalSession, setStartingPersonalSession] = useState(false)
+
+  /** 弹窗状态：学习方法、自定义词库创建/导入、自定义词库管理 */
+  const [methodModalOpen, setMethodModalOpen] = useState(false)
+  const [customModalOpen, setCustomModalOpen] = useState(false)
+  const [customModalTargetBook, setCustomModalTargetBook] = useState<WordbookSummary | null>(null)
+  const [customModalInitialSource, setCustomModalInitialSource] = useState<
+    'text' | 'file' | 'personal'
+  >('text')
+  const [managingBookId, setManagingBookId] = useState<WordbookId | null>(null)
 
   const [items, setItems] = useState<VocabItem[] | null>(null)
   const [dueItems, setDueItems] = useState<VocabItem[]>([])
@@ -186,6 +279,23 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   /** 卡片复习模式状态 */
   const vocabAutoPronounceUS = useSettingsStore((s) => s.vocabAutoPronounceUS)
   const customShortcuts = useSettingsStore((s) => s.customShortcuts)
+  const activeStudyMethodId = useSettingsStore((s) => s.activeStudyMethodId)
+  const customStudyMethods = useSettingsStore((s) => s.customStudyMethods)
+  const selectStudyMethod = useSettingsStore((s) => s.selectStudyMethod)
+
+  const allMethods = useMemo(
+    () => [...PRESET_STUDY_METHODS, ...customStudyMethods],
+    [customStudyMethods]
+  )
+  const activeMethod = useMemo(
+    () => resolveActiveStudyMethod(activeStudyMethodId, customStudyMethods),
+    [activeStudyMethodId, customStudyMethods]
+  )
+  const managingBook = useMemo(
+    () => books?.find((b) => b.id === managingBookId) ?? null,
+    [books, managingBookId]
+  )
+  const customBooks = useMemo(() => books?.filter((b) => Boolean(b.isCustom)) ?? [], [books])
   const [reviewing, setReviewing] = useState(false)
   const [reviewSessionId, setReviewSessionId] = useState(0)
   const [reviewQueue, setReviewQueue] = useState<VocabItem[]>([])
@@ -261,9 +371,15 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
     ])
       .then(([bookList, savedBook]) => {
         setBooks(bookList)
-        if (savedBook === 'cet4_core' || savedBook === 'cet6_core' || savedBook === 'cet_phrases') {
-          setActiveBookId(savedBook)
-        }
+        setActiveBookId((prev) => {
+          if (savedBook && bookList.some((b) => b.id === savedBook)) {
+            return savedBook
+          }
+          if (bookList.some((b) => b.id === prev)) {
+            return prev
+          }
+          return bookList[0]?.id ?? 'cet6_core'
+        })
       })
       .catch((e) => {
         toast.error(`加载词书失败：${e instanceof Error ? e.message : String(e)}`)
@@ -308,21 +424,28 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
 
   const handleStartBookSession = async (
     bookId: WordbookId,
-    mode: WordbookStudyMode,
+    modeOverride?: WordbookStudyMode,
     extraNew = false
   ): Promise<void> => {
+    const mode = modeOverride ?? activeMethod.mode
     try {
       handleSelectBook(bookId)
       const session = await call(() =>
         window.api.vocab.startSession({
           bookId,
           mode,
-          extraNew
+          limit: activeMethod.sessionSize,
+          extraNew,
+          orderPolicy: activeMethod.orderPolicy,
+          queuePolicy: activeMethod.queuePolicy,
+          mixedModes: activeMethod.mixedModes,
+          srsPreset: activeMethod.srsPreset
         })
       )
       runViewTransition({
         kind: 'push',
         update: () => {
+          setBookSessionKind('wordbook')
           setBookSessionExtraNew(extraNew)
           setBookSession(session)
         }
@@ -331,6 +454,118 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
       toast.error(`开启背词失败：${e instanceof Error ? e.message : String(e)}`)
     }
   }
+
+  const handleStartPersonalMethodSession = useCallback(
+    async (modeOverride?: WordbookStudyMode): Promise<void> => {
+      if (startingPersonalSession) return
+      const mode = modeOverride ?? activeMethod.mode
+      setStartingPersonalSession(true)
+      try {
+        const [allPersonal, duePersonal] = await Promise.all([
+          call(() => window.api.vocab.list({ filter: 'all' })),
+          call(() => window.api.vocab.list({ filter: 'due' }))
+        ])
+        const rawSource = duePersonal.length > 0 ? duePersonal : allPersonal
+        if (rawSource.length === 0) {
+          toast.info('生词本暂无可训练的单词')
+          return
+        }
+
+        const ordered = orderPersonalItems(rawSource, activeMethod.orderPolicy).slice(
+          0,
+          activeMethod.sessionSize
+        )
+        const mixedPool: readonly WordbookCardMode[] =
+          activeMethod.mixedModes.length > 0
+            ? activeMethod.mixedModes
+            : ['flashcard', 'choice']
+        const needsChoices =
+          mode === 'choice' ||
+          mode === 'reverse_choice' ||
+          mode === 'listen_choice' ||
+          mode === 'mixed'
+
+        const queue: WordbookWordCard[] = ordered.map((item, idx) => {
+          const cardMode: WordbookCardMode | undefined =
+            mode === 'mixed' ? mixedPool[idx % mixedPool.length] : undefined
+          const choices = needsChoices ? buildPersonalChoices(item, allPersonal) : undefined
+          return {
+            bookId: PERSONAL_BOOK_ID,
+            word: item.word,
+            phonetic: item.phonetic ?? '',
+            pos: '',
+            definition: item.definition,
+            examFreq: 0,
+            isHighFreq: false,
+            exampleEn: item.sourceContext ?? undefined,
+            status:
+              item.srsReps === 0
+                ? 'new'
+                : item.srsIntervalDays >= 21
+                  ? 'mastered'
+                  : 'learning',
+            srsEase: item.srsEase,
+            srsIntervalDays: item.srsIntervalDays,
+            srsReps: item.srsReps,
+            srsDueAt: item.srsDueAt,
+            isNew: item.srsReps === 0,
+            choices,
+            cardMode,
+            personalId: item.id
+          }
+        })
+
+        const personalBookSummary: WordbookSummary = {
+          id: PERSONAL_BOOK_ID,
+          title: '我的生词本',
+          subtitle: `基于学习方法「${activeMethod.name}」训练生词`,
+          level: 'CUSTOM',
+          totalWords: allPersonal.length,
+          learnedCount: allPersonal.filter((i) => i.srsReps > 0).length,
+          masteredCount: allPersonal.filter((i) => i.srsIntervalDays >= 21).length,
+          familiarCount: 0,
+          dueTodayCount: duePersonal.length,
+          remainingNewToday: 0,
+          dailyNewLimit: activeMethod.sessionSize,
+          isCustom: true
+        }
+
+        const session: WordbookSessionResult = {
+          book: personalBookSummary,
+          mode,
+          queue
+        }
+
+        runViewTransition({
+          kind: 'push',
+          update: () => {
+            setBookSessionKind('personal')
+            setBookSessionExtraNew(false)
+            setBookSession(session)
+          }
+        })
+      } catch (e) {
+        toast.error(`启动生词本训练失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setStartingPersonalSession(false)
+      }
+    },
+    [startingPersonalSession, activeMethod]
+  )
+
+  const handleSubmitPersonalSessionReview = useCallback(
+    async (card: WordbookWordCard, rating: number, durationMs: number): Promise<void> => {
+      if (!card.personalId) return
+      await call(() =>
+        window.api.vocab.review({
+          id: card.personalId!,
+          rating,
+          durationMs
+        })
+      )
+    },
+    []
+  )
 
   const confirmDelete = async (): Promise<void> => {
     if (!pendingDeleteItem || deleting) return
@@ -580,23 +815,37 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
   // --- 词书背诵播放界面 ---
   if (bookSession) {
     return (
-      <VocabSessionPlayer
-        initialSession={bookSession}
-        onExit={() => {
-          runViewTransition({
-            kind: 'pop',
-            update: () => {
-              setBookSession(null)
-              setBookSessionExtraNew(false)
+      <>
+        <VocabSessionPlayer
+          initialSession={bookSession}
+          studyMethod={activeMethod}
+          sessionKind={bookSessionKind}
+          onOpenMethodConfig={() => setMethodModalOpen(true)}
+          onSubmitPersonalReview={
+            bookSessionKind === 'personal' ? handleSubmitPersonalSessionReview : undefined
+          }
+          onExit={() => {
+            runViewTransition({
+              kind: 'pop',
+              update: () => {
+                setBookSession(null)
+                setBookSessionExtraNew(false)
+                setBookSessionKind('wordbook')
+              }
+            })
+            loadBooks()
+            loadWords()
+          }}
+          onSwitchMode={(bookId, mode) => {
+            if (bookSessionKind === 'personal') {
+              void handleStartPersonalMethodSession(mode)
+              return
             }
-          })
-          loadBooks()
-          loadWords()
-        }}
-        onSwitchMode={(bookId, mode) => {
-          void handleStartBookSession(bookId, mode, bookSessionExtraNew)
-        }}
-      />
+            void handleStartBookSession(bookId, mode, bookSessionExtraNew)
+          }}
+        />
+        <StudyMethodModal open={methodModalOpen} onClose={() => setMethodModalOpen(false)} />
+      </>
     )
   }
 
@@ -617,6 +866,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           aside={!isCompleted ? `${reviewIndex + 1} / ${reviewQueue.length}` : undefined}
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <PronounceSettingsPopover />
               <AutoPronounceToggle />
               <Button
                 variant="subtle"
@@ -805,7 +1055,7 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
         }
         aside={viewTab === 'personal' && items ? `${items.length} 词` : undefined}
         actions={
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Segmented
               aria-label="词汇模块视图切换"
               options={VIEW_TABS}
@@ -813,14 +1063,37 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
               onChange={setViewTab}
             />
             {viewTab === 'personal' && items && items.length > 0 && (
-              <Button
-                variant="primary"
-                size="md"
-                leftIcon={<BookOpenIcon size="sm" />}
-                onClick={() => startReview(dueItems.length > 0 ? dueItems : items)}
-              >
-                {dueItems.length > 0 ? `复习今日到期单词 (${dueItems.length})` : '开始全量单词复习'}
-              </Button>
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  loading={startingPersonalSession}
+                  leftIcon={<SparklesIcon size="sm" />}
+                  onClick={() => void handleStartPersonalMethodSession()}
+                >
+                  按当前方法训练生词 ({dueItems.length > 0 ? dueItems.length : items.length})
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<BookOpenIcon size="sm" />}
+                  onClick={() => startReview(dueItems.length > 0 ? dueItems : items)}
+                >
+                  {dueItems.length > 0 ? `经典翻卡 (${dueItems.length})` : '经典翻卡复习'}
+                </Button>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  leftIcon={<PlusIcon size="sm" />}
+                  onClick={() => {
+                    setCustomModalTargetBook(null)
+                    setCustomModalInitialSource('personal')
+                    setCustomModalOpen(true)
+                  }}
+                >
+                  导入到自定义词库
+                </Button>
+              </>
             )}
           </div>
         }
@@ -833,11 +1106,21 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           <WordbookDashboard
             books={books}
             activeBookId={activeBookId}
+            activeMethod={activeMethod}
+            allMethods={allMethods}
             onSelectBook={handleSelectBook}
             onChangeDailyLimit={handleChangeDailyLimit}
             onStartSession={(bookId, mode, extraNew) =>
               void handleStartBookSession(bookId, mode, extraNew)
             }
+            onSelectMethod={selectStudyMethod}
+            onOpenMethodModal={() => setMethodModalOpen(true)}
+            onCreateCustomBook={() => {
+              setCustomModalTargetBook(null)
+              setCustomModalInitialSource('text')
+              setCustomModalOpen(true)
+            }}
+            onManageCustomBook={(book) => setManagingBookId(book.id)}
           />
         ) : (
           <PageErrorState
@@ -1204,6 +1487,37 @@ export default function VocabPage({ onGoLibrary }: VocabPageProps): React.JSX.El
           从生词本中移出吗？
         </p>
       </Dialog>
+
+      <StudyMethodModal open={methodModalOpen} onClose={() => setMethodModalOpen(false)} />
+
+      <CustomWordbookModal
+        open={customModalOpen}
+        onClose={() => setCustomModalOpen(false)}
+        targetBook={customModalTargetBook}
+        existingCustomBooks={customBooks}
+        initialImportSource={customModalInitialSource}
+        onSuccess={(bookId) => {
+          loadBooks()
+          handleSelectBook(bookId)
+          setViewTab('wordbooks')
+        }}
+      />
+
+      <CustomWordbookManageModal
+        open={managingBook !== null}
+        book={managingBook}
+        onClose={() => setManagingBookId(null)}
+        onOpenBatchImport={(book) => {
+          setCustomModalTargetBook(book)
+          setCustomModalInitialSource('text')
+          setCustomModalOpen(true)
+        }}
+        onBookUpdated={loadBooks}
+        onBookDeleted={() => {
+          setManagingBookId(null)
+          loadBooks()
+        }}
+      />
     </div>
   )
 }

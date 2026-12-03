@@ -5,6 +5,7 @@ import { getWordbooksDataset } from '../../services/vocab/wordbook.service'
 import { toQuestionType, toSection } from './common'
 import type {
   AttemptMode,
+  BuiltinWordbookId,
   DailyActivityPoint,
   ListeningExtraStats,
   MockExamStatsSummary,
@@ -18,7 +19,7 @@ import type {
   SubjectBreakdownItem,
   VocabBookProgressStat,
   VocabStatsSummary,
-  WordbookId,
+  WordbookLevel,
   WtStatsSummary
 } from '../../../shared/types/domain'
 
@@ -41,7 +42,7 @@ export interface StatsRepository {
 const DAY_MS = 86_400_000
 
 const DEFAULT_BOOK_META: Record<
-  WordbookId,
+  BuiltinWordbookId,
   { title: string; level: 'CET4' | 'CET6' | 'ALL'; totalWords: number }
 > = {
   cet4_core: { title: 'CET-4 核心词', level: 'CET4', totalWords: 0 },
@@ -93,9 +94,9 @@ function toReadingPassageType(raw: string): ReadingPassageType {
   return 'careful'
 }
 
-function toWordbookId(raw: string): WordbookId | null {
-  if (raw === 'cet4_core' || raw === 'cet6_core' || raw === 'cet_phrases') return raw
-  return null
+function toWordbookLevel(raw: string): WordbookLevel {
+  if (raw === 'CET4' || raw === 'CET6' || raw === 'ALL' || raw === 'CUSTOM') return raw
+  return 'CUSTOM'
 }
 
 function accuracy(correct: number, total: number): number {
@@ -563,15 +564,15 @@ export function createStatsRepository(
   }
 
   function buildVocabBooks(groupRows: WordbookGroupRow[]): VocabBookProgressStat[] {
-    const progressByBook = new Map<WordbookId, WordbookGroupRow>()
+    const progressByBook = new Map<string, WordbookGroupRow>()
     for (const row of groupRows) {
-      const id = toWordbookId(row.book_id)
-      if (id) progressByBook.set(id, row)
+      progressByBook.set(row.book_id, row)
     }
 
+    let builtinBooks: VocabBookProgressStat[]
     try {
       const dataset = getWordbooksDataset()
-      return dataset.books.map((meta) => {
+      builtinBooks = dataset.books.map((meta) => {
         const prog = progressByBook.get(meta.id)
         const totalWords = dataset.entries[meta.id]?.length ?? meta.totalWords ?? 0
         return {
@@ -587,8 +588,8 @@ export function createStatsRepository(
       })
     } catch {
       // 资源文件缺失或纯内存测试环境安全降级，绝不拖垮统计主流程
-      const ids: WordbookId[] = ['cet4_core', 'cet6_core', 'cet_phrases']
-      return ids.map((bookId) => {
+      const ids: BuiltinWordbookId[] = ['cet4_core', 'cet6_core', 'cet_phrases']
+      builtinBooks = ids.map((bookId) => {
         const meta = DEFAULT_BOOK_META[bookId]
         const prog = progressByBook.get(bookId)
         return {
@@ -603,6 +604,40 @@ export function createStatsRepository(
         }
       })
     }
+
+    if (!tableExists(db, 'custom_wordbooks') || !tableExists(db, 'custom_wordbook_entries')) {
+      return builtinBooks
+    }
+
+    const customRows = db
+      .prepare<[], { id: string; title: string; level: string; total_words: number }>(
+        `SELECT cw.id,
+                cw.title,
+                cw.level,
+                COUNT(cwe.id) AS total_words
+           FROM custom_wordbooks cw
+           LEFT JOIN custom_wordbook_entries cwe ON cwe.book_id = cw.id
+          GROUP BY cw.id
+          ORDER BY cw.updated_at DESC, cw.created_at DESC`
+      )
+      .all()
+
+    const customBooks: VocabBookProgressStat[] = customRows.map((row) => {
+      const prog = progressByBook.get(row.id)
+      return {
+        bookId: row.id,
+        title: row.title,
+        level: toWordbookLevel(row.level),
+        totalWords: row.total_words,
+        learned: prog?.learned ?? 0,
+        mastered: prog?.mastered ?? 0,
+        familiar: prog?.familiar ?? 0,
+        due: prog?.due ?? 0,
+        isCustom: true
+      }
+    })
+
+    return [...builtinBooks, ...customBooks]
   }
 
   return {

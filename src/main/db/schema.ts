@@ -542,6 +542,41 @@ export const wtReviewBook = sqliteTable(
   (t) => [index('idx_wt_review_book_status').on(t.status, t.updatedAt)]
 )
 
+/** 2.26 custom_wordbooks — 用户自定义词书元数据 */
+export const customWordbooks = sqliteTable('custom_wordbooks', {
+  id: text('id').primaryKey(),
+  title: text('title').notNull(),
+  subtitle: text('subtitle').notNull().default(''),
+  level: text('level').notNull().default('CUSTOM'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull()
+})
+
+/** 2.27 custom_wordbook_entries — 用户自定义词书词条明细 */
+export const customWordbookEntries = sqliteTable(
+  'custom_wordbook_entries',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    bookId: text('book_id')
+      .notNull()
+      .references(() => customWordbooks.id, { onDelete: 'cascade' }),
+    word: text('word').notNull(),
+    wordLower: text('word_lower').notNull(),
+    phonetic: text('phonetic').notNull().default(''),
+    pos: text('pos').notNull().default(''),
+    definition: text('definition').notNull(),
+    examFreq: integer('exam_freq').notNull().default(0),
+    exampleEn: text('example_en'),
+    exampleZh: text('example_zh'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: text('created_at').notNull()
+  },
+  (t) => [
+    unique('custom_wb_entries_book_word_unique').on(t.bookId, t.wordLower),
+    index('idx_custom_wb_entries_book_sort').on(t.bookId, t.sortOrder)
+  ]
+)
+
 export type Paper = typeof papers.$inferSelect
 export type NewPaper = typeof papers.$inferInsert
 export type AudioAsset = typeof audioAssets.$inferSelect
@@ -586,3 +621,7 @@ export type ReadingWrongBookEntry = typeof readingWrongBook.$inferSelect
 export type NewReadingWrongBookEntry = typeof readingWrongBook.$inferInsert
 export type WtReviewBookEntry = typeof wtReviewBook.$inferSelect
 export type NewWtReviewBookEntry = typeof wtReviewBook.$inferInsert
+export type CustomWordbookRecord = typeof customWordbooks.$inferSelect
+export type NewCustomWordbookRecord = typeof customWordbooks.$inferInsert
+export type CustomWordbookEntryRecord = typeof customWordbookEntries.$inferSelect
+export type NewCustomWordbookEntryRecord = typeof customWordbookEntries.$inferInsert

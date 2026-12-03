@@ -1,6 +1,21 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
-import type { AmbientDuckingMode, AttemptMode } from '@shared/types/domain'
+import type {
+  AmbientDuckingMode,
+  AttemptMode,
+  PronounceAccent,
+  PronounceEngineMode,
+  VocabStudyMethod
+} from '@shared/types/domain'
+import {
+  DEFAULT_STUDY_METHOD_ID,
+  MAX_CUSTOM_STUDY_METHODS,
+  PRESET_STUDY_METHODS,
+  normalizeStudyMethod,
+  resolveActiveStudyMethod,
+  sanitizeCustomStudyMethods,
+  sanitizeStudyMethodName
+} from '../lib/study-methods'
 import {
   normalizeRecipe,
   type ThemeBase,
@@ -43,6 +58,21 @@ export const DEFAULT_DAILY_GOAL_MINUTES = 30
 export const DEFAULT_AMBIENT_MASTER_VOLUME = 60
 export const DEFAULT_AMBIENT_DUCKING_MODE: AmbientDuckingMode = 'duck'
 export const DEFAULT_AMBIENT_TRACK_VOLUME = 35
+export const DEFAULT_VOCAB_PRONOUNCE_ACCENT: PronounceAccent = 'us'
+export const DEFAULT_VOCAB_PRONOUNCE_ENGINE: PronounceEngineMode = 'hybrid'
+export const DEFAULT_VOCAB_PRONOUNCE_RATE = 0.95
+export const MIN_VOCAB_PRONOUNCE_RATE = 0.7
+export const MAX_VOCAB_PRONOUNCE_RATE = 1.3
+export const DEFAULT_VOCAB_PRONOUNCE_REPEAT: 1 | 2 | 3 = 1
+
+export type CustomStudyMethodInput = Omit<
+  VocabStudyMethod,
+  'id' | 'isPreset' | 'createdAt' | 'updatedAt'
+> & { activate?: boolean }
+
+export type CustomStudyMethodPatch = Partial<
+  Omit<VocabStudyMethod, 'id' | 'isPreset' | 'createdAt' | 'updatedAt'>
+>
 
 export interface AmbientTrackPreference {
   enabled: boolean
@@ -73,6 +103,22 @@ export interface SettingsState {
   clickWordLookup: boolean
   /** 背单词（词书练习与生词本复习）时是否自动播放美式发音（en-US） */
   vocabAutoPronounceUS: boolean
+  /** 词汇发音偏好口音（美式 / 英式） */
+  vocabPronounceAccent: PronounceAccent
+  /** 词汇发音引擎模式（在线缓存优先 / 纯离线系统语音） */
+  vocabPronounceEngine: PronounceEngineMode
+  /** 词汇朗读语速（0.7 ~ 1.3，默认 0.95） */
+  vocabPronounceRate: number
+  /** 词汇自动或单次朗读重复次数（1 / 2 / 3） */
+  vocabPronounceRepeat: 1 | 2 | 3
+  /** 美式系统语音偏好名称（为空时自动选择） */
+  vocabPronounceVoiceUS: string
+  /** 英式系统语音偏好名称（为空时自动选择） */
+  vocabPronounceVoiceUK: string
+  /** 当前激活的背词学习方法 ID */
+  activeStudyMethodId: string
+  /** 用户保存的自定义背词学习方法列表 */
+  customStudyMethods: VocabStudyMethod[]
   /** 外观模式偏好（浅色 / 深色 / 跟随系统） */
   themeMode: ThemeMode
   /** 浅色模式及跟随系统浅色时使用的主题 ID */
@@ -110,6 +156,16 @@ export interface SettingsState {
   setHighlightOptionFocus: (enabled: boolean) => void
   setClickWordLookup: (enabled: boolean) => void
   setVocabAutoPronounceUS: (enabled: boolean) => void
+  setVocabPronounceAccent: (accent: PronounceAccent) => void
+  setVocabPronounceEngine: (engine: PronounceEngineMode) => void
+  setVocabPronounceRate: (rate: number) => void
+  setVocabPronounceRepeat: (repeat: 1 | 2 | 3) => void
+  setVocabPronounceVoiceUS: (voice: string) => void
+  setVocabPronounceVoiceUK: (voice: string) => void
+  selectStudyMethod: (id: string) => void
+  createCustomStudyMethod: (input: CustomStudyMethodInput) => VocabStudyMethod | null
+  updateCustomStudyMethod: (id: string, patch: CustomStudyMethodPatch) => VocabStudyMethod | null
+  deleteCustomStudyMethod: (id: string) => void
   setThemeMode: (mode: ThemeMode) => void
   selectTheme: (themeId: string) => void
   createCustomTheme: (input: {
@@ -152,6 +208,36 @@ let customIdSeq = 0
 function generateCustomThemeId(): string {
   customIdSeq += 1
   return `custom-${Date.now().toString(36)}-${customIdSeq}`
+}
+
+function generateCustomMethodId(): string {
+  customIdSeq += 1
+  return `method-${Date.now().toString(36)}-${customIdSeq}`
+}
+
+function isPronounceAccent(val: unknown): val is PronounceAccent {
+  return val === 'us' || val === 'uk'
+}
+
+function isPronounceEngineMode(val: unknown): val is PronounceEngineMode {
+  return val === 'hybrid' || val === 'offline'
+}
+
+function clampPronounceRate(raw: unknown, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback
+  const clamped = Math.max(MIN_VOCAB_PRONOUNCE_RATE, Math.min(MAX_VOCAB_PRONOUNCE_RATE, raw))
+  return Math.round(clamped * 100) / 100
+}
+
+function sanitizePronounceRepeat(raw: unknown, fallback: 1 | 2 | 3): 1 | 2 | 3 {
+  if (raw === 1 || raw === 2 || raw === 3) return raw
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const rounded = Math.round(raw)
+    if (rounded <= 1) return 1
+    if (rounded >= 3) return 3
+    return 2
+  }
+  return fallback
 }
 
 function isThemeMode(val: unknown): val is ThemeMode {
@@ -391,6 +477,38 @@ export function mergeSettingsState(
     raw.customShortcuts !== undefined
       ? sanitizeCustomShortcuts(raw.customShortcuts)
       : currentState.customShortcuts
+  const vocabPronounceAccent: PronounceAccent = isPronounceAccent(raw.vocabPronounceAccent)
+    ? raw.vocabPronounceAccent
+    : currentState.vocabPronounceAccent
+  const vocabPronounceEngine: PronounceEngineMode = isPronounceEngineMode(raw.vocabPronounceEngine)
+    ? raw.vocabPronounceEngine
+    : currentState.vocabPronounceEngine
+  const vocabPronounceRate = clampPronounceRate(
+    raw.vocabPronounceRate,
+    currentState.vocabPronounceRate
+  )
+  const vocabPronounceRepeat = sanitizePronounceRepeat(
+    raw.vocabPronounceRepeat,
+    currentState.vocabPronounceRepeat
+  )
+  const vocabPronounceVoiceUS =
+    typeof raw.vocabPronounceVoiceUS === 'string'
+      ? raw.vocabPronounceVoiceUS.trim()
+      : currentState.vocabPronounceVoiceUS
+  const vocabPronounceVoiceUK =
+    typeof raw.vocabPronounceVoiceUK === 'string'
+      ? raw.vocabPronounceVoiceUK.trim()
+      : currentState.vocabPronounceVoiceUK
+  const customStudyMethods =
+    raw.customStudyMethods !== undefined
+      ? sanitizeCustomStudyMethods(raw.customStudyMethods)
+      : currentState.customStudyMethods
+  const activeStudyMethodId = resolveActiveStudyMethod(
+    typeof raw.activeStudyMethodId === 'string'
+      ? raw.activeStudyMethodId
+      : currentState.activeStudyMethodId,
+    customStudyMethods
+  ).id
 
   return {
     ...currentState,
@@ -407,6 +525,14 @@ export function mergeSettingsState(
       typeof raw.vocabAutoPronounceUS === 'boolean'
         ? raw.vocabAutoPronounceUS
         : currentState.vocabAutoPronounceUS,
+    vocabPronounceAccent,
+    vocabPronounceEngine,
+    vocabPronounceRate,
+    vocabPronounceRepeat,
+    vocabPronounceVoiceUS,
+    vocabPronounceVoiceUK,
+    activeStudyMethodId,
+    customStudyMethods,
     themeMode,
     preferredLightThemeId,
     preferredDarkThemeId,
@@ -466,6 +592,14 @@ export const useSettingsStore = create<SettingsState>()(
       highlightOptionFocus: true,
       clickWordLookup: true,
       vocabAutoPronounceUS: true,
+      vocabPronounceAccent: DEFAULT_VOCAB_PRONOUNCE_ACCENT,
+      vocabPronounceEngine: DEFAULT_VOCAB_PRONOUNCE_ENGINE,
+      vocabPronounceRate: DEFAULT_VOCAB_PRONOUNCE_RATE,
+      vocabPronounceRepeat: DEFAULT_VOCAB_PRONOUNCE_REPEAT,
+      vocabPronounceVoiceUS: '',
+      vocabPronounceVoiceUK: '',
+      activeStudyMethodId: DEFAULT_STUDY_METHOD_ID,
+      customStudyMethods: [],
       themeMode: 'system',
       preferredLightThemeId: DEFAULT_LIGHT_THEME_ID,
       preferredDarkThemeId: DEFAULT_DARK_THEME_ID,
@@ -487,6 +621,91 @@ export const useSettingsStore = create<SettingsState>()(
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
       setClickWordLookup: (clickWordLookup) => set({ clickWordLookup }),
       setVocabAutoPronounceUS: (vocabAutoPronounceUS) => set({ vocabAutoPronounceUS }),
+      setVocabPronounceAccent: (accent) => {
+        if (!isPronounceAccent(accent)) return
+        set({ vocabPronounceAccent: accent })
+      },
+      setVocabPronounceEngine: (engine) => {
+        if (!isPronounceEngineMode(engine)) return
+        set({ vocabPronounceEngine: engine })
+      },
+      setVocabPronounceRate: (rate) =>
+        set((state) => ({
+          vocabPronounceRate: clampPronounceRate(rate, state.vocabPronounceRate)
+        })),
+      setVocabPronounceRepeat: (repeat) =>
+        set((state) => ({
+          vocabPronounceRepeat: sanitizePronounceRepeat(repeat, state.vocabPronounceRepeat)
+        })),
+      setVocabPronounceVoiceUS: (voice) =>
+        set({ vocabPronounceVoiceUS: typeof voice === 'string' ? voice.trim() : '' }),
+      setVocabPronounceVoiceUK: (voice) =>
+        set({ vocabPronounceVoiceUK: typeof voice === 'string' ? voice.trim() : '' }),
+      selectStudyMethod: (id) => {
+        const state = get()
+        const exists =
+          PRESET_STUDY_METHODS.some((m) => m.id === id) ||
+          state.customStudyMethods.some((m) => m.id === id)
+        if (!exists) return
+        set({ activeStudyMethodId: id })
+      },
+      createCustomStudyMethod: ({ activate = false, ...input }) => {
+        const state = get()
+        if (state.customStudyMethods.length >= MAX_CUSTOM_STUDY_METHODS) return null
+        const cleanName = sanitizeStudyMethodName(input.name)
+        if (!cleanName) return null
+        const now = new Date().toISOString()
+        const method = normalizeStudyMethod({
+          ...input,
+          id: generateCustomMethodId(),
+          name: cleanName,
+          isPreset: false,
+          createdAt: now,
+          updatedAt: now
+        })
+        const nextCustomStudyMethods = [...state.customStudyMethods, method]
+        if (activate) {
+          set({
+            customStudyMethods: nextCustomStudyMethods,
+            activeStudyMethodId: method.id
+          })
+        } else {
+          set({ customStudyMethods: nextCustomStudyMethods })
+        }
+        return method
+      },
+      updateCustomStudyMethod: (id, patch) => {
+        const state = get()
+        const existing = state.customStudyMethods.find((m) => m.id === id)
+        if (!existing) return null
+        const nextName =
+          patch.name !== undefined
+            ? sanitizeStudyMethodName(patch.name) ?? existing.name
+            : existing.name
+        const updated = normalizeStudyMethod({
+          ...existing,
+          ...patch,
+          id: existing.id,
+          name: nextName,
+          isPreset: false,
+          createdAt: existing.createdAt,
+          updatedAt: new Date().toISOString()
+        })
+        set({
+          customStudyMethods: state.customStudyMethods.map((m) => (m.id === id ? updated : m))
+        })
+        return updated
+      },
+      deleteCustomStudyMethod: (id) => {
+        const state = get()
+        if (!state.customStudyMethods.some((m) => m.id === id)) return
+        const nextCustomStudyMethods = state.customStudyMethods.filter((m) => m.id !== id)
+        set({
+          customStudyMethods: nextCustomStudyMethods,
+          activeStudyMethodId:
+            state.activeStudyMethodId === id ? DEFAULT_STUDY_METHOD_ID : state.activeStudyMethodId
+        })
+      },
       setThemeMode: (themeMode) => set({ themeMode }),
       selectTheme: (themeId) => {
         const state = get()

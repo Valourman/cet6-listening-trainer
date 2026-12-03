@@ -14,6 +14,7 @@ import { registerMockExamIpc } from './mock-exam.ipc'
 import { registerDataIpc } from './data.ipc'
 import { registerUpdateIpc } from './update.ipc'
 import { registerAmbientIpc } from './ambient.ipc'
+import { registerPronounceIpc } from './pronounce.ipc'
 
 /**
  * IPC 注册总入口。
@@ -35,4 +36,5 @@ export function registerAllIpc(): void {
   registerDataIpc()
   registerUpdateIpc()
   registerAmbientIpc()
+  registerPronounceIpc()
 }

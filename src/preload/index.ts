@@ -9,12 +9,19 @@ import type {
   AiStreamDone,
   AiTestConnectionInput,
   AttemptMode,
+  CustomWordbookCreateInput,
+  CustomWordbookEntryInput,
+  CustomWordbookImportFromPersonalInput,
+  CustomWordbookListEntriesQuery,
+  CustomWordbookUpdateInput,
   MasteredLevel,
   MockDraftPayload,
   MockGradeProgress,
   MockSetSelfScoreInput,
   MockStartInput,
   MockSubmitInput,
+  PronouncePrefetchInput,
+  PronounceResolveInput,
   ReadingAiExplainInput,
   ReadingPaperFilter,
   ReadingScope,
@@ -122,7 +129,36 @@ const api = {
     submitBookReview: (input: WordbookReviewInput) =>
       typedInvoke(IPC.VOCAB_SUBMIT_BOOK_REVIEW, input),
     markFamiliar: (bookId: WordbookId, word: string) =>
-      typedInvoke(IPC.VOCAB_MARK_FAMILIAR, { bookId, word })
+      typedInvoke(IPC.VOCAB_MARK_FAMILIAR, { bookId, word }),
+    createBook: (input: CustomWordbookCreateInput) => typedInvoke(IPC.VOCAB_BOOK_CREATE, input),
+    updateBook: (input: CustomWordbookUpdateInput) => typedInvoke(IPC.VOCAB_BOOK_UPDATE, input),
+    deleteBook: (bookId: WordbookId) => typedInvoke(IPC.VOCAB_BOOK_DELETE, { bookId }),
+    listBookEntries: (query: CustomWordbookListEntriesQuery) =>
+      typedInvoke(IPC.VOCAB_BOOK_LIST_ENTRIES, query),
+    upsertBookEntry: (bookId: WordbookId, entry: CustomWordbookEntryInput) =>
+      typedInvoke(IPC.VOCAB_BOOK_UPSERT_ENTRY, { bookId, entry }),
+    deleteBookEntry: (bookId: WordbookId, word: string) =>
+      typedInvoke(IPC.VOCAB_BOOK_DELETE_ENTRY, { bookId, word }),
+    parseImport: (rawText: string, format?: 'auto' | 'txt' | 'csv' | 'tsv' | 'json') =>
+      typedInvoke(IPC.VOCAB_BOOK_PARSE_IMPORT, { rawText, format }),
+    pickImportFile: () => typedInvoke(IPC.VOCAB_BOOK_PICK_IMPORT_FILE),
+    importEntries: (
+      bookId: WordbookId,
+      entries: CustomWordbookEntryInput[],
+      overwriteExisting?: boolean
+    ) => typedInvoke(IPC.VOCAB_BOOK_IMPORT_ENTRIES, { bookId, entries, overwriteExisting }),
+    importFromPersonal: (input: CustomWordbookImportFromPersonalInput) =>
+      typedInvoke(IPC.VOCAB_BOOK_IMPORT_FROM_PERSONAL, input),
+    resetBookProgress: (bookId: WordbookId) =>
+      typedInvoke(IPC.VOCAB_BOOK_RESET_PROGRESS, { bookId }),
+    exportBook: (bookId: WordbookId, format: 'json' | 'csv') =>
+      typedInvoke(IPC.VOCAB_BOOK_EXPORT, { bookId, format }),
+    resolvePronunciation: (input: PronounceResolveInput) =>
+      typedInvoke(IPC.VOCAB_PRONOUNCE_RESOLVE, input),
+    prefetchPronunciations: (input: PronouncePrefetchInput) =>
+      typedInvoke(IPC.VOCAB_PRONOUNCE_PREFETCH, input),
+    pronounceCacheStats: () => typedInvoke(IPC.VOCAB_PRONOUNCE_CACHE_STATS),
+    clearPronounceCache: () => typedInvoke(IPC.VOCAB_PRONOUNCE_CLEAR_CACHE)
   },
 
   stats: {

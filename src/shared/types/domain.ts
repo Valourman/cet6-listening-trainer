@@ -321,9 +321,54 @@ export interface VocabQuery {
 
 // ---- 考纲词书背诵中心 ----
 
-export type WordbookId = 'cet4_core' | 'cet6_core' | 'cet_phrases'
+export type BuiltinWordbookId = 'cet4_core' | 'cet6_core' | 'cet_phrases'
 
-export type WordbookStudyMode = 'flashcard' | 'choice' | 'spelling'
+export type WordbookId = string
+
+export type WordbookLevel = 'CET4' | 'CET6' | 'ALL' | 'CUSTOM'
+
+export type WordbookCardMode =
+  | 'flashcard'
+  | 'choice'
+  | 'spelling'
+  | 'reverse_choice'
+  | 'listen_choice'
+  | 'context_cloze'
+
+export type WordbookStudyMode = WordbookCardMode | 'mixed'
+
+export type SrsCurvePreset = 'standard' | 'ebbinghaus' | 'sprint' | 'relaxed'
+
+export type VocabOrderPolicy = 'freq_desc' | 'sequential' | 'random' | 'hard_first'
+
+export type VocabQueuePolicy =
+  | 'review_first'
+  | 'new_first'
+  | 'interleave'
+  | 'review_only'
+  | 'new_only'
+
+export type VocabRequeuePolicy = 'immediate' | 'end_of_session' | 'none'
+
+export interface VocabStudyMethod {
+  id: string
+  name: string
+  description: string
+  isPreset: boolean
+  mode: WordbookStudyMode
+  mixedModes: WordbookCardMode[]
+  orderPolicy: VocabOrderPolicy
+  queuePolicy: VocabQueuePolicy
+  sessionSize: number
+  srsPreset: SrsCurvePreset
+  requeuePolicy: VocabRequeuePolicy
+  autoAddWrongToPersonal: boolean
+  autoAdvanceOnCorrect: boolean
+  showPhoneticOnFront: boolean
+  showExampleOnFront: boolean
+  createdAt?: string
+  updatedAt?: string
+}
 
 export type WordbookStatus = 'learning' | 'mastered' | 'familiar'
 
@@ -331,7 +376,7 @@ export interface WordbookSummary {
   id: WordbookId
   title: string
   subtitle: string
-  level: 'CET4' | 'CET6' | 'ALL'
+  level: WordbookLevel
   totalWords: number
   learnedCount: number
   masteredCount: number
@@ -339,6 +384,9 @@ export interface WordbookSummary {
   dueTodayCount: number
   remainingNewToday: number
   dailyNewLimit: number
+  isCustom?: boolean
+  createdAt?: string
+  updatedAt?: string
 }
 
 export interface WordbookChoiceOption {
@@ -364,6 +412,8 @@ export interface WordbookWordCard {
   srsDueAt: string | null
   isNew: boolean
   choices?: WordbookChoiceOption[]
+  cardMode?: WordbookCardMode
+  personalId?: number
 }
 
 export interface WordbookStartSessionInput {
@@ -371,6 +421,10 @@ export interface WordbookStartSessionInput {
   mode: WordbookStudyMode
   limit?: number
   extraNew?: boolean
+  orderPolicy?: VocabOrderPolicy
+  queuePolicy?: VocabQueuePolicy
+  mixedModes?: WordbookCardMode[]
+  srsPreset?: SrsCurvePreset
 }
 
 export interface WordbookSessionResult {
@@ -384,6 +438,7 @@ export interface WordbookReviewInput {
   word: string
   rating: number
   durationMs?: number
+  srsPreset?: SrsCurvePreset
 }
 
 export interface WordbookReviewResult {
@@ -394,6 +449,132 @@ export interface WordbookReviewResult {
   srsIntervalDays: number
   srsReps: number
   srsDueAt: string | null
+}
+
+// ---- 自定义词书与在线发音 ----
+
+export interface CustomWordbookCreateInput {
+  title: string
+  subtitle?: string
+  level?: WordbookLevel
+}
+
+export interface CustomWordbookUpdateInput {
+  bookId: WordbookId
+  title: string
+  subtitle?: string
+  level?: WordbookLevel
+}
+
+export interface CustomWordbookEntryInput {
+  word: string
+  phonetic?: string
+  pos?: string
+  definition: string
+  examFreq?: number
+  exampleEn?: string | null
+  exampleZh?: string | null
+}
+
+export interface CustomWordbookEntryItem {
+  id: number
+  bookId: WordbookId
+  word: string
+  phonetic: string
+  pos: string
+  definition: string
+  examFreq: number
+  exampleEn: string | null
+  exampleZh: string | null
+  sortOrder: number
+  status: WordbookStatus | 'new'
+  srsReps: number
+  srsIntervalDays: number
+  srsDueAt: string | null
+  createdAt: string
+}
+
+export interface CustomWordbookListEntriesQuery {
+  bookId: WordbookId
+  search?: string
+  limit?: number
+  offset?: number
+}
+
+export interface CustomWordbookListEntriesResult {
+  total: number
+  entries: CustomWordbookEntryItem[]
+}
+
+export interface CustomWordbookImportCandidate {
+  word: string
+  phonetic: string
+  pos: string
+  definition: string
+  exampleEn?: string | null
+  exampleZh?: string | null
+  dictMatched: boolean
+  missingDefinition: boolean
+}
+
+export interface CustomWordbookImportParseResult {
+  items: CustomWordbookImportCandidate[]
+  totalLines: number
+  dictMatchedCount: number
+  missingDefinitionCount: number
+  duplicateCount: number
+  skippedCount: number
+}
+
+export interface CustomWordbookPickFileResult {
+  canceled: boolean
+  fileName?: string
+  format?: 'txt' | 'csv' | 'tsv' | 'json'
+  rawText?: string
+}
+
+export interface CustomWordbookImportResult {
+  added: number
+  updated: number
+  skipped: number
+  totalInBook: number
+}
+
+export interface CustomWordbookImportFromPersonalInput {
+  bookId: WordbookId
+  filter: 'all' | 'due' | 'learning' | 'mastered'
+}
+
+export interface CustomWordbookExportResult {
+  canceled: boolean
+  filePath?: string
+  count?: number
+}
+
+export type PronounceAccent = 'us' | 'uk'
+
+export type PronounceEngineMode = 'hybrid' | 'offline'
+
+export interface PronounceResolveInput {
+  text: string
+  accent: PronounceAccent
+}
+
+export interface PronounceResolveResult {
+  audioUrl: string | null
+  cached: boolean
+  source: 'cache' | 'online' | 'unavailable'
+}
+
+export interface PronouncePrefetchInput {
+  texts: string[]
+  accent: PronounceAccent
+}
+
+export interface PronounceCacheStats {
+  count: number
+  byteSize: number
+  cacheDir: string
 }
 
 // ---- 四六级阅读理解模块 ----
@@ -858,12 +1039,13 @@ export interface MockExamStatsSummary {
 export interface VocabBookProgressStat {
   bookId: WordbookId
   title: string
-  level: 'CET4' | 'CET6' | 'ALL'
+  level: WordbookLevel
   totalWords: number
   learned: number
   mastered: number
   familiar: number
   due: number
+  isCustom?: boolean
 }
 
 export interface VocabDailyTrendPoint {

@@ -85,6 +85,13 @@
       "when": 1795953980225,
       "tag": "0011_perf_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796228043434,
+      "tag": "0012_special_zaladane",
+      "breakpoints": true
     }
   ]
 }

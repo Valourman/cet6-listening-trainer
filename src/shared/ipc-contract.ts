@@ -12,6 +12,17 @@ import type {
   AppHealth,
   AttemptMode,
   AttemptResult,
+  CustomWordbookCreateInput,
+  CustomWordbookEntryInput,
+  CustomWordbookEntryItem,
+  CustomWordbookExportResult,
+  CustomWordbookImportFromPersonalInput,
+  CustomWordbookImportParseResult,
+  CustomWordbookImportResult,
+  CustomWordbookListEntriesQuery,
+  CustomWordbookListEntriesResult,
+  CustomWordbookPickFileResult,
+  CustomWordbookUpdateInput,
   DataBackupImportResult,
   DataExportResult,
   DictationResultItem,
@@ -33,6 +44,10 @@ import type {
   PaperDetail,
   PaperOptionScanResult,
   PaperSummary,
+  PronounceCacheStats,
+  PronouncePrefetchInput,
+  PronounceResolveInput,
+  PronounceResolveResult,
   ReadingAiExplainInput,
   ReadingAiExplainResult,
   ReadingAttemptResult,
@@ -164,6 +179,70 @@ export interface IpcInvokeMap {
   [IPC.VOCAB_MARK_FAMILIAR]: {
     input: { bookId: WordbookId; word: string }
     output: WordbookReviewResult
+  }
+  [IPC.VOCAB_BOOK_CREATE]: {
+    input: CustomWordbookCreateInput
+    output: WordbookSummary
+  }
+  [IPC.VOCAB_BOOK_UPDATE]: {
+    input: CustomWordbookUpdateInput
+    output: WordbookSummary
+  }
+  [IPC.VOCAB_BOOK_DELETE]: {
+    input: { bookId: WordbookId }
+    output: void
+  }
+  [IPC.VOCAB_BOOK_LIST_ENTRIES]: {
+    input: CustomWordbookListEntriesQuery
+    output: CustomWordbookListEntriesResult
+  }
+  [IPC.VOCAB_BOOK_UPSERT_ENTRY]: {
+    input: { bookId: WordbookId; entry: CustomWordbookEntryInput }
+    output: CustomWordbookEntryItem
+  }
+  [IPC.VOCAB_BOOK_DELETE_ENTRY]: {
+    input: { bookId: WordbookId; word: string }
+    output: void
+  }
+  [IPC.VOCAB_BOOK_PARSE_IMPORT]: {
+    input: { rawText: string; format?: 'auto' | 'txt' | 'csv' | 'tsv' | 'json' }
+    output: CustomWordbookImportParseResult
+  }
+  [IPC.VOCAB_BOOK_PICK_IMPORT_FILE]: {
+    input: void
+    output: CustomWordbookPickFileResult
+  }
+  [IPC.VOCAB_BOOK_IMPORT_ENTRIES]: {
+    input: { bookId: WordbookId; entries: CustomWordbookEntryInput[]; overwriteExisting?: boolean }
+    output: CustomWordbookImportResult
+  }
+  [IPC.VOCAB_BOOK_IMPORT_FROM_PERSONAL]: {
+    input: CustomWordbookImportFromPersonalInput
+    output: CustomWordbookImportResult
+  }
+  [IPC.VOCAB_BOOK_RESET_PROGRESS]: {
+    input: { bookId: WordbookId }
+    output: { cleared: number }
+  }
+  [IPC.VOCAB_BOOK_EXPORT]: {
+    input: { bookId: WordbookId; format: 'json' | 'csv' }
+    output: CustomWordbookExportResult
+  }
+  [IPC.VOCAB_PRONOUNCE_RESOLVE]: {
+    input: PronounceResolveInput
+    output: PronounceResolveResult
+  }
+  [IPC.VOCAB_PRONOUNCE_PREFETCH]: {
+    input: PronouncePrefetchInput
+    output: void
+  }
+  [IPC.VOCAB_PRONOUNCE_CACHE_STATS]: {
+    input: void
+    output: PronounceCacheStats
+  }
+  [IPC.VOCAB_PRONOUNCE_CLEAR_CACHE]: {
+    input: void
+    output: { cleared: number }
   }
 
   // ---- Stats ----

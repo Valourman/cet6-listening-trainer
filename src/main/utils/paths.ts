@@ -33,7 +33,7 @@ function smokeLog(line: string): void {
  * 数据库 `audio_assets.file_path` 只存级别内的相对路径（如 `2026-06/set1.m4a`），
  * 因此解析时必须带上试卷级别，否则 CET-4/CET-6 同月同套会互相串音。
  */
-interface ElectronAppLike {
+export interface ElectronAppLike {
   isPackaged: boolean
   getAppPath(): string
   getPath(name: 'userData' | 'exe'): string
@@ -290,12 +290,21 @@ export function getAmbientRoots(app?: ElectronAppLike | null): string[] {
   return roots
 }
 
-/** 音频协议放行名单：两个级别的所有候选根目录 + 白噪音根目录 */
+/** 在线单词发音缓存目录，打包态与开发态均可写 */
+export function getPronunciationCacheDir(app?: ElectronAppLike | null): string {
+  const resolvedApp = app !== undefined ? app : loadElectronApp()
+  return resolvedApp
+    ? join(resolvedApp.getPath('userData'), 'assets', 'pronounce-cache')
+    : join(process.cwd(), 'data', 'pronounce-cache')
+}
+
+/** 音频协议放行名单：两个级别的所有候选根目录 + 白噪音根目录 + 发音缓存目录 */
 export function getAllowedAssetsRoots(): string[] {
   const roots = new Set<string>([
     ...getAssetRoots('CET4'),
     ...getAssetRoots('CET6'),
-    ...getAmbientRoots()
+    ...getAmbientRoots(),
+    getPronunciationCacheDir()
   ])
   return Array.from(roots).filter((p) => existsSync(p))
 }

@@ -19,12 +19,20 @@ function enrichLookupResult(base: VocabLookupResult): VocabLookupResult {
   const personal = vocabRepo.findByWord(key)
   const hits = wordbookRepo.findProgressByWord(key)
 
-  let titleByBookId: Map<string, string> | null = null
+  const titleByBookId = new Map<string, string>()
   try {
-    titleByBookId = new Map(getWordbooksDataset().books.map((b) => [b.id, b.title]))
+    for (const b of getWordbooksDataset().books) {
+      titleByBookId.set(b.id, b.title)
+    }
   } catch {
-    // 词书资源缺失时只展示 bookId，不影响查词
-    titleByBookId = null
+    // 词书资源缺失时忽略内置标题
+  }
+  try {
+    for (const b of wordbookRepo.listBooks()) {
+      titleByBookId.set(b.id, b.title)
+    }
+  } catch {
+    // 忽略异常，回退只展示 bookId
   }
 
   return {
@@ -39,7 +47,7 @@ function enrichLookupResult(base: VocabLookupResult): VocabLookupResult {
       : null,
     wordbooks: hits.map((h) => ({
       bookId: h.bookId,
-      title: titleByBookId?.get(h.bookId) ?? h.bookId,
+      title: titleByBookId.get(h.bookId) ?? h.bookId,
       status: h.status,
       srsReps: h.srsReps,
       srsIntervalDays: h.srsIntervalDays

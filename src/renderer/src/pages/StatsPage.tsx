@@ -1090,8 +1090,16 @@ export default function StatsPage({ onGoLibrary, onNavigateTab }: StatsPageProps
                                   <span className="text-fine font-semibold text-ink">
                                     {book.title}
                                   </span>
-                                  <Badge tone={book.level === 'CET6' ? 'brand' : 'neutral'}>
-                                    {book.level}
+                                  <Badge
+                                    tone={
+                                      book.level === 'CUSTOM'
+                                        ? 'warn'
+                                        : book.level === 'CET6'
+                                          ? 'brand'
+                                          : 'neutral'
+                                    }
+                                  >
+                                    {book.level === 'CUSTOM' ? '自定义' : book.level}
                                   </Badge>
                                 </div>
                                 <span className="tnum font-mono text-caption text-ink-3">

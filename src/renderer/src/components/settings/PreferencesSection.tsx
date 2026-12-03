@@ -1,6 +1,33 @@
+import type { PronounceAccent, PronounceEngineMode } from '@shared/types/domain'
 import { useShallow } from 'zustand/react/shallow'
-import { useSettingsStore } from '../../stores/settings.store'
-import { Badge, Divider, InlineAlert, Input, LockIcon, SectionLabel, Slider, Switch } from '../ui'
+import { speakWord } from '../../lib/pronounce'
+import {
+  MAX_VOCAB_PRONOUNCE_RATE,
+  MIN_VOCAB_PRONOUNCE_RATE,
+  useSettingsStore
+} from '../../stores/settings.store'
+import {
+  Badge,
+  Button,
+  Divider,
+  InlineAlert,
+  Input,
+  LockIcon,
+  RefreshIcon,
+  SectionLabel,
+  Segmented,
+  Select,
+  Slider,
+  Switch,
+  TrashIcon,
+  VolumeIcon
+} from '../ui'
+import {
+  buildVoiceSelectOptions,
+  formatPronounceCacheBytes,
+  useEnglishVoices,
+  usePronounceCacheManager
+} from '../vocab/PronounceControls'
 
 interface PreferencesSectionProps {
   lockPreferences: boolean
@@ -21,7 +48,21 @@ export function PreferencesSection({
     examTargetDate,
     setExamTargetDate,
     dailyGoalMinutes,
-    setDailyGoalMinutes
+    setDailyGoalMinutes,
+    vocabAutoPronounceUS,
+    setVocabAutoPronounceUS,
+    vocabPronounceAccent,
+    setVocabPronounceAccent,
+    vocabPronounceEngine,
+    setVocabPronounceEngine,
+    vocabPronounceRate,
+    setVocabPronounceRate,
+    vocabPronounceRepeat,
+    setVocabPronounceRepeat,
+    vocabPronounceVoiceUS,
+    setVocabPronounceVoiceUS,
+    vocabPronounceVoiceUK,
+    setVocabPronounceVoiceUK
   } = useSettingsStore(
     useShallow((s) => ({
       hideTranscript: s.hideTranscript,
@@ -35,9 +76,33 @@ export function PreferencesSection({
       examTargetDate: s.examTargetDate,
       setExamTargetDate: s.setExamTargetDate,
       dailyGoalMinutes: s.dailyGoalMinutes,
-      setDailyGoalMinutes: s.setDailyGoalMinutes
+      setDailyGoalMinutes: s.setDailyGoalMinutes,
+      vocabAutoPronounceUS: s.vocabAutoPronounceUS,
+      setVocabAutoPronounceUS: s.setVocabAutoPronounceUS,
+      vocabPronounceAccent: s.vocabPronounceAccent,
+      setVocabPronounceAccent: s.setVocabPronounceAccent,
+      vocabPronounceEngine: s.vocabPronounceEngine,
+      setVocabPronounceEngine: s.setVocabPronounceEngine,
+      vocabPronounceRate: s.vocabPronounceRate,
+      setVocabPronounceRate: s.setVocabPronounceRate,
+      vocabPronounceRepeat: s.vocabPronounceRepeat,
+      setVocabPronounceRepeat: s.setVocabPronounceRepeat,
+      vocabPronounceVoiceUS: s.vocabPronounceVoiceUS,
+      setVocabPronounceVoiceUS: s.setVocabPronounceVoiceUS,
+      vocabPronounceVoiceUK: s.vocabPronounceVoiceUK,
+      setVocabPronounceVoiceUK: s.setVocabPronounceVoiceUK
     }))
   )
+
+  const usVoiceOptions = buildVoiceSelectOptions(useEnglishVoices('us'))
+  const ukVoiceOptions = buildVoiceSelectOptions(useEnglishVoices('uk'))
+  const {
+    stats: cacheStats,
+    loading: cacheLoading,
+    clearing: clearingCache,
+    refresh: refreshCacheStats,
+    clear: clearCache
+  } = usePronounceCacheManager(true)
 
   return (
     <section id="settings-group-preferences" className="space-y-4">
@@ -124,6 +189,177 @@ export function PreferencesSection({
           <p className="text-caption text-ink-3">
             首页「今日学习总控台」将按此目标统计今日达标进度。
           </p>
+        </div>
+      </div>
+
+      <Divider />
+
+      <SectionLabel
+        index="01-C"
+        ruled
+        aside={
+          <Button
+            size="xs"
+            variant="outline"
+            leftIcon={<VolumeIcon size="xs" />}
+            onClick={() => speakWord('pronunciation')}
+          >
+            试听当前发音
+          </Button>
+        }
+      >
+        词汇发音与朗读引擎
+      </SectionLabel>
+
+      <Switch
+        label="背词自动播放单词发音"
+        description="在考纲词书与生词本切换词卡时自动朗读当前口音发音。"
+        checked={vocabAutoPronounceUS}
+        onCheckedChange={setVocabAutoPronounceUS}
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <span className="block text-fine font-medium text-ink">默认发音口音</span>
+          <Segmented<PronounceAccent>
+            fullWidth
+            aria-label="默认发音口音"
+            value={vocabPronounceAccent}
+            onChange={setVocabPronounceAccent}
+            options={[
+              { label: 'US 美式发音', value: 'us' },
+              { label: 'UK 英式发音', value: 'uk' }
+            ]}
+          />
+          <p className="text-caption text-ink-3">四六级听力以美式与英式混合为主，可按备考偏好切换。</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="block text-fine font-medium text-ink">发音音源模式</span>
+          <Segmented<PronounceEngineMode>
+            fullWidth
+            aria-label="发音音源模式"
+            value={vocabPronounceEngine}
+            onChange={setVocabPronounceEngine}
+            options={[
+              { label: '真人缓存优先', value: 'hybrid' },
+              { label: '纯离线系统语音', value: 'offline' }
+            ]}
+          />
+          <p className="text-caption text-ink-3">
+            真人缓存由主进程代理下载并持久化落盘，断网或超时时自动无缝降级为离线语音。
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Slider
+            label="词汇与例句朗读语速"
+            value={vocabPronounceRate}
+            valueText={`${vocabPronounceRate.toFixed(2)}x`}
+            min={MIN_VOCAB_PRONOUNCE_RATE}
+            max={MAX_VOCAB_PRONOUNCE_RATE}
+            step={0.05}
+            onValueChange={setVocabPronounceRate}
+          />
+          <p className="text-caption text-ink-3">在线真人音频与系统语音统一变速不变调。</p>
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="block text-fine font-medium text-ink">单词连播次数</span>
+          <Segmented<1 | 2 | 3>
+            fullWidth
+            aria-label="单词连播次数"
+            value={vocabPronounceRepeat}
+            onChange={setVocabPronounceRepeat}
+            options={[
+              { label: '1 遍', value: 1 },
+              { label: '2 遍', value: 2 },
+              { label: '3 遍', value: 3 }
+            ]}
+          />
+          <p className="text-caption text-ink-3">多遍连播每遍间隔 420ms，例句朗读始终单遍播放。</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex items-end gap-2">
+          <Select
+            label="美式离线音色（en-US）"
+            size="sm"
+            containerClassName="min-w-0 flex-1"
+            options={usVoiceOptions}
+            value={vocabPronounceVoiceUS}
+            onChange={(e) => setVocabPronounceVoiceUS(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() => speakWord('schedule', { accent: 'us', engine: 'offline' })}
+          >
+            试听
+          </Button>
+        </div>
+
+        <div className="flex items-end gap-2">
+          <Select
+            label="英式离线音色（en-GB）"
+            size="sm"
+            containerClassName="min-w-0 flex-1"
+            options={ukVoiceOptions}
+            value={vocabPronounceVoiceUK}
+            onChange={(e) => setVocabPronounceVoiceUK(e.target.value)}
+          />
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() => speakWord('schedule', { accent: 'uk', engine: 'offline' })}
+          >
+            试听
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface-sunken/60 px-3.5 py-2.5">
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-fine font-medium text-ink">
+            本地发音缓存：
+            <span className="ml-1 font-mono text-ink-2">
+              {cacheStats
+                ? `${cacheStats.count} 个文件 · ${formatPronounceCacheBytes(cacheStats.byteSize)}`
+                : cacheLoading
+                  ? '读取中…'
+                  : '暂无数据'}
+            </span>
+          </p>
+          {cacheStats?.cacheDir && (
+            <p className="truncate font-mono text-micro text-ink-3" title={cacheStats.cacheDir}>
+              目录：{cacheStats.cacheDir}
+            </p>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="xs"
+            variant="ghost"
+            leftIcon={<RefreshIcon size="xs" />}
+            loading={cacheLoading}
+            onClick={() => void refreshCacheStats()}
+          >
+            刷新
+          </Button>
+          <Button
+            size="xs"
+            variant="danger"
+            leftIcon={<TrashIcon size="xs" />}
+            loading={clearingCache}
+            disabled={!cacheStats || cacheStats.count === 0}
+            onClick={() => void clearCache()}
+          >
+            一键清理缓存
+          </Button>
         </div>
       </div>
     </section>

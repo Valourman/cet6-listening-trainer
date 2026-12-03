@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import type { VocabLevel, VocabLookupResult } from '@shared/types/domain'
 import { call, IpcError } from '../../lib/ipc'
-import { speakUSWord } from '../../lib/pronounce'
 import { isImeComposing } from '../../lib/shortcuts'
+import { SentencePronounceButton, USPronounceButton } from './PronounceControls'
 
 const LEVEL_LABELS: Record<VocabLevel, { text: string; tone: 'neutral' | 'brand' | 'warn' | 'ok' }> = {
   basic: { text: '基础', tone: 'neutral' },
@@ -19,8 +19,7 @@ import {
   Input,
   SparklesIcon,
   Spinner,
-  toast,
-  VolumeIcon
+  toast
 } from '../ui'
 
 export interface AnchorRect {
@@ -237,10 +236,6 @@ export default function WordLookupPopover({
     onCloseRef.current()
   }, [])
 
-  const handlePronounce = (): void => {
-    speakUSWord(result?.word || word)
-  }
-
   const handleAddToVocab = async (): Promise<void> => {
     const targetWord = result?.found ? result.word : word
     if (!targetWord) return
@@ -322,9 +317,18 @@ export default function WordLookupPopover({
               <strong lang="en" className="selectable font-display text-heading leading-none text-ink">
                 {result?.word || word}
               </strong>
-              <IconButton label="播放美式发音" size="sm" onClick={handlePronounce}>
-                <VolumeIcon size="sm" />
-              </IconButton>
+              <div className="inline-flex items-center gap-1">
+                <USPronounceButton
+                  word={result?.word || word}
+                  accent="us"
+                  className="h-6 px-2"
+                />
+                <USPronounceButton
+                  word={result?.word || word}
+                  accent="uk"
+                  className="h-6 px-2"
+                />
+              </div>
               {result?.level && LEVEL_LABELS[result.level] && (
                 <Badge tone={LEVEL_LABELS[result.level].tone} className="text-micro">
                   {LEVEL_LABELS[result.level].text}
@@ -404,9 +408,16 @@ export default function WordLookupPopover({
 
               {result.exampleEn && (
                 <div className="rounded-ctl border border-line bg-surface-sunken/60 px-2.5 py-2 text-caption leading-relaxed">
-                  <p lang="en" className="selectable font-serif text-fine text-ink">
-                    {result.exampleEn}
-                  </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p lang="en" className="selectable font-serif text-fine text-ink">
+                      {result.exampleEn}
+                    </p>
+                    <SentencePronounceButton
+                      sentence={result.exampleEn}
+                      compact
+                      className="shrink-0"
+                    />
+                  </div>
                   {result.exampleZh && (
                     <p className="selectable mt-0.5 text-ink-3">{result.exampleZh}</p>
                   )}
