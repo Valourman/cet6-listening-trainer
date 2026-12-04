@@ -33,6 +33,7 @@ import type {
   DrillHistoryItem,
   DrillSubmitPayload,
   DrillSubmitResult,
+  ExamLevel,
   MasteredLevel,
   MockDraftPayload,
   MockExamPayload,
@@ -59,6 +60,7 @@ import type {
   StatsOverview,
   StatsRange,
   SubmitAnswer,
+  TitleBarOverlaySyncInput,
   TopicStat,
   UpdateStatus,
   VocabAddInput,
@@ -97,6 +99,15 @@ import type {
   WtReviewItem,
   WtReviewUpdate
 } from './types/wrongbook'
+import type {
+  ListeningUnitSummary,
+  SectionDrillStartInput,
+  SectionDrillStartPayload,
+  SectionDrillSubmitInput,
+  SectionDrillSubmitResult,
+  SectionListUnitsFilter,
+  SectionOverviewStats
+} from './types/section-drill'
 
 /**
  * Main ↔ Preload 端到端强类型 IPC 契约映射表。
@@ -128,7 +139,12 @@ export interface IpcInvokeMap {
   [IPC.WRONGBOOK_UPDATE]: {
     input: {
       questionId: number
-      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
+      patch: {
+        mastered?: MasteredLevel
+        note?: string | null
+        tags?: string[]
+        upsert?: boolean
+      }
     }
     output: void
   }
@@ -264,11 +280,27 @@ export interface IpcInvokeMap {
   [IPC.DICTATION_SUBMIT]: { input: DictationSubmitInput; output: DictationResultItem }
   [IPC.DICTATION_STATS]: { input: { paperId: number }; output: DictationStats }
 
-  // ---- Drill ----
+  // ---- Drill & Section Drill ----
   [IPC.DRILL_COMPOSE]: { input: DrillFilter; output: DrillComposeResult }
   [IPC.DRILL_SUBMIT]: { input: DrillSubmitPayload; output: DrillSubmitResult }
   [IPC.DRILL_HISTORY]: { input: { limit?: number }; output: DrillHistoryItem[] }
-  [IPC.DRILL_TOPICS]: { input: void; output: TopicStat[] }
+  [IPC.DRILL_TOPICS]: { input: { level?: ExamLevel } | undefined; output: TopicStat[] }
+  [IPC.DRILL_SECTION_OVERVIEW]: {
+    input: { level?: ExamLevel } | undefined
+    output: SectionOverviewStats
+  }
+  [IPC.DRILL_LIST_UNITS]: {
+    input: SectionListUnitsFilter
+    output: ListeningUnitSummary[]
+  }
+  [IPC.DRILL_START_UNITS]: {
+    input: SectionDrillStartInput
+    output: SectionDrillStartPayload
+  }
+  [IPC.DRILL_SUBMIT_UNITS]: {
+    input: SectionDrillSubmitInput
+    output: SectionDrillSubmitResult
+  }
 
   // ---- Settings ----
   [IPC.SETTINGS_GET]: { input: { key: string }; output: string | null }
@@ -337,6 +369,9 @@ export interface IpcInvokeMap {
   // ---- Ambient ----
   [IPC.AMBIENT_LIST]: { input: void; output: AmbientListResult }
   [IPC.AMBIENT_OPEN_FOLDER]: { input: void; output: { path: string } }
+
+  // ---- Window ----
+  [IPC.WINDOW_SET_TITLEBAR_OVERLAY]: { input: TitleBarOverlaySyncInput; output: void }
 }
 
 export type IpcInvokeChannel = keyof IpcInvokeMap

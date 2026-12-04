@@ -27,7 +27,7 @@ export interface ReadingSyncResult {
   skippedBySignature: boolean
 }
 
-const SEED_SYNC_VERSION = 'v2'
+const SEED_SYNC_VERSION = 'v3'
 const SYNC_SIG_KEY = 'seed.syncSignature'
 const SYNC_STAT_KEY = 'seed.statSignature'
 const READING_SYNC_SIG_KEY = 'reading.syncSignature'
@@ -302,7 +302,8 @@ export function syncFromSeedDatabase(
       `UPDATE questions
           SET stem = COALESCE(NULLIF(stem, ''), NULLIF(@stem, ''), stem),
               stem_source = COALESCE(stem_source, @stem_source),
-              explanation = COALESCE(NULLIF(explanation, ''), NULLIF(@explanation, ''), explanation),
+              answer_label = @answer_label,
+              explanation = @explanation,
               audio_start_ms = COALESCE(audio_start_ms, @audio_start_ms),
               audio_end_ms = COALESCE(audio_end_ms, @audio_end_ms),
               topic = COALESCE(topic, @topic),
@@ -312,7 +313,8 @@ export function syncFromSeedDatabase(
           AND (
             stem IS NOT COALESCE(NULLIF(stem, ''), NULLIF(@stem, ''), stem)
             OR stem_source IS NOT COALESCE(stem_source, @stem_source)
-            OR explanation IS NOT COALESCE(NULLIF(explanation, ''), NULLIF(@explanation, ''), explanation)
+            OR answer_label IS NOT @answer_label
+            OR explanation IS NOT @explanation
             OR audio_start_ms IS NOT COALESCE(audio_start_ms, @audio_start_ms)
             OR audio_end_ms IS NOT COALESCE(audio_end_ms, @audio_end_ms)
             OR topic IS NOT COALESCE(topic, @topic)
@@ -502,11 +504,12 @@ export function syncFromSeedDatabase(
           }
         }
 
-        // 2. 题目空字段补齐（stem / explanation / audioStartMs / audioEndMs / topic）
+        // 2. 题目字段无损原位同步（补齐 stem/audio/topic 空字段，并权威同步修复后的 answer_label 与 explanation）
         for (const q of seedQuestions) {
           const res = updateExistingQuestion.run({
             stem: q.stem,
             stem_source: q.stem_source,
+            answer_label: q.answer_label,
             explanation: q.explanation,
             audio_start_ms: q.audio_start_ms,
             audio_end_ms: q.audio_end_ms,

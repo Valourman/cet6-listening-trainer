@@ -5,16 +5,18 @@ import { clampInt } from '../../utils/numbers'
 import { lookupWord } from '../../services/vocab/dict.service'
 import { getWtSetById } from '../../services/writing-translation/dataset.service'
 import { parseTags, toMastered, toSection } from './common'
-import type {
-  MasteredLevel,
-  OptionItem,
-  ReadingParagraphItem,
-  ReadingPassageType,
-  ReadingSectionCode,
-  ReadingWordBankItem,
-  WrongBookQuery,
-  WtSetDetail,
-  WtTaskType
+import {
+  LEGACY_WRONGBOOK_TAG_ALIAS,
+  normalizeWrongBookTag,
+  type MasteredLevel,
+  type OptionItem,
+  type ReadingParagraphItem,
+  type ReadingPassageType,
+  type ReadingSectionCode,
+  type ReadingWordBankItem,
+  type WrongBookQuery,
+  type WtSetDetail,
+  type WtTaskType
 } from '../../../shared/types/domain'
 import type {
   ListeningWrongBookItem,
@@ -45,7 +47,7 @@ export interface WrongBookRepository {
   list(q: WrongBookQuery): ListeningWrongBookItem[]
   update(
     questionId: number,
-    patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
+    patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[]; upsert?: boolean }
   ): void
 
   // ---- 全科摘要 ----
@@ -168,7 +170,7 @@ function toReadingSource(raw: string | null | undefined): ReadingWrongSource {
   return raw === 'mock' ? 'mock' : 'reading'
 }
 
-/** 写库前规范化标签：trim、去空、去重、单项 ≤ 20 字符、最多 10 个 */
+/** 写库前规范化标签：trim、去空、去重、单项 ≤ 20 字符、最多 10 个（不改写用户/调用方原始标签文本） */
 function normalizeTags(input: string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
@@ -181,6 +183,18 @@ function normalizeTags(input: string[]): string[] {
     if (out.length >= 10) break
   }
   return out
+}
+
+/** 根据查询标签展开新旧同义标签集合，避免升级 8 项标签后老错题筛不到 */
+function expandTagFilterAliases(tag: string): string[] {
+  const normalized = normalizeWrongBookTag(tag)
+  const candidates = new Set<string>([tag.trim(), normalized])
+  for (const [legacy, modern] of Object.entries(LEGACY_WRONGBOOK_TAG_ALIAS)) {
+    if (modern === normalized) {
+      candidates.add(legacy)
+    }
+  }
+  return Array.from(candidates).filter((t) => t.length > 0)
 }
 
 function parseJsonSafe<T>(raw: string | null, fallback: T): T {
@@ -306,6 +320,10 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
       const where: string[] = []
       const params: unknown[] = []
 
+      if (q.level !== undefined) {
+        where.push('p.level = ?')
+        params.push(q.level)
+      }
       if (q.mastered !== undefined) {
         where.push('w.mastered = ?')
         params.push(q.mastered)
@@ -315,12 +333,14 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
         params.push(q.section)
       }
       if (q.tag !== undefined) {
-        // 用 json_each 精确匹配元素，避免 LIKE 子串误命中；
+        const tagMatches = expandTagFilterAliases(q.tag)
+        const tagPlaceholders = tagMatches.map(() => '?').join(',')
+        // 用 json_each 精确匹配元素（同时兼容旧 5 标签与新 8 标签别名），避免 LIKE 子串误命中；
         // CASE + json_valid 让 NULL / 空串 / 坏 JSON 退化为 '[]'，子查询不会抛 malformed JSON。
         where.push(
-          `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(w.tags) THEN w.tags ELSE '[]' END) je WHERE je.value = ?)`
+          `EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(w.tags) THEN w.tags ELSE '[]' END) je WHERE je.value IN (${tagPlaceholders}))`
         )
-        params.push(q.tag)
+        params.push(...tagMatches)
       }
 
       const limit = clampPaging(q.limit, 50)
@@ -338,13 +358,26 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
                q.explanation,
                q.audio_start_ms,
                q.audio_end_ms,
-               (SELECT aa.selected_label
-                  FROM attempt_answers aa
-                  JOIN attempts att ON att.id = aa.attempt_id
-                 WHERE aa.question_id = w.question_id
-                   AND aa.is_correct = 0
-                   AND aa.selected_label IS NOT NULL
-                 ORDER BY COALESCE(att.finished_at, att.started_at) DESC, aa.id DESC
+               (SELECT selected_label
+                  FROM (
+                    SELECT aa.selected_label AS selected_label,
+                           COALESCE(att.finished_at, att.started_at) AS ts,
+                           aa.id AS sort_id
+                      FROM attempt_answers aa
+                      JOIN attempts att ON att.id = aa.attempt_id
+                     WHERE aa.question_id = w.question_id
+                       AND aa.is_correct = 0
+                       AND aa.selected_label IS NOT NULL
+                    UNION ALL
+                    SELECT da.selected_label AS selected_label,
+                           da.answered_at AS ts,
+                           da.id AS sort_id
+                      FROM drill_answers da
+                     WHERE da.question_id = w.question_id
+                       AND da.is_correct = 0
+                       AND da.selected_label IS NOT NULL
+                  )
+                 ORDER BY ts DESC, sort_id DESC
                  LIMIT 1) AS last_selected_label,
                w.wrong_count,
                w.last_wrong_at,
@@ -403,20 +436,46 @@ export function createWrongBookRepository(db: Database.Database): WrongBookRepos
 
     update(
       questionId: number,
-      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
+      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[]; upsert?: boolean }
     ): void {
-      if (!existsStmt.get(questionId)) {
-        ipcFail('NOT_FOUND', `错题 ${questionId} 不在错题本中`)
-      }
-
-      const sets: string[] = ['updated_at = ?']
-      const params: unknown[] = [new Date().toISOString()]
+      const now = new Date().toISOString()
+      const exists = Boolean(existsStmt.get(questionId))
 
       if (patch.mastered !== undefined) {
         const m = patch.mastered
         if (m !== 0 && m !== 1 && m !== 2) ipcFail('VALIDATION', 'mastered 只能是 0/1/2')
+      }
+
+      if (!exists) {
+        if (!patch.upsert) {
+          ipcFail('NOT_FOUND', `错题 ${questionId} 不在错题本中`)
+        }
+        const qExists = db
+          .prepare<[number], { ok: number }>(`SELECT 1 AS ok FROM questions WHERE id = ?`)
+          .get(questionId)
+        if (!qExists) {
+          ipcFail('NOT_FOUND', `题目 ${questionId} 不存在`)
+        }
+        const initMastered: MasteredLevel = patch.mastered ?? 0
+        const initNote =
+          patch.note === undefined || patch.note === null ? null : String(patch.note).slice(0, 2000)
+        const initTags =
+          patch.tags !== undefined
+            ? JSON.stringify(normalizeTags(Array.isArray(patch.tags) ? patch.tags : []))
+            : null
+        db.prepare(
+          `INSERT INTO wrong_book (question_id, wrong_count, last_wrong_at, mastered, note, tags, updated_at)
+           VALUES (?, 0, ?, ?, ?, ?, ?)`
+        ).run(questionId, now, initMastered, initNote, initTags, now)
+        return
+      }
+
+      const sets: string[] = ['updated_at = ?']
+      const params: unknown[] = [now]
+
+      if (patch.mastered !== undefined) {
         sets.push('mastered = ?')
-        params.push(m)
+        params.push(patch.mastered)
       }
       if (patch.note !== undefined) {
         sets.push('note = ?')

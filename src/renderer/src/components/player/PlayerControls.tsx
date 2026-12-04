@@ -30,7 +30,7 @@ function TimeCode(): React.JSX.Element {
   )
 }
 
-interface PlayerControlsProps {
+export interface PlayerControlsProps {
   /** 逐句时间轴（升序毫秒）。空数组代表这套卷还没有对齐数据，跳句按钮置灰 */
   sentenceStarts: number[]
   /** 是否允许暂停/播放 */
@@ -41,6 +41,8 @@ interface PlayerControlsProps {
   canChangeRate?: boolean
   /** 控制条整体是否禁用置灰 */
   disabled?: boolean
+  /** 快进/快退步进秒数（默认 5 秒保持全卷兼容，专项控制台可传 3 秒） */
+  skipStepSec?: number
 }
 
 export default function PlayerControls({
@@ -48,7 +50,8 @@ export default function PlayerControls({
   canTogglePlay = true,
   canSeek = true,
   canChangeRate = true,
-  disabled = false
+  disabled = false,
+  skipStepSec = 5
 }: PlayerControlsProps): React.JSX.Element {
   const playing = usePlayerStore((s) => s.playing)
   const rate = usePlayerStore((s) => s.rate)
@@ -120,16 +123,16 @@ export default function PlayerControls({
         <Button
           variant="outline"
           size="sm"
-          aria-label="后退 5 秒"
-          title={seekDisabledReason ?? '后退 5 秒'}
+          aria-label={`后退 ${skipStepSec} 秒`}
+          title={seekDisabledReason ?? `后退 ${skipStepSec} 秒`}
           disabled={!canSeek || disabled}
           onClick={() => {
-            if (canSeek && !disabled) playerEngine.skipSeconds(-5)
+            if (canSeek && !disabled) playerEngine.skipSeconds(-skipStepSec)
           }}
           className="h-9 gap-1 px-2.5 font-mono text-micro font-semibold text-ink-2 tnum"
         >
           <SkipBackSecondsIcon size="sm" />
-          <span>5s</span>
+          <span>{skipStepSec}s</span>
         </Button>
 
         <button
@@ -153,15 +156,15 @@ export default function PlayerControls({
         <Button
           variant="outline"
           size="sm"
-          aria-label="前进 5 秒"
-          title={seekDisabledReason ?? '前进 5 秒'}
+          aria-label={`前进 ${skipStepSec} 秒`}
+          title={seekDisabledReason ?? `前进 ${skipStepSec} 秒`}
           disabled={!canSeek || disabled}
           onClick={() => {
-            if (canSeek && !disabled) playerEngine.skipSeconds(5)
+            if (canSeek && !disabled) playerEngine.skipSeconds(skipStepSec)
           }}
           className="h-9 gap-1 px-2.5 font-mono text-micro font-semibold text-ink-2 tnum"
         >
-          <span>5s</span>
+          <span>{skipStepSec}s</span>
           <SkipForwardSecondsIcon size="sm" />
         </Button>
 

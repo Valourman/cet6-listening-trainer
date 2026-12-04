@@ -86,6 +86,9 @@ export const DEFAULT_AMBIENT_TRACKS: Record<string, AmbientTrackPreference> = {
   '04-exam-hall': { enabled: false, volume: 35 }
 }
 
+export type TranscriptMaskLevel = 'blind' | 'en' | 'bilingual'
+export type SectionDrillLevel = 'CET6' | 'CET4'
+
 export interface LastPracticeRecord {
   paperId: number
   mode: AttemptMode
@@ -151,6 +154,12 @@ export interface SettingsState {
   ambientTracks: Record<string, AmbientTrackPreference>
   /** 自定义快捷键覆写映射（仅存覆写项，'' 表示主动禁用） */
   customShortcuts: CustomShortcutMap
+  /** 专项精听字幕三级遮罩：全盲 / 仅英文 / 双语 */
+  transcriptMaskLevel: TranscriptMaskLevel
+  /** 专项训练开篇是否自动启用预读倒计时 */
+  sectionPreReadEnabled: boolean
+  /** 听力专项中心当前选择的考试级别（CET-6 / CET-4） */
+  sectionDrillLevel: SectionDrillLevel
   setHideTranscript: (hide: boolean) => void
   setHideStem: (hide: boolean) => void
   setHighlightOptionFocus: (enabled: boolean) => void
@@ -201,6 +210,9 @@ export interface SettingsState {
   ) => void
   resetCustomShortcut: (actionId: ShortcutActionId) => void
   resetAllCustomShortcuts: () => void
+  setTranscriptMaskLevel: (level: TranscriptMaskLevel) => void
+  setSectionPreReadEnabled: (enabled: boolean) => void
+  setSectionDrillLevel: (level: SectionDrillLevel) => void
 }
 
 let customIdSeq = 0
@@ -357,6 +369,14 @@ function isAmbientDuckingMode(val: unknown): val is AmbientDuckingMode {
   return val === 'duck' || val === 'pause' || val === 'mix'
 }
 
+function isTranscriptMaskLevel(val: unknown): val is TranscriptMaskLevel {
+  return val === 'blind' || val === 'en' || val === 'bilingual'
+}
+
+function isSectionDrillLevel(val: unknown): val is SectionDrillLevel {
+  return val === 'CET6' || val === 'CET4'
+}
+
 function cloneDefaultAmbientTracks(): Record<string, AmbientTrackPreference> {
   const result: Record<string, AmbientTrackPreference> = {}
   for (const [id, pref] of Object.entries(DEFAULT_AMBIENT_TRACKS)) {
@@ -477,6 +497,16 @@ export function mergeSettingsState(
     raw.customShortcuts !== undefined
       ? sanitizeCustomShortcuts(raw.customShortcuts)
       : currentState.customShortcuts
+  const transcriptMaskLevel: TranscriptMaskLevel = isTranscriptMaskLevel(raw.transcriptMaskLevel)
+    ? raw.transcriptMaskLevel
+    : currentState.transcriptMaskLevel
+  const sectionPreReadEnabled =
+    typeof raw.sectionPreReadEnabled === 'boolean'
+      ? raw.sectionPreReadEnabled
+      : currentState.sectionPreReadEnabled
+  const sectionDrillLevel: SectionDrillLevel = isSectionDrillLevel(raw.sectionDrillLevel)
+    ? raw.sectionDrillLevel
+    : currentState.sectionDrillLevel
   const vocabPronounceAccent: PronounceAccent = isPronounceAccent(raw.vocabPronounceAccent)
     ? raw.vocabPronounceAccent
     : currentState.vocabPronounceAccent
@@ -551,7 +581,10 @@ export function mergeSettingsState(
     ambientMasterVolume,
     ambientDuckingMode,
     ambientTracks,
-    customShortcuts
+    customShortcuts,
+    transcriptMaskLevel,
+    sectionPreReadEnabled,
+    sectionDrillLevel
   }
 }
 
@@ -616,6 +649,9 @@ export const useSettingsStore = create<SettingsState>()(
       ambientDuckingMode: DEFAULT_AMBIENT_DUCKING_MODE,
       ambientTracks: cloneDefaultAmbientTracks(),
       customShortcuts: {},
+      transcriptMaskLevel: 'en',
+      sectionPreReadEnabled: true,
+      sectionDrillLevel: 'CET6',
       setHideTranscript: (hideTranscript) => set({ hideTranscript }),
       setHideStem: (hideStem) => set({ hideStem }),
       setHighlightOptionFocus: (highlightOptionFocus) => set({ highlightOptionFocus }),
@@ -972,7 +1008,16 @@ export const useSettingsStore = create<SettingsState>()(
           return { customShortcuts: next }
         })
       },
-      resetAllCustomShortcuts: () => set({ customShortcuts: {} })
+      resetAllCustomShortcuts: () => set({ customShortcuts: {} }),
+      setTranscriptMaskLevel: (level) => {
+        if (!isTranscriptMaskLevel(level)) return
+        set({ transcriptMaskLevel: level })
+      },
+      setSectionPreReadEnabled: (sectionPreReadEnabled) => set({ sectionPreReadEnabled }),
+      setSectionDrillLevel: (level) => {
+        if (!isSectionDrillLevel(level)) return
+        set({ sectionDrillLevel: level })
+      }
     }),
     {
       name: SETTINGS_STORAGE_KEY,

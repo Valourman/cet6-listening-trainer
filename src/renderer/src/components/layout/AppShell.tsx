@@ -133,8 +133,8 @@ export function AppShell<T extends string = string>({
         data-app-header="true"
         className="vt-app-header app-drag-region app-titlebar-safe-end relative z-[40] flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface pl-3"
       >
-        {/* 左区：侧栏折叠开关 + 品牌标识 + 当前语境 */}
-        <div className="flex min-w-0 items-center gap-2.5">
+        {/* 左区：侧栏折叠开关 + 品牌标识 + 当前语境（整组 no-drag，消除按钮间隙误拖；中部空白仍可拖拽） */}
+        <div className="app-no-drag flex min-w-0 items-center gap-2.5">
           {onToggleSidebar && (
             <Tooltip
               content={sidebarCollapsed ? '展开侧边导航' : '折叠侧边导航'}
@@ -145,12 +145,14 @@ export function AppShell<T extends string = string>({
                   {...triggerProps}
                   label={sidebarCollapsed ? '展开侧边导航' : '折叠侧边导航'}
                   active={sidebarCollapsed}
+                  variant="outline"
+                  aria-pressed={undefined}
                   aria-expanded={!sidebarCollapsed}
                   size="sm"
                   onClick={onToggleSidebar}
                   className="app-no-drag min-h-8 min-w-8 shrink-0"
                 >
-                  <SidebarToggleIcon size="sm" />
+                  <SidebarToggleIcon size="sm" collapsed={sidebarCollapsed} />
                 </IconButton>
               )}
             </Tooltip>
@@ -166,14 +168,14 @@ export function AppShell<T extends string = string>({
             >
               <BrandMark />
               <div className="flex min-w-0 items-baseline gap-2">
-                <span className="truncate text-body font-semibold tracking-tight text-ink transition-colors group-hover:text-accent">
+                <span className="shrink-0 whitespace-nowrap text-body font-semibold tracking-tight text-ink transition-colors group-hover:text-accent">
                   声墨四六级
                 </span>
-                <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
+                <span className="hidden shrink-0 whitespace-nowrap font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
                   Vox &amp; Ink
                 </span>
                 {activeTabMeta && (
-                  <span className="hidden text-caption text-ink-3 xl:inline">
+                  <span className="hidden min-w-0 truncate text-caption text-ink-3 xl:inline">
                     / {activeTabMeta.label}
                   </span>
                 )}
@@ -183,14 +185,14 @@ export function AppShell<T extends string = string>({
             <div className="flex min-w-0 items-center gap-2.5">
               <BrandMark />
               <div className="flex min-w-0 items-baseline gap-2">
-                <span className="truncate text-body font-semibold tracking-tight text-ink">
+                <span className="shrink-0 whitespace-nowrap text-body font-semibold tracking-tight text-ink">
                   声墨四六级
                 </span>
-                <span className="hidden font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
+                <span className="hidden shrink-0 whitespace-nowrap font-mono text-micro tracking-wider text-ink-3 uppercase lg:inline">
                   Vox &amp; Ink
                 </span>
                 {activeTabMeta && (
-                  <span className="hidden text-caption text-ink-3 xl:inline">
+                  <span className="hidden min-w-0 truncate text-caption text-ink-3 xl:inline">
                     / {activeTabMeta.label}
                   </span>
                 )}
@@ -214,7 +216,7 @@ export function AppShell<T extends string = string>({
               aria-expanded={commandOpen}
               className={cn(
                 'group app-no-drag flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-ctl border px-2.5 text-fine font-medium',
-                'transition-[transform,color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)]',
+                'transition-[transform,scale,color,background-color,border-color,box-shadow] duration-150 ease-[var(--ease-standard)]',
                 'motion-safe:active:scale-[0.97]',
                 commandOpen
                   ? 'border-accent/55 bg-accent-soft text-accent shadow-sm'
@@ -257,6 +259,7 @@ export function AppShell<T extends string = string>({
                   {...triggerProps}
                   label="键盘快捷键指南"
                   active={shortcutsOpen}
+                  variant="outline"
                   aria-pressed={undefined}
                   aria-haspopup="dialog"
                   aria-expanded={shortcutsOpen}
@@ -287,8 +290,9 @@ export function AppShell<T extends string = string>({
                 'border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/70 hover:bg-accent-soft hover:text-accent'
             )}
           >
+            {/* 互斥断点：Tailwind v4 中 sm:inline 排在 min-[1140px]:hidden 之后会反向覆盖，故用 max-[1140px] 限定区间 */}
             <span className="hidden min-[1140px]:inline">模型与设置</span>
-            <span className="hidden sm:inline min-[1140px]:hidden">设置</span>
+            <span className="hidden sm:max-[1140px]:inline">设置</span>
           </Button>
         </div>
       </header>
@@ -316,7 +320,7 @@ export function AppShell<T extends string = string>({
                   aria-current={isSelected ? 'page' : undefined}
                   aria-label={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    'group relative flex min-h-9 w-full cursor-pointer items-center rounded-ctl text-fine transition-[transform,color,background-color] duration-150 motion-safe:active:scale-[0.985]',
+                    'group relative flex min-h-9 w-full cursor-pointer items-center rounded-ctl text-fine transition-[transform,scale,color,background-color] duration-150 motion-safe:active:scale-[0.985]',
                     sidebarCollapsed ? 'justify-center px-2' : 'justify-between gap-2.5 px-3',
                     isSelected
                       ? 'bg-accent-soft font-medium text-accent'

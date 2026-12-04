@@ -3,9 +3,11 @@ import {
   CET4_SECTION_TITLES,
   CET6_SECTION_TITLES,
   type AttemptResult,
+  type ExamLevel,
   type QuestionDetail,
   type SectionCode
 } from '@shared/types/domain'
+import type { SectionDrillMode } from '@shared/types/section-drill'
 import { call } from '../lib/ipc'
 import { formatClock } from '../lib/format'
 import { cn } from '../lib/cn'
@@ -45,6 +47,11 @@ interface ResultPageProps {
   onReviewInPlayer?: () => void
   onGoWrongBook?: () => void
   onOpenSettings?: () => void
+  onOpenSectionDrill?: (target: {
+    level?: ExamLevel
+    section?: SectionCode
+    mode?: SectionDrillMode
+  }) => void
   /** 嵌入 AppShell 内容区（如模考成绩单听力复盘）时隐藏窗口拖拽顶栏，避免双顶栏与双滚动条 */
   embedded?: boolean
   /** 自定义返回按钮文案，默认「返回听力真题」 */
@@ -103,6 +110,7 @@ export default function ResultPage({
   onReviewInPlayer,
   onGoWrongBook,
   onOpenSettings,
+  onOpenSectionDrill,
   embedded = false,
   backLabel = '返回听力真题'
 }: ResultPageProps): React.JSX.Element {
@@ -278,7 +286,10 @@ export default function ResultPage({
         </Surface>
       ) : (
         /* T2 标题栏安全区顶栏（退出 Studio 暗场，恢复 Editorial 纸张质感） */
-        <header className="app-drag-region app-titlebar-safe-end shrink-0 border-b border-line bg-surface">
+        <header
+          data-app-header="true"
+          className="app-drag-region app-titlebar-safe-end shrink-0 border-b border-line bg-surface"
+        >
           <div className="flex h-14 items-center gap-3 px-6">{headerActions}</div>
         </header>
       )}
@@ -423,6 +434,33 @@ export default function ResultPage({
                             }}
                           />
                         </div>
+
+                        {total > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = {
+                                level: resolvedLevel,
+                                section: code,
+                                mode: (correct < total ? 'intensive' : 'timed') as SectionDrillMode
+                              }
+                              if (onOpenSectionDrill) {
+                                onOpenSectionDrill(target)
+                              } else {
+                                window.dispatchEvent(
+                                  new CustomEvent('cet6:open-section-drill', { detail: target })
+                                )
+                              }
+                            }}
+                            className={cn(
+                              'inline-flex items-center gap-1 pt-0.5 text-caption transition-colors hover:underline',
+                              rate < 80 ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink'
+                            )}
+                          >
+                            <span>{rate < 80 ? '专项补强此节' : '前往本节专项'}</span>
+                            <ArrowRightIcon size={11} />
+                          </button>
+                        )}
                       </div>
                     )
                   })}

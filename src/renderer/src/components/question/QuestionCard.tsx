@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CET4_SECTION_TITLES,
   CET6_SECTION_TITLES,
@@ -9,7 +9,18 @@ import {
 } from '@shared/types/domain'
 import type { AnswerRecord } from '../../stores/attempt.store'
 import { useSettingsStore } from '../../stores/settings.store'
-import { Badge, BookOpenIcon, Button, FlagIcon, IconButton, Kbd, SparklesIcon, Surface } from '../ui'
+import {
+  Badge,
+  BookOpenIcon,
+  Button,
+  CloseIcon,
+  CompassIcon,
+  FlagIcon,
+  IconButton,
+  Kbd,
+  SparklesIcon,
+  Surface
+} from '../ui'
 import { cn } from '../../lib/cn'
 import {
   getEffectiveShortcutLabel,
@@ -20,9 +31,44 @@ import {
   isTextInputTarget,
   matchesShortcut
 } from '../../lib/shortcuts'
-import LookupableText, { isRecentWordLookupInteraction } from '../vocab/LookupableText'
+import LookupableText, {
+  isRecentWordLookupInteraction,
+  markWordLookupInteraction
+} from '../vocab/LookupableText'
 
-interface QuestionCardProps {
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function renderHighlightedOptionText(text: string, highlights: readonly string[]): ReactNode {
+  const clean = highlights.map((h) => h.trim()).filter(Boolean)
+  if (clean.length === 0) return text
+  const sorted = [...clean].sort((a, b) => b.length - a.length)
+  const re = new RegExp(`(${sorted.map(escapeRegExp).join('|')})`, 'gi')
+  const parts: ReactNode[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  let idx = 0
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index))
+    }
+    parts.push(
+      <mark
+        key={`hl-${idx++}`}
+        className="rounded-xs bg-warn-soft px-0.5 text-ink ring-1 ring-warn/35"
+      >
+        {match[0]}
+      </mark>
+    )
+    lastIndex = match.index + match[0].length
+  }
+  if (lastIndex === 0) return text
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex))
+  return parts
+}
+
+export interface QuestionCardProps {
   question: QuestionDetail
   index: number
   total: number
@@ -42,6 +88,18 @@ interface QuestionCardProps {
   questionFocus?: QuestionOptionFocus
   onOpenVocabScan?: () => void
   onOpenAiPreview?: () => void
+  /** 已划除干扰项集合 */
+  eliminatedLabels?: Set<OptionLabel>
+  /** 右键选项或 Shift+A/B/C/D 划除/还原干扰项（不触发选答） */
+  onToggleEliminate?: (label: OptionLabel) => void
+  /** 选项关键词荧光高亮映射 */
+  optionHighlights?: Partial<Record<OptionLabel, string[]>>
+  /** 拖选选项关键词加入荧光高亮 */
+  onAddOptionHighlight?: (label: OptionLabel, text: string) => void
+  /** 移除选项关键词高亮 */
+  onRemoveOptionHighlight?: (label: OptionLabel, text: string) => void
+  /** 精听态「定位原文」按钮回调 */
+  onLocateEvidence?: () => void
 }
 
 const OPTION_LABELS: readonly OptionLabel[] = ['A', 'B', 'C', 'D'] as const
@@ -110,11 +168,21 @@ export default function QuestionCard({
   allowOptionAid = false,
   questionFocus,
   onOpenVocabScan,
-  onOpenAiPreview
+  onOpenAiPreview,
+  eliminatedLabels,
+  onToggleEliminate,
+  optionHighlights,
+  onAddOptionHighlight,
+  onRemoveOptionHighlight,
+  onLocateEvidence
 }: QuestionCardProps): React.JSX.Element {
   const selected = record?.selectedLabel ?? null
   const flagged = record?.flagged ?? false
   const optionRefs = useRef<(HTMLDivElement | null)[]>([])
+  const [pendingHighlight, setPendingHighlight] = useState<{
+    label: OptionLabel
+    text: string
+  } | null>(null)
 
   const hideStemSetting = useSettingsStore((state) => state.hideStem)
   const highlightOptionFocus = useSettingsStore((state) => state.highlightOptionFocus)
@@ -123,6 +191,10 @@ export default function QuestionCard({
   const setClickWordLookup = useSettingsStore((state) => state.setClickWordLookup)
   const customShortcuts = useSettingsStore((state) => state.customShortcuts)
   const isStemHidden = forceHideStem || hideStemSetting
+
+  useEffect(() => {
+    setPendingHighlight(null)
+  }, [question.id])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -147,13 +219,17 @@ export default function QuestionCard({
       const upper = event.key.toUpperCase()
       if (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D') {
         event.preventDefault()
-        onSelect(upper as OptionLabel)
+        if (event.shiftKey) {
+          onToggleEliminate?.(upper as OptionLabel)
+        } else {
+          onSelect(upper as OptionLabel)
+        }
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onPrev, onNext, onSelect])
+  }, [onPrev, onNext, onSelect, onToggleEliminate])
 
   const typeInfo = resolveSectionInfo(question.type, level, sectionCode)
   const selectedOptIndex = selected
@@ -185,6 +261,17 @@ export default function QuestionCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {onLocateEvidence && (
+            <Button
+              size="xs"
+              variant="subtle"
+              leftIcon={<CompassIcon size="xs" />}
+              onClick={onLocateEvidence}
+              title="在左侧原文中定位本题证据句"
+            >
+              定位原文
+            </Button>
+          )}
           {allowOptionAid && (
             <>
               <Button
@@ -267,12 +354,26 @@ export default function QuestionCard({
           {question.options.map((option, optIdx) => {
             const isSelected = selected === option.label
             const label = OPTION_LABELS.find((item) => item === option.label)
+            const isEliminated = Boolean(label && eliminatedLabels?.has(label))
+            const highlights = (label ? optionHighlights?.[label] : undefined) ?? []
+            const hasHighlights = highlights.length > 0
+
             const handleChoose = (): void => {
               const selText = window.getSelection()?.toString().trim()
               if ((selText && selText.length > 0) || isRecentWordLookupInteraction()) {
                 return
               }
               if (label) onSelect(label)
+            }
+
+            const handleOptionMouseUp = (): void => {
+              if (!label || !onAddOptionHighlight) return
+              const sel = window.getSelection()
+              if (!sel || sel.isCollapsed) return
+              const selectedText = sel.toString().trim().replace(/\s+/g, ' ')
+              if (selectedText.length >= 2 && selectedText.length <= 48) {
+                setPendingHighlight({ label, text: selectedText })
+              }
             }
 
             return (
@@ -285,6 +386,12 @@ export default function QuestionCard({
                   tabIndex={optIdx === activeOptionIndex ? 0 : -1}
                   aria-checked={isSelected}
                   onClick={handleChoose}
+                  onMouseUp={handleOptionMouseUp}
+                  onContextMenu={(e) => {
+                    if (!label || !onToggleEliminate) return
+                    e.preventDefault()
+                    onToggleEliminate(label)
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                       e.preventDefault()
@@ -307,11 +414,19 @@ export default function QuestionCard({
                       if (label) onSelect(label)
                     }
                   }}
+                  title={
+                    onToggleEliminate
+                      ? isEliminated
+                        ? `右键或按 Shift+${option.label} 还原该选项`
+                        : `右键或按 Shift+${option.label} 划除干扰项`
+                      : undefined
+                  }
                   className={cn(
-                    'flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
+                    'flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-ctl border p-3 text-left transition-[transform,opacity,color,background-color,border-color] duration-[var(--dur-fast)] motion-safe:active:scale-[0.995]',
                     isSelected
                       ? 'border-accent bg-accent-soft text-ink'
-                      : 'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink'
+                      : 'border-line bg-surface-sunken text-ink-2 hover:border-line-strong hover:text-ink',
+                    isEliminated && 'opacity-45'
                   )}
                 >
                   <span
@@ -319,24 +434,88 @@ export default function QuestionCard({
                       'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm border font-mono text-caption font-semibold transition-colors',
                       isSelected
                         ? 'border-accent bg-accent text-accent-ink'
-                        : 'border-line-strong bg-surface text-ink-2'
+                        : 'border-line-strong bg-surface text-ink-2',
+                      isEliminated && 'line-through'
                     )}
                   >
                     {option.label}
                   </span>
-                  <LookupableText
-                    text={option.content}
-                    questionId={question.id}
-                    disabled={!allowOptionAid}
-                    clickLookup={clickWordLookup}
-                    highlightFocus={highlightOptionFocus}
-                    focusWords={questionFocus?.focusByLabel[option.label]}
-                    sharedWords={questionFocus?.sharedTokens}
-                    className={cn(
-                      'max-w-[68ch] flex-1 text-reading leading-[1.68]',
-                      isSelected ? 'font-medium text-ink' : 'text-ink-2'
+                  <div className="min-w-0 flex-1">
+                    {!allowOptionAid && hasHighlights ? (
+                      <span
+                        lang="en"
+                        className={cn(
+                          'selectable block max-w-[68ch] text-reading leading-[1.68]',
+                          isSelected ? 'font-medium text-ink' : 'text-ink-2',
+                          isEliminated && 'line-through'
+                        )}
+                      >
+                        {renderHighlightedOptionText(option.content, highlights)}
+                      </span>
+                    ) : (
+                      <LookupableText
+                        text={option.content}
+                        questionId={question.id}
+                        disabled={!allowOptionAid}
+                        clickLookup={clickWordLookup}
+                        highlightFocus={highlightOptionFocus}
+                        focusWords={questionFocus?.focusByLabel[option.label]}
+                        sharedWords={questionFocus?.sharedTokens}
+                        className={cn(
+                          'block max-w-[68ch] text-reading leading-[1.68]',
+                          isSelected ? 'font-medium text-ink' : 'text-ink-2',
+                          isEliminated && 'line-through'
+                        )}
+                      />
                     )}
-                  />
+
+                    {(hasHighlights ||
+                      (pendingHighlight && pendingHighlight.label === label && onAddOptionHighlight)) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {highlights.map((phrase) => (
+                          <span
+                            key={phrase}
+                            className="inline-flex items-center gap-1 rounded-xs border border-warn/40 bg-warn-soft px-1.5 py-0.5 font-mono text-micro text-ink"
+                          >
+                            <span>{phrase}</span>
+                            {onRemoveOptionHighlight && label && (
+                              <button
+                                type="button"
+                                aria-label={`移除高亮「${phrase}」`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  markWordLookupInteraction()
+                                  onRemoveOptionHighlight(label, phrase)
+                                }}
+                                className="text-ink-3 hover:text-ink"
+                              >
+                                <CloseIcon size={10} />
+                              </button>
+                            )}
+                          </span>
+                        ))}
+
+                        {pendingHighlight &&
+                          pendingHighlight.label === label &&
+                          onAddOptionHighlight &&
+                          label && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                markWordLookupInteraction()
+                                onAddOptionHighlight(label, pendingHighlight.text)
+                                setPendingHighlight(null)
+                                window.getSelection()?.removeAllRanges()
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xs border border-accent/45 bg-accent-soft px-2 py-0.5 text-micro font-medium text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+                            >
+                              高亮「{pendingHighlight.text}」
+                            </button>
+                          )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </li>
             )

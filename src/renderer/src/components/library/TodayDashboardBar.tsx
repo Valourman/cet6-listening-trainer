@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { diffCalendarDays, formatLocalDate } from '@shared/date'
-import type { DrillComposeResult, DrillFilter, StatsOverview } from '@shared/types/domain'
+import type {
+  DrillComposeResult,
+  DrillFilter,
+  ExamLevel,
+  SectionCode,
+  StatsOverview
+} from '@shared/types/domain'
+import type { SectionDrillMode } from '@shared/types/section-drill'
 import type { WrongBookSummary } from '@shared/types/wrongbook'
 import { cn } from '../../lib/cn'
 import { call } from '../../lib/ipc'
@@ -14,6 +21,11 @@ interface TodayDashboardBarProps {
   onNavigateTab: (tab: 'vocab' | 'wrongbook' | 'topic') => void
   onOpenGoalSettings: () => void
   onStartSmartDrill: (result: DrillComposeResult) => void
+  onOpenSectionDrill?: (target: {
+    level?: ExamLevel
+    section?: SectionCode
+    mode?: SectionDrillMode
+  }) => void
 }
 
 const SECTION_NAME: Record<string, string> = {
@@ -29,7 +41,8 @@ export function TodayDashboardBar({
   hasPapers = true,
   onNavigateTab,
   onOpenGoalSettings,
-  onStartSmartDrill
+  onStartSmartDrill,
+  onOpenSectionDrill
 }: TodayDashboardBarProps): React.JSX.Element {
   const { examTargetDate, dailyGoalMinutes } = useSettingsStore(
     useShallow((s) => ({
@@ -252,19 +265,39 @@ export function TodayDashboardBar({
         )}
       </div>
 
-      {/* 智能推题 */}
-      <Button
-        size="sm"
-        variant="outline"
-        loading={drilling}
-        disabled={!hasPapers || drilling}
-        title={!hasPapers ? '题库为空，请先导入真题素材' : undefined}
-        onClick={() => void handleSmartDrill()}
-      >
-        {weakSpot
-          ? `薄弱突破：${SECTION_NAME[weakSpot.code] ?? weakSpot.code} (${Math.round(weakSpot.accuracy * 100)}%) · 10 题`
-          : '智能推题 · 10 题速练'}
-      </Button>
+      {/* 薄弱专项深链与智能推题 */}
+      <div className="flex flex-wrap items-center gap-2">
+        {weakSpot ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!hasPapers}
+            title={!hasPapers ? '题库为空，请先导入真题素材' : '前往听力专项中心针对性强化薄弱项'}
+            onClick={() => {
+              const target = { section: weakSpot.code, mode: 'intensive' as const }
+              if (onOpenSectionDrill) {
+                onOpenSectionDrill(target)
+              } else {
+                window.dispatchEvent(new CustomEvent('cet6:open-section-drill', { detail: target }))
+              }
+            }}
+          >
+            薄弱突破：{SECTION_NAME[weakSpot.code] ?? weakSpot.code} (
+            {Math.round(weakSpot.accuracy * 100)}%) · 专项精听
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            loading={drilling}
+            disabled={!hasPapers || drilling}
+            title={!hasPapers ? '题库为空，请先导入真题素材' : undefined}
+            onClick={() => void handleSmartDrill()}
+          >
+            智能推题 · 10 题速练
+          </Button>
+        )}
+      </div>
     </Surface>
   )
 }

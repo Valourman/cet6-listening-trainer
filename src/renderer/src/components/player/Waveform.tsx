@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import WaveSurfer from 'wavesurfer.js'
 import RegionsPlugin from 'wavesurfer.js/plugins/regions'
 import type { PeaksPayload, TranscriptLine } from '@shared/types/domain'
@@ -13,6 +13,22 @@ const LOOP_REGION_ID = 'ab-loop'
 const ACTIVE_SENTENCE_REGION_ID = 'active-sentence'
 /** 状态回写节流：10Hz 足够进度条和歌词高亮，再高就是白烧 CPU */
 const TICK_INTERVAL_MS = 100
+const WAVEFORM_HEIGHT = 76
+const BAR_WIDTH = 3
+const BAR_GAP = 2
+const BAR_RADIUS = 1.5
+
+export interface WaveformMarker {
+  id: string
+  timeMs: number
+  label: string
+  kind: 'question' | 'bookmark'
+}
+
+export interface WaveformClipWindow {
+  startMs: number
+  endMs: number
+}
 
 interface WaveformPalette {
   waveColor: string
@@ -78,9 +94,91 @@ function pickPeakSeries(raw: unknown): number[] | null {
   return null
 }
 
+/** 按 clipWindow 比例截取整卷峰值子数组，保证 3 分钟单元撑满 100% 宽度 */
+function slicePeaksForWindow(
+  peaks: readonly number[] | null,
+  totalDurationMs: number,
+  clipWindow: WaveformClipWindow
+): number[] {
+  const clipSpan = clipWindow.endMs - clipWindow.startMs
+  if (!peaks || peaks.length === 0 || totalDurationMs <= 0 || clipSpan <= 0) {
+    // 兜底柔和包络（绝不白屏）
+    const fallback: number[] = []
+    for (let i = 0; i < 160; i += 1) {
+      const v = 0.25 + 0.35 * Math.abs(Math.sin(i * 0.27 + clipWindow.startMs * 0.0001))
+      fallback.push(v)
+    }
+    return fallback
+  }
+
+  const startRatio = Math.max(0, Math.min(1, clipWindow.startMs / totalDurationMs))
+  const endRatio = Math.max(startRatio, Math.min(1, clipWindow.endMs / totalDurationMs))
+  const startIdx = Math.floor(startRatio * peaks.length)
+  const endIdx = Math.max(startIdx + 1, Math.min(peaks.length, Math.ceil(endRatio * peaks.length)))
+  const sliced = peaks.slice(startIdx, endIdx)
+  return sliced.length > 0 ? sliced : [0.2]
+}
+
+/** 将切片后的峰值数组绘制到 Canvas，像素风格与 WaveSurfer 保持一致 */
+function drawClippedBars(
+  canvas: HTMLCanvasElement,
+  peaks: readonly number[],
+  color: string
+): void {
+  const width = canvas.clientWidth
+  const height = canvas.clientHeight
+  if (width <= 0 || height <= 0) return
+
+  const dpr = window.devicePixelRatio || 1
+  const pixelW = Math.round(width * dpr)
+  const pixelH = Math.round(height * dpr)
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW
+    canvas.height = pixelH
+  }
+
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.save()
+  ctx.scale(dpr, dpr)
+  ctx.clearRect(0, 0, width, height)
+  ctx.fillStyle = color
+
+  const step = BAR_WIDTH + BAR_GAP
+  const barCount = Math.max(1, Math.floor((width + BAR_GAP) / step))
+  const halfH = height / 2
+
+  for (let i = 0; i < barCount; i += 1) {
+    const startF = (i / barCount) * peaks.length
+    const endF = ((i + 1) / barCount) * peaks.length
+    const lo = Math.min(peaks.length - 1, Math.floor(startF))
+    const hi = Math.max(lo + 1, Math.min(peaks.length, Math.ceil(endF)))
+    let maxVal = 0
+    for (let j = lo; j < hi; j += 1) {
+      const absV = Math.abs(peaks[j] ?? 0)
+      if (absV > maxVal) maxVal = absV
+    }
+    const clamped = Math.max(0.04, Math.min(1, maxVal))
+    const barH = Math.max(3, clamped * (height - 6))
+    const x = i * step
+    const y = halfH - barH / 2
+
+    ctx.beginPath()
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, BAR_WIDTH, barH, BAR_RADIUS)
+    } else {
+      ctx.rect(x, y, BAR_WIDTH, barH)
+    }
+    ctx.fill()
+  }
+
+  ctx.restore()
+}
+
 type Phase = 'loading' | 'ready' | 'error'
 
-interface WaveformProps {
+export interface WaveformProps {
   /** cet6-audio:// 协议地址 */
   url: string
   /** audio_assets.peaks 原文，结构不确定，交给 pickPeakSeries 判断 */
@@ -95,6 +193,12 @@ interface WaveformProps {
   sentences?: readonly TranscriptLine[]
   /** 是否在波形上显示当前句高亮区段（模考传 false，练习态传 true） */
   showActiveSentence?: boolean
+  /** 专项单元切片视口：传入时按比例切片 peaks 撑满 100% 宽度，点击与高亮均相对换算 */
+  clipWindow?: WaveformClipWindow | null
+  /** 波形上的考点/书签标记旗标 */
+  markers?: WaveformMarker[]
+  /** 点击波形标记时的回调 */
+  onMarkerClick?: (marker: WaveformMarker) => void
   onError: (message: string) => void
   onFinish?: () => void
   onReady?: () => void
@@ -108,29 +212,48 @@ export default function Waveform({
   disabled = false,
   sentences,
   showActiveSentence = false,
+  clipWindow = null,
+  markers,
+  onMarkerClick,
   onError,
   onFinish,
   onReady
 }: WaveformProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const clipViewportRef = useRef<HTMLDivElement | null>(null)
+  const unplayedCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const playedCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const progressClipRef = useRef<HTMLDivElement | null>(null)
+  const cursorLineRef = useRef<HTMLDivElement | null>(null)
+
   const wsRef = useRef<WaveSurfer | null>(null)
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null)
   const paletteRef = useRef<WaveformPalette | null>(null)
+
   const onFinishRef = useRef(onFinish)
   const onReadyRef = useRef(onReady)
   const onErrorRef = useRef(onError)
   const initialPeaksRef = useRef(peaks)
   const initialKnownDurationMsRef = useRef(knownDurationMs)
   const initialInteractRef = useRef(interact)
+  const clipWindowRef = useRef<WaveformClipWindow | null>(clipWindow)
   onFinishRef.current = onFinish
   onReadyRef.current = onReady
   onErrorRef.current = onError
   initialPeaksRef.current = peaks
   initialKnownDurationMsRef.current = knownDurationMs
   initialInteractRef.current = interact
+  clipWindowRef.current = clipWindow
+
+  const isClipped = Boolean(clipWindow && clipWindow.endMs > clipWindow.startMs)
+  const isClippedRef = useRef(isClipped)
+  isClippedRef.current = isClipped
 
   const [phase, setPhase] = useState<Phase>('loading')
   const [percent, setPercent] = useState(0)
+  const [decodedPeaks, setDecodedPeaks] = useState<number[] | null>(null)
+  const [resolvedDurationMs, setResolvedDurationMs] = useState<number>(knownDurationMs)
+  const [paletteVersion, setPaletteVersion] = useState(0)
 
   const sortedSentences = useMemo<TranscriptLine[]>(() => {
     if (!sentences || sentences.length === 0) return []
@@ -153,6 +276,36 @@ export default function Waveform({
       : null
   )
 
+  const rawPeakSeries = useMemo(() => pickPeakSeries(peaks) ?? decodedPeaks, [peaks, decodedPeaks])
+
+  const totalDurationMs = resolvedDurationMs > 0 ? resolvedDurationMs : knownDurationMs
+
+  const clippedPeaks = useMemo(() => {
+    if (!clipWindow || clipWindow.endMs <= clipWindow.startMs) return null
+    return slicePeaksForWindow(rawPeakSeries, totalDurationMs, clipWindow)
+  }, [rawPeakSeries, totalDurationMs, clipWindow])
+
+  /** 零重渲染直接更新切片视口的进度遮罩与游标位置 */
+  const syncClipProgressDom = useCallback((absMs: number): void => {
+    const cw = clipWindowRef.current
+    if (!cw || cw.endMs <= cw.startMs) return
+    const span = cw.endMs - cw.startMs
+    const ratio = Math.max(0, Math.min(1, (absMs - cw.startMs) / span))
+    const pct = `${(ratio * 100).toFixed(3)}%`
+    if (progressClipRef.current) {
+      progressClipRef.current.style.clipPath = `inset(0 ${(100 - ratio * 100).toFixed(3)}% 0 0)`
+    }
+    if (cursorLineRef.current) {
+      cursorLineRef.current.style.left = pct
+    }
+  }, [])
+
+  // 切片区间变化时立即按当前播放位置对齐游标
+  useEffect(() => {
+    if (!isClipped) return
+    syncClipProgressDom(usePlayerStore.getState().currentTimeMs)
+  }, [isClipped, clipWindow?.startMs, clipWindow?.endMs, syncClipProgressDom])
+
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
@@ -161,6 +314,8 @@ export default function Waveform({
 
     setPhase('loading')
     setPercent(0)
+    setDecodedPeaks(null)
+    setResolvedDurationMs(initialKnownDurationMsRef.current)
 
     const initialPalette = readWaveformPalette(container)
     paletteRef.current = initialPalette
@@ -168,27 +323,37 @@ export default function Waveform({
     const peakSeries = pickPeakSeries(initialPeaksRef.current)
     const initialKnownDurationMs = initialKnownDurationMsRef.current
     const initialInteract = initialInteractRef.current
+    const useClipViewport = isClippedRef.current
     const regions = RegionsPlugin.create()
     regionsRef.current = regions
+
+    // 当使用切片视口且已有缓存 peaks 时，给隐藏 ws 轻量占位峰值，避免重复绘制整卷 canvas
+    const wsPeaks = useClipViewport
+      ? peakSeries && initialKnownDurationMs > 0
+        ? [[0, 0]]
+        : undefined
+      : peakSeries
+        ? [peakSeries]
+        : undefined
 
     const ws = WaveSurfer.create({
       container,
       url,
-      height: 76,
+      height: WAVEFORM_HEIGHT,
       waveColor: initialPalette.waveColor,
       progressColor: initialPalette.progressColor,
       cursorColor: initialPalette.cursorColor,
       cursorWidth: 2,
       // 5px 一节：800 个峰值塞进 640px 会糊成实心条码，拉开才有包络感
-      barWidth: 3,
-      barGap: 2,
-      barRadius: 1.5,
+      barWidth: BAR_WIDTH,
+      barGap: BAR_GAP,
+      barRadius: BAR_RADIUS,
       // 关掉自动归一化，安静段就该看起来安静
       normalize: false,
-      interact: initialInteract,
+      interact: useClipViewport ? false : initialInteract,
       // 有缓存就先把图渲出来，省掉整段解码的等待
-      ...(peakSeries ? { peaks: [peakSeries] } : {}),
-      ...(peakSeries && initialKnownDurationMs > 0
+      ...(wsPeaks ? { peaks: wsPeaks } : {}),
+      ...(wsPeaks && initialKnownDurationMs > 0
         ? { duration: initialKnownDurationMs / 1000 }
         : {}),
       plugins: [regions]
@@ -206,8 +371,23 @@ export default function Waveform({
       if (destroyed) return
       setPhase('ready')
       setPercent(100)
-      usePlayerStore.getState().setDurationMs(duration * 1000)
+      const durMs = duration * 1000
+      if (durMs > 0) {
+        setResolvedDurationMs(durMs)
+        usePlayerStore.getState().setDurationMs(durMs)
+      }
+      if (isClippedRef.current && !pickPeakSeries(initialPeaksRef.current)) {
+        try {
+          const exported = ws.exportPeaks({ channels: 1, maxLength: 1600 })
+          if (exported?.[0]?.length) {
+            setDecodedPeaks(exported[0])
+          }
+        } catch {
+          // MediaElement 未解码时静默使用兜底包络
+        }
+      }
       playerEngine.setRate(usePlayerStore.getState().rate)
+      syncClipProgressDom(usePlayerStore.getState().currentTimeMs)
       onReadyRef.current?.()
     })
 
@@ -235,25 +415,63 @@ export default function Waveform({
     })
 
     let lastTick = 0
+    let pendingClipLoopSeek = false
+    let clipLoopReentering = false
+
+    const checkClipLoopBoundary = (ms: number): void => {
+      if (!isClippedRef.current || clipLoopReentering || pendingClipLoopSeek) return
+      const state = usePlayerStore.getState()
+      if (!state.playing) return
+      const loop = state.loopRegion
+      if (!loop) return
+      if (ms >= loop.endMs - 30) {
+        pendingClipLoopSeek = true
+        queueMicrotask(() => {
+          pendingClipLoopSeek = false
+          if (destroyed || wsRef.current !== ws) return
+          const currentState = usePlayerStore.getState()
+          if (!currentState.playing) return
+          const currentLoop = currentState.loopRegion
+          if (!currentLoop) return
+          clipLoopReentering = true
+          try {
+            ws.setTime(currentLoop.startMs / 1000)
+            syncClipProgressDom(currentLoop.startMs)
+          } finally {
+            clipLoopReentering = false
+          }
+        })
+      }
+    }
+
     const syncTime = (seconds: number): void => {
       if (destroyed) return
+      const ms = seconds * 1000
+      if (isClippedRef.current) {
+        syncClipProgressDom(ms)
+        checkClipLoopBoundary(ms)
+      }
       const now = performance.now()
       if (now - lastTick < TICK_INTERVAL_MS) return
       lastTick = now
-      usePlayerStore.getState().setCurrentTimeMs(seconds * 1000)
+      usePlayerStore.getState().setCurrentTimeMs(ms)
     }
     const offTime = ws.on('timeupdate', syncTime)
     const offSeek = ws.on('seeking', (seconds) => {
       if (destroyed) return
       lastTick = 0
-      usePlayerStore.getState().setCurrentTimeMs(seconds * 1000)
+      const ms = seconds * 1000
+      if (isClippedRef.current) {
+        syncClipProgressDom(ms)
+      }
+      usePlayerStore.getState().setCurrentTimeMs(ms)
     })
 
     let pendingLoopSeek = false
     let loopReentering = false
 
     const offRegionOut = regions.on('region-out', (region) => {
-      if (destroyed || loopReentering || region.id !== LOOP_REGION_ID) return
+      if (destroyed || isClippedRef.current || loopReentering || region.id !== LOOP_REGION_ID) return
       if (!regions.getRegions().includes(region)) return
       const loop = usePlayerStore.getState().loopRegion
       if (!loop) return
@@ -288,7 +506,7 @@ export default function Waveform({
     })
 
     const offRegionUpdated = regions.on('region-updated', (region) => {
-      if (destroyed || region.id !== LOOP_REGION_ID) return
+      if (destroyed || isClippedRef.current || region.id !== LOOP_REGION_ID) return
       const minSec = MIN_LOOP_MS / 1000
       let startMs = Math.round(region.start * 1000)
       let endMs = Math.round(region.end * 1000)
@@ -333,15 +551,15 @@ export default function Waveform({
       ws.destroy()
       usePlayerStore.getState().setPlaying(false)
     }
-  }, [url])
+  }, [url, syncClipProgressDom])
 
-  // 监听主题或 Studio 暗场变更，实时通过 ws.setOptions / region.setOptions 刷新画布，零音频中断、零重渲染
+  // 监听主题或 Studio 暗场变更，实时通过 ws.setOptions / canvas 重绘刷新画布，零音频中断
   useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
+    const scopeEl = clipViewportRef.current ?? containerRef.current
+    if (!scopeEl) return
 
     const syncThemePalette = (): void => {
-      const next = readWaveformPalette(container)
+      const next = readWaveformPalette(scopeEl)
       const prev = paletteRef.current
       if (
         prev &&
@@ -355,6 +573,7 @@ export default function Waveform({
         return
       }
       paletteRef.current = next
+      setPaletteVersion((v) => v + 1)
       wsRef.current?.setOptions({
         waveColor: next.waveColor,
         progressColor: next.progressColor,
@@ -370,16 +589,41 @@ export default function Waveform({
       })
     }
 
-    return observeThemeScope(container, syncThemePalette)
-  }, [])
+    return observeThemeScope(scopeEl, syncThemePalette)
+  }, [isClipped])
 
-  // 动态同步 interact 状态
+  // 绘制切片模式 Canvas（响应 peaks / 主题 / 容器宽度变化）
   useEffect(() => {
+    if (!isClipped || !clippedPeaks) return
+    const viewport = clipViewportRef.current
+    const unplayedCanvas = unplayedCanvasRef.current
+    const playedCanvas = playedCanvasRef.current
+    if (!viewport || !unplayedCanvas || !playedCanvas) return
+
+    const renderBoth = (): void => {
+      const palette = paletteRef.current ?? readWaveformPalette(viewport)
+      paletteRef.current = palette
+      drawClippedBars(unplayedCanvas, clippedPeaks, palette.waveColor)
+      drawClippedBars(playedCanvas, clippedPeaks, palette.progressColor)
+    }
+
+    renderBoth()
+
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => renderBoth())
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [isClipped, clippedPeaks, paletteVersion])
+
+  // 动态同步 interact 状态（仅非切片模式由 WaveSurfer 原生处理）
+  useEffect(() => {
+    if (isClipped) return
     wsRef.current?.setOptions({ interact })
-  }, [interact])
+  }, [interact, isClipped])
 
-  // A-B 区间与波形上的 region 双向同步
+  // A-B 区间与波形上的 region 双向同步（仅非切片模式走 WaveSurfer RegionsPlugin）
   useEffect(() => {
+    if (isClipped) return
     const regions = regionsRef.current
     if (!regions || phase !== 'ready') return
 
@@ -406,10 +650,11 @@ export default function Waveform({
         : resolveCssToken('--color-wave-active', null, 0.16))
 
     regions.addRegion(regionParams(loopRegion.startMs, loopRegion.endMs, regionColor))
-  }, [loopRegion, phase])
+  }, [loopRegion, phase, isClipped])
 
-  // 当前句高亮区段同步（只读 Region，随句 id 与主题实时更新）
+  // 当前句高亮区段同步（非切片模式走 RegionsPlugin）
   useEffect(() => {
+    if (isClipped) return
     const regions = regionsRef.current
     if (!regions || phase !== 'ready') return
 
@@ -451,16 +696,140 @@ export default function Waveform({
       resize: false
     })
     styleActiveSentenceRegion(added, lineColor)
-  }, [activeSentenceId, showActiveSentence, phase, sentenceMap])
+  }, [activeSentenceId, showActiveSentence, phase, sentenceMap, isClipped])
 
   const activeLine = activeSentenceId !== null ? sentenceMap.get(activeSentenceId) ?? null : null
+
+  // 切片视口下的相对坐标换算工具
+  const windowStartMs = isClipped && clipWindow ? clipWindow.startMs : 0
+  const windowSpanMs =
+    isClipped && clipWindow ? Math.max(1, clipWindow.endMs - clipWindow.startMs) : Math.max(1, totalDurationMs)
+
+  const toWindowPct = useCallback(
+    (absMs: number): number => {
+      const ratio = (absMs - windowStartMs) / windowSpanMs
+      return Math.max(0, Math.min(1, ratio)) * 100
+    },
+    [windowStartMs, windowSpanMs]
+  )
+
+  const handleClipPointerDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+    if (!interact || disabled || !isClipped || !clipWindow) return
+    if (e.button !== 0) return
+    const viewport = clipViewportRef.current
+    if (!viewport) return
+
+    const seekByClientX = (clientX: number): void => {
+      const rect = viewport.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
+      const absMs = Math.round(clipWindow.startMs + ratio * (clipWindow.endMs - clipWindow.startMs))
+      syncClipProgressDom(absMs)
+      usePlayerStore.getState().seek(absMs)
+    }
+
+    seekByClientX(e.clientX)
+    const onMove = (ev: PointerEvent): void => seekByClientX(ev.clientX)
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  /** 切片视口 A-B 拖拽 / 调整边界手柄 */
+  const startLoopDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    kind: 'move' | 'start' | 'end'
+  ): void => {
+    if (!interact || disabled || !isClipped || !clipWindow || !loopRegion) return
+    e.stopPropagation()
+    e.preventDefault()
+
+    const viewport = clipViewportRef.current
+    if (!viewport) return
+    const rect = viewport.getBoundingClientRect()
+    if (rect.width <= 0) return
+
+    const originX = e.clientX
+    const initStart = loopRegion.startMs
+    const initEnd = loopRegion.endMs
+    const spanMs = clipWindow.endMs - clipWindow.startMs
+
+    const onMove = (ev: PointerEvent): void => {
+      const deltaMs = Math.round(((ev.clientX - originX) / rect.width) * spanMs)
+      let nextStart = initStart
+      let nextEnd = initEnd
+
+      if (kind === 'move') {
+        const len = Math.min(initEnd - initStart, spanMs)
+        nextStart = Math.max(
+          clipWindow.startMs,
+          Math.min(clipWindow.endMs - len, initStart + deltaMs)
+        )
+        nextEnd = Math.min(clipWindow.endMs, nextStart + len)
+      } else if (kind === 'start') {
+        nextStart = Math.max(clipWindow.startMs, Math.min(initEnd - MIN_LOOP_MS, initStart + deltaMs))
+      } else {
+        nextEnd = Math.min(clipWindow.endMs, Math.max(initStart + MIN_LOOP_MS, initEnd + deltaMs))
+      }
+
+      usePlayerStore.getState().setLoop(nextStart, nextEnd)
+    }
+
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const visibleMarkers = useMemo(() => {
+    if (!markers || markers.length === 0) return []
+    const windowEndMs = windowStartMs + windowSpanMs
+    return markers
+      .filter((m) => m.timeMs >= windowStartMs - 500 && m.timeMs <= windowEndMs + 500)
+      .map((m) => ({
+        marker: m,
+        leftPct: toWindowPct(m.timeMs)
+      }))
+  }, [markers, windowStartMs, windowSpanMs, toWindowPct])
+
+  const clippedLoopStyle = useMemo(() => {
+    if (!isClipped || !clipWindow || !loopRegion) return null
+    if (loopRegion.endMs <= clipWindow.startMs || loopRegion.startMs >= clipWindow.endMs) {
+      return null
+    }
+    const left = toWindowPct(loopRegion.startMs)
+    const right = toWindowPct(loopRegion.endMs)
+    if (right <= left) return null
+    return { leftPct: left, widthPct: right - left }
+  }, [isClipped, clipWindow, loopRegion, toWindowPct])
+
+  const clippedActiveSentenceStyle = useMemo(() => {
+    if (!isClipped || !clipWindow || !showActiveSentence || !activeLine) return null
+    if (activeLine.endMs <= activeLine.startMs) return null
+    if (activeLine.endMs <= clipWindow.startMs || activeLine.startMs >= clipWindow.endMs) {
+      return null
+    }
+    const left = toWindowPct(activeLine.startMs)
+    const right = toWindowPct(activeLine.endMs)
+    if (right <= left) return null
+    return { leftPct: left, widthPct: right - left }
+  }, [isClipped, clipWindow, showActiveSentence, activeLine, toWindowPct])
+
   const metaStatus = !interact
     ? 'MOCK STREAM · LOCKED'
     : activeLine
       ? `SENTENCE #${activeLine.seq}`
-      : sortedSentences.length > 0
-        ? 'READY · SENTENCE SYNC'
-        : 'AUDIO WAVEFORM'
+      : isClipped
+        ? 'UNIT VIEWPORT · 100%'
+        : sortedSentences.length > 0
+          ? 'READY · SENTENCE SYNC'
+          : 'AUDIO WAVEFORM'
 
   return (
     <div
@@ -501,17 +870,153 @@ export default function Waveform({
       </div>
 
       <div className="relative rounded-ctl border border-line bg-surface-sunken px-3 py-2">
+        {/* WaveSurfer 容器：切片模式下仅作为无障碍音频引擎承载，避免 27 分钟全卷画布坍缩 */}
         <div
           ref={containerRef}
           className={cn(
-            'min-h-20 w-full overflow-hidden',
+            isClipped
+              ? 'pointer-events-none absolute h-0 w-0 overflow-hidden opacity-0'
+              : 'min-h-20 w-full overflow-hidden',
             phase === 'error' && 'opacity-30',
             !interact && 'cursor-default'
           )}
         />
 
+        {/* 专项切片视口：按 clipWindow 比例截取峰值撑满 100% 宽度 */}
+        {isClipped && (
+          <div
+            ref={clipViewportRef}
+            onPointerDown={handleClipPointerDown}
+            role="slider"
+            aria-label="当前篇章音频进度"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(windowSpanMs / 1000)}
+            className={cn(
+              'relative w-full select-none overflow-hidden',
+              phase === 'error' && 'opacity-30',
+              interact ? 'cursor-pointer' : 'cursor-default'
+            )}
+            style={{ height: WAVEFORM_HEIGHT }}
+          >
+            {/* 未播底层波形 */}
+            <canvas
+              ref={unplayedCanvasRef}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            />
+
+            {/* 已播前景波形（clipPath 零重渲染推进） */}
+            <div
+              ref={progressClipRef}
+              className="pointer-events-none absolute inset-0"
+              style={{ clipPath: 'inset(0 100% 0 0)' }}
+            >
+              <canvas
+                ref={playedCanvasRef}
+                className="h-full w-full"
+              />
+            </div>
+
+            {/* 当前句高亮区段 */}
+            {clippedActiveSentenceStyle && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 border-t-2 border-wave-active bg-wave-active/15"
+                style={{
+                  left: `${clippedActiveSentenceStyle.leftPct}%`,
+                  width: `${clippedActiveSentenceStyle.widthPct}%`
+                }}
+              />
+            )}
+
+            {/* A-B 复读区间（支持拖拽平移与左右边界拉伸） */}
+            {clippedLoopStyle && (
+              <div
+                onPointerDown={(e) => startLoopDrag(e, 'move')}
+                title="拖动平移 A-B 复读区间，拖动边缘调整起止点"
+                className={cn(
+                  'absolute inset-y-0 border-x border-wave-active bg-wave-active/20',
+                  interact ? 'cursor-grab active:cursor-grabbing' : 'pointer-events-none'
+                )}
+                style={{
+                  left: `${clippedLoopStyle.leftPct}%`,
+                  width: `${clippedLoopStyle.widthPct}%`
+                }}
+              >
+                {interact && (
+                  <>
+                    <div
+                      onPointerDown={(e) => startLoopDrag(e, 'start')}
+                      className="absolute inset-y-0 -left-1.5 w-3 cursor-ew-resize"
+                    />
+                    <div
+                      onPointerDown={(e) => startLoopDrag(e, 'end')}
+                      className="absolute inset-y-0 -right-1.5 w-3 cursor-ew-resize"
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* 播放游标线 */}
+            <div
+              ref={cursorLineRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 w-0.5 bg-wave-active"
+              style={{ left: '0%' }}
+            />
+          </div>
+        )}
+
+        {/* 考点与书签标记覆盖层（切片模式与全卷模式统一支持） */}
+        {visibleMarkers.length > 0 && phase === 'ready' && (
+          <div className="pointer-events-none absolute inset-x-3 inset-y-2 z-10 overflow-hidden">
+            {visibleMarkers.map(({ marker, leftPct }) => {
+              const isBookmark = marker.kind === 'bookmark'
+              return (
+                <button
+                  key={marker.id}
+                  type="button"
+                  title={marker.label}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (onMarkerClick) {
+                      onMarkerClick(marker)
+                    } else if (interact && !disabled) {
+                      usePlayerStore.getState().seek(marker.timeMs)
+                    }
+                  }}
+                  style={{ left: `${leftPct}%` }}
+                  className={cn(
+                    'pointer-events-auto absolute top-0 flex -translate-x-1/2 flex-col items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus',
+                    isBookmark ? 'z-20' : 'z-10'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'whitespace-nowrap rounded-xs border px-1 py-0 font-mono text-[10px] leading-[1.3] font-semibold shadow-xs transition-transform hover:scale-105',
+                      isBookmark
+                        ? 'border-warn/50 bg-warn-soft text-warn'
+                        : 'border-accent/45 bg-surface/95 text-accent'
+                    )}
+                  >
+                    {isBookmark ? `★ ${marker.label}` : marker.label}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'h-2.5 w-px',
+                      isBookmark ? 'bg-warn/80' : 'bg-accent/65'
+                    )}
+                  />
+                </button>
+              )
+            })}
+          </div>
+        )}
+
         {phase === 'loading' && (
-          <div className="absolute inset-0 flex flex-col justify-center gap-2 rounded-ctl bg-surface-sunken/95 px-3 py-2">
+          <div className="absolute inset-0 z-20 flex flex-col justify-center gap-2 rounded-ctl bg-surface-sunken/95 px-3 py-2">
             <Skeleton variant="waveform" className="h-14 border-0 bg-transparent px-0 py-0" />
             <div className="flex items-center justify-between gap-3">
               <span className="font-mono text-caption text-ink-3 tnum">

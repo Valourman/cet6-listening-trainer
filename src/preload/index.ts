@@ -28,6 +28,7 @@ import type {
   ReadingSubmitInput,
   StatsRange,
   SubmitAnswer,
+  TitleBarOverlaySyncInput,
   UpdateStatus,
   VocabAddInput,
   VocabLookupAiInput,
@@ -40,6 +41,7 @@ import type {
   DictationSubmitInput,
   DrillFilter,
   DrillSubmitPayload,
+  ExamLevel,
   WtAiCoachInput,
   WtLanImagePayload,
   WtOcrImageInput,
@@ -52,6 +54,11 @@ import type {
   WtReviewFilter,
   WtReviewUpdate
 } from '../shared/types/wrongbook'
+import type {
+  SectionDrillStartInput,
+  SectionDrillSubmitInput,
+  SectionListUnitsFilter
+} from '../shared/types/section-drill'
 
 function typedInvoke<K extends IpcInvokeChannel>(
   channel: K,
@@ -92,7 +99,7 @@ const api = {
     list: (q?: WrongBookQuery) => typedInvoke(IPC.WRONGBOOK_LIST, q ?? {}),
     update: (
       questionId: number,
-      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[] }
+      patch: { mastered?: MasteredLevel; note?: string | null; tags?: string[]; upsert?: boolean }
     ) => typedInvoke(IPC.WRONGBOOK_UPDATE, { questionId, patch }),
     addBatch: (questionIds: number[], defaultTag?: string) =>
       typedInvoke(IPC.WRONGBOOK_ADD_BATCH, { questionIds, defaultTag }),
@@ -175,7 +182,12 @@ const api = {
     compose: (filter: DrillFilter) => typedInvoke(IPC.DRILL_COMPOSE, filter),
     submit: (payload: DrillSubmitPayload) => typedInvoke(IPC.DRILL_SUBMIT, payload),
     history: (limit?: number) => typedInvoke(IPC.DRILL_HISTORY, { limit }),
-    topics: () => typedInvoke(IPC.DRILL_TOPICS)
+    topics: (level?: ExamLevel) => typedInvoke(IPC.DRILL_TOPICS, level ? { level } : undefined),
+    sectionOverview: (level?: ExamLevel) =>
+      typedInvoke(IPC.DRILL_SECTION_OVERVIEW, level ? { level } : undefined),
+    listUnits: (filter: SectionListUnitsFilter) => typedInvoke(IPC.DRILL_LIST_UNITS, filter),
+    startUnits: (input: SectionDrillStartInput) => typedInvoke(IPC.DRILL_START_UNITS, input),
+    submitUnits: (input: SectionDrillSubmitInput) => typedInvoke(IPC.DRILL_SUBMIT_UNITS, input)
   },
 
   settings: {
@@ -320,6 +332,11 @@ const api = {
   ambient: {
     list: () => typedInvoke(IPC.AMBIENT_LIST),
     openFolder: () => typedInvoke(IPC.AMBIENT_OPEN_FOLDER)
+  },
+
+  window: {
+    setTitleBarOverlay: (input: TitleBarOverlaySyncInput) =>
+      typedInvoke(IPC.WINDOW_SET_TITLEBAR_OVERLAY, input)
   }
 }
 

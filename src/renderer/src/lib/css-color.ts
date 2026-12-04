@@ -64,6 +64,34 @@ export function resolveCssToken(
   return resolveCssColor(`var(${normalized})`, scopeEl, alphaOverride)
 }
 
+function toHexByte(channel: number): string {
+  return Math.max(0, Math.min(255, Math.round(channel)))
+    .toString(16)
+    .padStart(2, '0')
+}
+
+/**
+ * 在指定作用域下将任意 CSS 颜色表达式（含 `oklch(...)` / `var(...)`）转为严格 6 位不透明 `#rrggbb`。
+ * 适用于 Electron `setTitleBarOverlay` / `setBackgroundColor` 等仅接受不透明 HEX 的原生接口。
+ */
+export function resolveCssColorHex(cssExpr: string, scopeEl?: Element | null): string | null {
+  const resolved = resolveCssColor(cssExpr, scopeEl, 1).trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(resolved)) {
+    return resolved.toLowerCase()
+  }
+  const rgbMatch = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/.exec(
+    resolved
+  )
+  if (!rgbMatch) return null
+  return `#${toHexByte(Number(rgbMatch[1]))}${toHexByte(Number(rgbMatch[2]))}${toHexByte(Number(rgbMatch[3]))}`
+}
+
+/** 读取自定义 CSS token 并转为严格 6 位不透明 `#rrggbb`。 */
+export function resolveCssTokenHex(tokenName: string, scopeEl?: Element | null): string | null {
+  const normalized = tokenName.startsWith('--') ? tokenName : `--${tokenName}`
+  return resolveCssColorHex(`var(${normalized})`, scopeEl)
+}
+
 /**
  * 监听当前元素所属的主题作用域变化（同时观察 `document.documentElement` 与所有祖先 `[data-theme]` / `[data-surface]`）。
  * `data-theme-rev` 用于同明暗基调下切换预设或实时微调自定义调色板时通知 Canvas 库重采样。

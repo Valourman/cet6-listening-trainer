@@ -80,11 +80,15 @@ export const IPC = {
   DICTATION_SUBMIT: 'dictation:submit',
   DICTATION_STATS: 'dictation:stats',
 
-  // ---- 自适应组卷 ----
+  // ---- 自适应组卷与 Section 专项 ----
   DRILL_COMPOSE: 'drill:compose',
   DRILL_SUBMIT: 'drill:submit',
   DRILL_HISTORY: 'drill:history',
   DRILL_TOPICS: 'drill:topics',
+  DRILL_SECTION_OVERVIEW: 'drill:section-overview',
+  DRILL_LIST_UNITS: 'drill:list-units',
+  DRILL_START_UNITS: 'drill:start-units',
+  DRILL_SUBMIT_UNITS: 'drill:submit-units',
 
   // ---- 设置 ----
   SETTINGS_GET: 'settings:get',
@@ -137,7 +141,10 @@ export const IPC = {
 
   // ---- 白噪音与环境声场 ----
   AMBIENT_LIST: 'ambient:list',
-  AMBIENT_OPEN_FOLDER: 'ambient:open-folder'
+  AMBIENT_OPEN_FOLDER: 'ambient:open-folder',
+
+  // ---- 窗口外观与标题栏覆盖层 ----
+  WINDOW_SET_TITLEBAR_OVERLAY: 'window:set-titlebar-overlay'
 } as const
 
 /**

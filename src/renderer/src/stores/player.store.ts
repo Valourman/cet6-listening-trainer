@@ -18,7 +18,7 @@ export interface LoopRegion {
 /** A-B 区间的最短长度，太短的循环听不出内容 */
 export const MIN_LOOP_MS = 500
 
-export const PLAYBACK_RATES = [0.8, 1.0, 1.2, 1.5] as const
+export const PLAYBACK_RATES = [0.8, 0.9, 1.0, 1.2, 1.5] as const
 
 export interface PlayerState {
   playing: boolean

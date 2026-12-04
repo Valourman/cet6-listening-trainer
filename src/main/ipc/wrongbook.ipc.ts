@@ -16,6 +16,7 @@ const mastered = z.union([z.literal(0), z.literal(1), z.literal(2)])
 
 const listInput = z
   .object({
+    level: z.enum(['CET4', 'CET6']).optional(),
     mastered: mastered.optional(),
     tag: z.string().max(32).optional(),
     section: z.enum(['A', 'B', 'C']).optional(),
@@ -29,10 +30,14 @@ const patchInput = z
   .object({
     mastered: mastered.optional(),
     note: z.string().max(2000).nullable().optional(),
-    tags: z.array(z.string().max(20)).max(10).optional()
+    tags: z.array(z.string().max(20)).max(10).optional(),
+    upsert: z.boolean().optional()
   })
   .strict()
-  .refine((p) => Object.keys(p).length > 0, { message: 'patch 至少需要一个字段' })
+  .refine(
+    (p) => p.mastered !== undefined || p.note !== undefined || p.tags !== undefined,
+    { message: 'patch 至少需要 mastered / note / tags 中的一个字段' }
+  )
 
 const updateInput = z
   .object({

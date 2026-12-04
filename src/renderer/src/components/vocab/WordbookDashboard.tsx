@@ -373,7 +373,7 @@ export default function WordbookDashboard({
         <SectionLabel
           index="01"
           ruled
-          aside={<span>内置 {builtinBooks.length} 本 · 按近 10 年真题考频排序</span>}
+          aside={<span>内置 {builtinBooks.length} 本 · 按近 10 年听读真题考频排序</span>}
         >
           考纲与高频词书
         </SectionLabel>

@@ -10,6 +10,7 @@ import type {
   DrillHistoryItem,
   DrillItem,
   DrillSubmitResult,
+  ExamLevel,
   OptionItem,
   TopicStat
 } from '../../../shared/types/domain'
@@ -25,7 +26,7 @@ export interface DrillRepository {
   compose(filter: DrillFilter): DrillComposeResult
   submit(sessionId: string, answers: DrillAnswerInput[]): DrillSubmitResult
   listHistory(limit?: number): DrillHistoryItem[]
-  topicStats(): TopicStat[]
+  topicStats(level?: ExamLevel): TopicStat[]
 }
 
 interface BaseQuestionRow {
@@ -113,9 +114,11 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
             COUNT(DISTINCT CASE WHEN aa.id IS NOT NULL THEN q.id END) AS practiced,
             AVG(aa.is_correct) AS accuracy
        FROM questions q
+       JOIN papers p ON p.id = q.paper_id
        LEFT JOIN attempt_answers aa
          ON aa.question_id = q.id AND aa.is_correct IS NOT NULL
       WHERE q.topic IS NOT NULL
+        AND (? IS NULL OR p.level = ?)
       GROUP BY q.topic
       ORDER BY total DESC`
   )
@@ -166,7 +169,9 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
     const sessionId = generateSessionId()
     const now = new Date().toISOString()
 
-    // 从数据库中提取所有候选错题（音频 URL 由上层服务通过 paperRepo.getAudioSourceMap 统一装配，避免冗余子查询或 JOIN 膨胀）
+    // 从数据库中提取候选错题（支持按 level 隔离四六级；音频 URL 由上层服务通过 paperRepo.getAudioSourceMap 统一装配）
+    const levelClause = filter.level ? 'WHERE p.level = ?' : ''
+    const levelParams = filter.level ? [filter.level] : []
     const candidateRows = db
       .prepare(
         `SELECT w.question_id, q.paper_id, q.section, q.q_no, q.type, q.stem,
@@ -176,9 +181,10 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
            FROM wrong_book w
            JOIN questions q ON q.id = w.question_id
            JOIN papers p ON p.id = q.paper_id
+          ${levelClause}
           ORDER BY w.last_wrong_at DESC`
       )
-      .all() as CandidateRow[]
+      .all(...levelParams) as CandidateRow[]
 
     if (candidateRows.length === 0) {
       return { sessionId, items: [] }
@@ -220,6 +226,10 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
     const whereParts: string[] = ['q.topic IS NOT NULL']
     const params: unknown[] = []
 
+    if (filter.level) {
+      whereParts.push('p.level = ?')
+      params.push(filter.level)
+    }
     if (filter.topic) {
       whereParts.push('q.topic = ?')
       params.push(filter.topic)
@@ -399,8 +409,9 @@ export function createDrillRepository(db: Database.Database): DrillRepository {
       }))
     },
 
-    topicStats(): TopicStat[] {
-      const rows = topicStatsStmt.all() as {
+    topicStats(level?: ExamLevel): TopicStat[] {
+      const levelParam = level ?? null
+      const rows = topicStatsStmt.all(levelParam, levelParam) as {
         topic: string
         total: number
         practiced: number
@@ -438,5 +449,5 @@ export const drillRepo: DrillRepository = {
   compose: (filter) => repo().compose(filter),
   submit: (sessionId, answers) => repo().submit(sessionId, answers),
   listHistory: (limit) => repo().listHistory(limit),
-  topicStats: () => repo().topicStats()
+  topicStats: (level) => repo().topicStats(level)
 }

@@ -18,9 +18,13 @@ import {
   setMockExamGuard,
   waitForMockFlushAck
 } from './utils/window-guard'
+import {
+  clearRendererTitleBarSync,
+  getDefaultTitleBarOverlay,
+  getDefaultWindowBackgroundColor,
+  hasRendererTitleBarSync
+} from './utils/titlebar-overlay'
 import { resolveBundledResource } from './utils/paths'
-
-const TITLE_BAR_OVERLAY_HEIGHT = 47
 
 const PROD_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: cet6-audio:; connect-src 'self' cet6-audio:; object-src 'none'; base-uri 'self'"
@@ -32,18 +36,6 @@ const RENDERER_DIR = resolve(join(__dirname, '../renderer'))
 const RENDERER_INDEX_PATH = resolve(join(RENDERER_DIR, 'index.html'))
 
 let mainWindow: BrowserWindow | null = null
-
-function getWindowBackgroundColor(isDark: boolean): string {
-  return isDark ? '#110e0a' : '#f9f6f1'
-}
-
-function getTitleBarOverlay(isDark: boolean): Electron.TitleBarOverlay {
-  return {
-    color: isDark ? '#00000000' : '#ffffff00',
-    symbolColor: '#787672',
-    height: TITLE_BAR_OVERLAY_HEIGHT
-  }
-}
 
 function resolveWindowIcon(): string | undefined {
   const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
@@ -113,9 +105,9 @@ function createWindow(): void {
     minHeight: 680,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: getWindowBackgroundColor(isDark),
+    backgroundColor: getDefaultWindowBackgroundColor(isDark),
     titleBarStyle: 'hidden',
-    ...(process.platform === 'win32' ? { titleBarOverlay: getTitleBarOverlay(isDark) } : {}),
+    ...(process.platform === 'win32' ? { titleBarOverlay: getDefaultTitleBarOverlay(isDark) } : {}),
     title: '声墨四六级',
     ...(icon ? { icon } : {}),
     webPreferences: {
@@ -129,11 +121,11 @@ function createWindow(): void {
   mainWindow = win
 
   const onThemeUpdated = (): void => {
-    if (win.isDestroyed()) return
+    if (win.isDestroyed() || hasRendererTitleBarSync(win)) return
     const dark = nativeTheme.shouldUseDarkColors
-    win.setBackgroundColor(getWindowBackgroundColor(dark))
+    win.setBackgroundColor(getDefaultWindowBackgroundColor(dark))
     if (process.platform === 'win32') {
-      win.setTitleBarOverlay(getTitleBarOverlay(dark))
+      win.setTitleBarOverlay(getDefaultTitleBarOverlay(dark))
     }
   }
 
@@ -188,11 +180,13 @@ function createWindow(): void {
 
   win.webContents.on('render-process-gone', () => {
     setMockExamGuard(false)
+    clearRendererTitleBarSync(win)
   })
 
   win.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) {
       setMockExamGuard(false)
+      clearRendererTitleBarSync(win)
     }
   })
 

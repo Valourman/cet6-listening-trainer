@@ -1,6 +1,8 @@
 /** 主进程 / 渲染进程共享的领域类型。字段命名与数据库列保持一一对应。 */
 import type { TopicCode } from '../topics'
 
+export type ExamLevel = 'CET4' | 'CET6'
+
 export type SectionCode = 'A' | 'B' | 'C'
 
 /** 题型码：news 新闻报道(CET4) / long_conversation 长对话 / passage 听力篇章 / lecture 讲座讲话(CET6) */
@@ -46,11 +48,36 @@ export const QUESTION_TYPE_TITLES: Record<QuestionType, string> = {
   lecture: '讲座讲话'
 }
 
-/** Section 与题型的固定对应关系 */
+/** Section 与题型的固定对应关系（默认兼容 CET6） */
 export const SECTION_QUESTION_TYPE: Record<SectionCode, QuestionType> = {
   A: 'long_conversation',
   B: 'passage',
   C: 'lecture'
+}
+
+/** CET4 各 Section 对应题型 */
+export const CET4_SECTION_QUESTION_TYPE: Record<SectionCode, QuestionType> = {
+  A: 'news',
+  B: 'long_conversation',
+  C: 'passage'
+}
+
+/** CET6 各 Section 对应题型 */
+export const CET6_SECTION_QUESTION_TYPE: Record<SectionCode, QuestionType> = SECTION_QUESTION_TYPE
+
+/** 按考试级别与 Section 取题型 */
+export function getSectionQuestionType(level: ExamLevel, section: SectionCode): QuestionType {
+  return level === 'CET4' ? CET4_SECTION_QUESTION_TYPE[section] : CET6_SECTION_QUESTION_TYPE[section]
+}
+
+/** 按考试级别与 Section 取完整标题（如 "Section A 长对话"） */
+export function getSectionTitle(level: ExamLevel, section: SectionCode): string {
+  return level === 'CET4' ? CET4_SECTION_TITLES[section] : CET6_SECTION_TITLES[section]
+}
+
+/** 按考试级别与 Section 取简短题型名（如 "长对话"） */
+export function getSectionShortTitle(level: ExamLevel, section: SectionCode): string {
+  return QUESTION_TYPE_TITLES[getSectionQuestionType(level, section)]
 }
 
 export interface PaperSummary {
@@ -176,10 +203,36 @@ export interface AttemptResultItem {
 
 // ---- 错题本 ----
 
-/** 错题标签预置项，渲染端与统计聚合共用，不要各写一份 */
-export const WRONGBOOK_PRESET_TAGS = ['词汇', '长难句', '连读弱读', '粗心', '背景知识'] as const
+/** 错题标签预置项（8 项，渲染端与统计聚合共用，不要各写一份） */
+export const WRONGBOOK_PRESET_TAGS = [
+  '词汇卡壳',
+  '连读弱读',
+  '长难句卡顿',
+  '审题漏看',
+  '原词陷阱',
+  '同义替换误判',
+  '主体/态度误判',
+  '记忆/信号漏听'
+] as const
+
+export type WrongBookPresetTag = (typeof WRONGBOOK_PRESET_TAGS)[number]
+
+/** 旧版 5 项错因标签到新版 8 项标签的无损归并映射 */
+export const LEGACY_WRONGBOOK_TAG_ALIAS: Record<string, WrongBookPresetTag> = {
+  词汇: '词汇卡壳',
+  长难句: '长难句卡顿',
+  粗心: '审题漏看',
+  背景知识: '记忆/信号漏听'
+}
+
+/** 归一化错因标签（自动将旧标签归并至新版标签，自定义标签原样保留） */
+export function normalizeWrongBookTag(tag: string): string {
+  const trimmed = tag.trim()
+  return LEGACY_WRONGBOOK_TAG_ALIAS[trimmed] ?? trimmed
+}
 
 export interface WrongBookQuery {
+  level?: ExamLevel
   mastered?: MasteredLevel
   tag?: string
   section?: SectionCode
@@ -1275,6 +1328,7 @@ export interface DictationStats {
 // ---- 自适应组卷（Drill） ----
 
 export interface DrillFilter {
+  level?: ExamLevel
   tags?: string[]
   sections?: SectionCode[]
   types?: QuestionType[]
@@ -1617,4 +1671,17 @@ export interface AmbientTrack {
 export interface AmbientListResult {
   tracks: AmbientTrack[]
   userDir: string
+}
+
+// ---- 窗口外观与标题栏覆盖层 ----
+
+export interface TitleBarOverlaySyncInput {
+  /** 标题栏覆盖层不透明背景色（严格 6 位 #rrggbb，禁止透明色以免 Windows WCO 悬停高亮失效） */
+  color: string
+  /** 窗口控制按钮图标色（严格 6 位 #rrggbb） */
+  symbolColor: string
+  /** 可选同步窗口底层画布背景色（严格 6 位 #rrggbb） */
+  backgroundColor?: string
+  /** 可选覆盖层高度（CSS 像素，主进程夹紧至 32..64） */
+  height?: number
 }

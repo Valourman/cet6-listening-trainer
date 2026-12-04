@@ -264,11 +264,22 @@ export function HelpCircleIcon(props: IconProps): React.JSX.Element {
   )
 }
 
-export function SidebarToggleIcon(props: IconProps): React.JSX.Element {
+/**
+ * 侧栏开关图标：展开态左侧栏位实心填充 + 向左收起箭头；收起态栏位留空 + 向右展开箭头。
+ * `collapsed` 缺省为 false，保持旧调用方外观兼容。
+ */
+export function SidebarToggleIcon({
+  collapsed = false,
+  ...props
+}: IconProps & { collapsed?: boolean }): React.JSX.Element {
   return (
     <StrokeIcon {...props}>
       <rect x="3" y="3" width="18" height="18" rx="2" />
       <line x1="9" y1="3" x2="9" y2="21" />
+      {!collapsed && (
+        <rect x="4.5" y="4.5" width="3" height="15" rx="0.75" fill="currentColor" stroke="none" opacity="0.45" />
+      )}
+      {collapsed ? <polyline points="13.5 9 16.5 12 13.5 15" /> : <polyline points="16.5 9 13.5 12 16.5 15" />}
     </StrokeIcon>
   )
 }

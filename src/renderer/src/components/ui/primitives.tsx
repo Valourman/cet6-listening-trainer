@@ -46,6 +46,7 @@ function resolveClassConflicts(defaults: string, override?: string): string {
   if (!override) return defaults
   const overrideTokens = override.split(/\s+/).filter(Boolean)
   const hasH = overrideTokens.some((t) => /^(?:h-|min-h-)/.test(t))
+  const hasW = overrideTokens.some((t) => /^(?:w-|min-w-)/.test(t))
   const hasPx = overrideTokens.some((t) => /^(?:px-|p-)/.test(t))
   const hasPy = overrideTokens.some((t) => /^(?:py-|p-)/.test(t))
   const hasP = overrideTokens.some((t) => /^p-/.test(t))
@@ -75,6 +76,7 @@ function resolveClassConflicts(defaults: string, override?: string): string {
     .filter(Boolean)
     .filter((tok) => {
       if (hasH && /^h-/.test(tok)) return false
+      if (hasW && /^w-/.test(tok)) return false
       if (hasPx && /^px-/.test(tok)) return false
       if (hasPy && /^py-/.test(tok)) return false
       if (hasP && /^p(?:x|y)?-/.test(tok)) return false
@@ -158,7 +160,7 @@ export function Button({
 }: ButtonProps): React.JSX.Element {
   const base = cn(
     'inline-flex min-h-6 min-w-6 cursor-pointer select-none items-center justify-center rounded-ctl font-medium',
-    'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
+    'transition-[transform,scale,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
     'motion-safe:active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 disabled:shadow-none',
     BUTTON_VARIANT[variant],
     BUTTON_SIZE[size]
@@ -209,17 +211,19 @@ export function IconButton({
   ref,
   ...rest
 }: IconButtonProps): React.JSX.Element {
+  // 悬停/按压底色叠加 accent 的 oklab 混色（bg-accent/N），保证在豆沙等低反差浅色主题与深色主题下
+  // 相对 surface 仍有清晰明度差；active=true 时悬停与按压亦逐级加深，避免「选中态无反馈」
   const baseVariant = active
-    ? 'border border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/75 hover:bg-accent-soft active:border-accent active:bg-accent-soft active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
+    ? 'border border-accent/55 bg-accent-soft text-accent shadow-sm hover:border-accent/80 hover:bg-accent/15 hover:shadow-md active:border-accent active:bg-accent/22 active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.14)]'
     : variant === 'outline'
-      ? 'border border-line-strong/80 bg-surface text-ink-2 shadow-sm hover:border-accent/50 hover:bg-accent-soft/75 hover:text-accent active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
+      ? 'border border-line-strong/55 bg-surface-sunken/70 text-ink-2 shadow-sm hover:border-accent/50 hover:bg-accent/12 hover:text-accent hover:shadow-md active:border-accent/70 active:bg-accent/18 active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
       : variant === 'subtle'
-        ? 'border border-transparent bg-surface-sunken text-ink-2 hover:border-line hover:bg-line/70 hover:text-ink active:border-line-strong/60 active:bg-line active:text-ink active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]'
-        : 'border border-transparent text-ink-2 hover:border-accent/45 hover:bg-accent-soft/75 hover:text-accent hover:shadow-sm active:border-accent/65 active:bg-accent-soft active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
+        ? 'border border-transparent bg-surface-sunken text-ink-2 hover:border-line-strong/50 hover:bg-line hover:text-ink active:border-line-strong/70 active:bg-line-strong/30 active:text-ink active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.10)]'
+        : 'border border-transparent text-ink-2 hover:border-accent/45 hover:bg-accent/12 hover:text-accent hover:shadow-sm active:border-accent/70 active:bg-accent/18 active:text-accent active:shadow-[inset_0_1px_2px_oklch(0_0_0/0.12)]'
 
   const base = cn(
     'inline-flex min-h-6 min-w-6 cursor-pointer select-none items-center justify-center rounded-ctl',
-    'transition-[transform,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
+    'transition-[transform,scale,color,background-color,border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease-standard)]',
     'motion-safe:active:scale-[0.94] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 disabled:shadow-none',
     ICON_BUTTON_SIZE[size],
     baseVariant

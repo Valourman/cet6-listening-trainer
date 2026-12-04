@@ -72,6 +72,7 @@ export type ShortcutScope =
   | 'global'
   | 'player'
   | 'answering'
+  | 'sectionDrill'
   | 'reading'
   | 'vocab'
   | 'spelling'
@@ -83,6 +84,7 @@ export type ShortcutGroupId =
   | 'global'
   | 'player'
   | 'answering'
+  | 'sectionDrill'
   | 'reading'
   | 'vocab'
   | 'dictation'
@@ -101,6 +103,15 @@ export type ShortcutActionId =
   | 'player.clearLoop'
   | 'answering.prevQuestion'
   | 'answering.nextQuestion'
+  | 'sectionDrill.skipBack3'
+  | 'sectionDrill.skipForward3'
+  | 'sectionDrill.toggleSentenceLoop'
+  | 'sectionDrill.rateDown'
+  | 'sectionDrill.rateUp'
+  | 'sectionDrill.cycleTranscriptMask'
+  | 'sectionDrill.toggleBookmark'
+  | 'sectionDrill.toggleFlag'
+  | 'sectionDrill.focusNotes'
   | 'reading.nextQuestion'
   | 'reading.prevQuestion'
   | 'vocab.flipOrNext'
@@ -153,6 +164,7 @@ export const SHORTCUT_GROUP_METAS: readonly { id: ShortcutGroupId; title: string
   { id: 'global', title: '全局导航' },
   { id: 'player', title: '精听播放器' },
   { id: 'answering', title: '答题与专项' },
+  { id: 'sectionDrill', title: '听力专项精听' },
   { id: 'reading', title: '阅读双栏作答' },
   { id: 'vocab', title: '词汇背诵与拼写' },
   { id: 'dictation', title: '逐句听写' },
@@ -248,6 +260,77 @@ export const SHORTCUT_ACTIONS: readonly ShortcutActionDefinition[] = [
     defaultChord: 'K',
     fallbackChords: ['ArrowRight'],
     label: '切换至下一题'
+  },
+  // sectionDrill
+  {
+    id: 'sectionDrill.skipBack3',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: ',',
+    label: '音频后退 3 秒',
+    note: '渐进精听态可用'
+  },
+  {
+    id: 'sectionDrill.skipForward3',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: '.',
+    label: '音频前进 3 秒',
+    note: '渐进精听态可用'
+  },
+  {
+    id: 'sectionDrill.toggleSentenceLoop',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: 'R',
+    label: '开启 / 关闭当前句单句复读',
+    note: '渐进精听态可用'
+  },
+  {
+    id: 'sectionDrill.rateDown',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: '-',
+    label: '降低一档播放倍速',
+    note: '0.8×–1.5× 步进'
+  },
+  {
+    id: 'sectionDrill.rateUp',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: '=',
+    label: '提高一档播放倍速',
+    note: '0.8×–1.5× 步进'
+  },
+  {
+    id: 'sectionDrill.cycleTranscriptMask',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: 'T',
+    label: '循环切换字幕遮罩（全盲 / 英文 / 双语）',
+    note: '限时实战锁定期间禁用'
+  },
+  {
+    id: 'sectionDrill.toggleBookmark',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: 'M',
+    label: '标记 / 取消当前句难点书签'
+  },
+  {
+    id: 'sectionDrill.toggleFlag',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: 'F',
+    label: '标旗 / 取消标记当前题目'
+  },
+  {
+    id: 'sectionDrill.focusNotes',
+    group: 'sectionDrill',
+    scope: 'sectionDrill',
+    defaultChord: 'N',
+    label: '聚焦 Section C 讲座速记框',
+    note: '仅 Section C 可用'
   },
   // reading
   {
@@ -419,6 +502,11 @@ export const FIXED_SHORTCUT_ENTRIES: readonly {
     group: 'answering',
     keys: ['A', 'B', 'C', 'D'],
     label: '直接选择对应选项'
+  },
+  {
+    group: 'sectionDrill',
+    keys: ['Shift', 'A–D'],
+    label: '划除 / 还原对应干扰项（不触发选答）'
   },
   {
     group: 'reading',
@@ -753,10 +841,9 @@ export function isShortcutCustomized(
 function doShortcutScopesConflict(scopeA: ShortcutScope, scopeB: ShortcutScope): boolean {
   if (scopeA === 'global' || scopeB === 'global') return true
   if (scopeA === scopeB) return true
-  return (
-    (scopeA === 'player' && scopeB === 'answering') ||
-    (scopeA === 'answering' && scopeB === 'player')
-  )
+  const listeningGroup = new Set<ShortcutScope>(['player', 'answering', 'sectionDrill'])
+  if (listeningGroup.has(scopeA) && listeningGroup.has(scopeB)) return true
+  return false
 }
 
 export function matchesShortcut(

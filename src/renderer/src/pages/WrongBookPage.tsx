@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   DrillComposeResult,
   DrillFilter,
+  ExamLevel,
   MasteredLevel,
   QuestionType,
   SectionCode,
   WrongBookQuery
 } from '@shared/types/domain'
+import type { SectionDrillMode } from '@shared/types/section-drill'
 import type { ListeningWrongBookItem, WrongBookSummary } from '@shared/types/wrongbook'
 import { call, IpcError, toIpcError } from '../lib/ipc'
 import { runViewTransition } from '../lib/view-transition'
@@ -47,6 +49,11 @@ interface WrongBookPageProps {
   onNavigateTab?: (tab: WrongBookNavTarget) => void
   onOpenSettings?: () => void
   onOpenWtSet?: (setKey: string) => void
+  onOpenSectionDrill?: (target: {
+    level?: ExamLevel
+    section?: SectionCode
+    mode?: SectionDrillMode
+  }) => void
   initialSubject?: SubjectTab
   onConsumeInitialSubject?: () => void
 }
@@ -56,6 +63,7 @@ export default function WrongBookPage({
   onNavigateTab,
   onOpenSettings,
   onOpenWtSet,
+  onOpenSectionDrill,
   initialSubject,
   onConsumeInitialSubject
 }: WrongBookPageProps): React.JSX.Element {
@@ -575,6 +583,27 @@ export default function WrongBookPage({
 
               {subjectTab === 'listening' && (
                 <>
+                  <Button
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => {
+                      const target = {
+                        ...(section !== 'all' ? { section: section as SectionCode } : {}),
+                        mode: 'wrong_retry' as const
+                      }
+                      if (onOpenSectionDrill) {
+                        onOpenSectionDrill(target)
+                      } else {
+                        window.dispatchEvent(
+                          new CustomEvent('cet6:open-section-drill', { detail: target })
+                        )
+                      }
+                    }}
+                    disabled={(summary?.listening.total ?? items.length) === 0}
+                    title="带着当前 Section 进入听力专项中心，按完整篇章重练错题"
+                  >
+                    整篇专项重练
+                  </Button>
                   <Button
                     variant="subtle"
                     size="sm"

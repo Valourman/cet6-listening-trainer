@@ -703,7 +703,10 @@ export default function PlayerPage({
       data-mode={rules.isMock ? 'mock' : 'practice'}
       className="vt-studio-stage flex h-full flex-col bg-canvas text-ink"
     >
-      <header className="app-drag-region app-titlebar-safe-end relative z-[40] shrink-0 border-b border-line bg-surface">
+      <header
+        data-app-header="true"
+        className="app-drag-region app-titlebar-safe-end relative z-[40] shrink-0 border-b border-line bg-surface"
+      >
         <div className="flex h-14 items-center gap-3 px-6">
           <Button
             variant="ghost"

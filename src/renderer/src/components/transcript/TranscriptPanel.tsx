@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { SectionCode, SectionGroup, TranscriptLine } from '@shared/types/domain'
 import { MIN_LOOP_MS, usePlayerStore } from '../../stores/player.store'
 import { useSettingsStore } from '../../stores/settings.store'
@@ -7,6 +7,7 @@ import { pickActiveSentenceId } from './pickActiveSentence'
 import {
   ArrowRightIcon,
   Badge,
+  BookmarkIcon,
   Button,
   ChevronDownIcon,
   HeadphonesIcon,
@@ -57,7 +58,50 @@ function prefersReducedMotion(): boolean {
   )
 }
 
-interface TranscriptPanelProps {
+export type TranscriptMaskLevel = 'blind' | 'en' | 'bilingual'
+
+/** 内置轻量级逻辑信号词正则（零跨文件依赖，区分 Section B 与 Section C） */
+const SECTION_B_SIGNAL_RE =
+  /\b(however|nevertheless|nonetheless|actually|in fact|instead|on the other hand|although|though|even though|whereas|while|but|yet|therefore|thus|consequently|as a result|because|since|due to|lead to|leads to|led to|most importantly|especially|in particular|first of all|firstly|secondly|thirdly|finally|in addition|moreover|furthermore|besides|in conclusion|to sum up|overall|in short|ultimately)\b/gi
+
+const SECTION_C_SIGNAL_RE =
+  /\b(however|nevertheless|nonetheless|in contrast|on the contrary|on the other hand|actually|in fact|as a matter of fact|instead|although|though|even though|whereas|while|but|yet|therefore|thus|consequently|as a result|because|since|due to|lead to|leads to|led to|for example|for instance|such as|according to|research shows|studies show|most importantly|especially|in particular|not only|that is to say|what's more|to begin with|first of all|firstly|secondly|thirdly|next|meanwhile|finally|in addition|moreover|furthermore|besides|in conclusion|to sum up|to summarize|overall|in short|ultimately)\b/gi
+
+function renderTextWithSignalHighlight(
+  text: string,
+  mode: 'sectionB' | 'sectionC' | false
+): ReactNode {
+  if (!mode) return text
+  const re = mode === 'sectionC' ? SECTION_C_SIGNAL_RE : SECTION_B_SIGNAL_RE
+  re.lastIndex = 0
+  const parts: ReactNode[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+  let keyIdx = 0
+
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index))
+    }
+    parts.push(
+      <mark
+        key={`sig-${keyIdx++}`}
+        className="rounded-xs bg-accent-soft/75 px-0.5 text-ink underline decoration-accent/70 decoration-2 underline-offset-2"
+      >
+        {match[0]}
+      </mark>
+    )
+    lastIndex = match.index + match[0].length
+  }
+
+  if (lastIndex === 0) return text
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex))
+  }
+  return parts
+}
+
+export interface TranscriptPanelProps {
   paperId?: number
   sections: SectionGroup[]
   /** 点句子时的跳转回调，参数是句子起点（毫秒） */
@@ -67,6 +111,24 @@ interface TranscriptPanelProps {
   onJumpToAnswer?: () => void
   /** 是否强制隐藏听力原文（模考期间锁定隐藏） */
   forceHideTranscript?: boolean
+  /** 字幕三级遮罩：不传时 100% 兼容全局 hideTranscript 布尔行为 */
+  maskLevel?: TranscriptMaskLevel
+  /** 缺失 textZh 时按句 ID 回退显示的考点译文 */
+  locateZhBySentenceId?: Record<number, string>
+  /** 证据句 Qxx 徽章（全盲态自动隐藏防剧透） */
+  evidenceBadgesBySentenceId?: Record<number, { qNo: number; questionId: number }[]>
+  /** 点击证据句 Qxx 徽章回调 */
+  onEvidenceBadgeClick?: (questionId: number) => void
+  /** 难点书签句 ID 集合 */
+  bookmarkedSentenceIds?: Set<number>
+  /** 切换难点书签回调 */
+  onToggleBookmark?: (sentenceId: number) => void
+  /** 逻辑信号词微高亮（false 关闭） */
+  highlightSignalWords?: 'sectionB' | 'sectionC' | false
+  /** 说话人角色筛选 */
+  speakerFilter?: 'all' | 'male' | 'female'
+  /** 可选行尾扩展渲染钩子 */
+  renderSentenceExtra?: (line: TranscriptLine) => ReactNode
 }
 
 /**
@@ -80,7 +142,16 @@ export default function TranscriptPanel({
   onSeek,
   onOpenSettings,
   onJumpToAnswer,
-  forceHideTranscript = false
+  forceHideTranscript = false,
+  maskLevel,
+  locateZhBySentenceId,
+  evidenceBadgesBySentenceId,
+  onEvidenceBadgeClick,
+  bookmarkedSentenceIds,
+  onToggleBookmark,
+  highlightSignalWords = false,
+  speakerFilter = 'all',
+  renderSentenceExtra
 }: TranscriptPanelProps): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pauseAutoScrollUntil = useRef(0)
@@ -98,11 +169,37 @@ export default function TranscriptPanel({
     [sorted]
   )
 
+  const hasAnyTextZh = useMemo(
+    () => sorted.some((line) => Boolean(line.textZh && line.textZh.trim().length > 0)),
+    [sorted]
+  )
+
+  const hasAnyLocateZh = useMemo(
+    () =>
+      Boolean(
+        locateZhBySentenceId &&
+          Object.values(locateZhBySentenceId).some((zh) => Boolean(zh && zh.trim().length > 0))
+      ),
+    [locateZhBySentenceId]
+  )
+
   const activeId = usePlayerStore((state) => pickActiveSentenceId(state.currentTimeMs, sorted))
 
   const globalHideTranscript = useSettingsStore((state) => state.hideTranscript)
   const [temporaryShow, setTemporaryShow] = useState(false)
-  const isHidden = forceHideTranscript || (globalHideTranscript && !temporaryShow)
+  const isMaskControlled = maskLevel !== undefined
+  const isBlindBase = isMaskControlled ? maskLevel === 'blind' : globalHideTranscript
+  const isHidden = forceHideTranscript || (isBlindBase && !temporaryShow)
+  const effectiveMaskLevel: TranscriptMaskLevel = forceHideTranscript
+    ? 'blind'
+    : isMaskControlled
+      ? maskLevel === 'blind' && temporaryShow
+        ? 'en'
+        : maskLevel
+      : isHidden
+        ? 'blind'
+        : 'en'
+  const showEvidenceBadges = !isHidden && effectiveMaskLevel !== 'blind'
 
   const [revealed, setRevealed] = useState<Set<string>>(() => new Set())
   const [autoRevealed, setAutoRevealed] = useState<Set<string>>(() => new Set())
@@ -495,9 +592,13 @@ export default function TranscriptPanel({
               <LockIcon size="xs" />
               模考锁定
             </Badge>
-          ) : !dictationMode && globalHideTranscript ? (
+          ) : !dictationMode && isBlindBase ? (
             <Badge tone="warn" className="text-micro">
-              盲听模式
+              {isMaskControlled ? '全盲态' : '盲听模式'}
+            </Badge>
+          ) : !dictationMode && effectiveMaskLevel === 'bilingual' ? (
+            <Badge tone="brand" className="text-micro">
+              中英双语
             </Badge>
           ) : null}
         </div>
@@ -517,7 +618,7 @@ export default function TranscriptPanel({
           <span className="font-mono text-caption text-ink-3 tnum">
             {sorted.length > 0 ? `共 ${sorted.length} 句` : '暂无原文'}
           </span>
-          {!forceHideTranscript && !dictationMode && globalHideTranscript && (
+          {!forceHideTranscript && !dictationMode && isBlindBase && (
             <Button
               variant="ghost"
               size="sm"
@@ -578,15 +679,30 @@ export default function TranscriptPanel({
             </p>
           </div>
         ) : (
-          sections.map((section) => {
+          <>
+            {effectiveMaskLevel === 'bilingual' && !hasAnyTextZh && (
+              <div className="mt-3 mb-2 rounded-ctl border border-line bg-surface-sunken px-3 py-2 text-caption text-ink-3">
+                {hasAnyLocateZh
+                  ? '本篇暂无逐句中文译文，双语态已自动回退显示关键「考点译文」。'
+                  : '本篇暂无中文译文，当前仅展示英文原文。'}
+              </div>
+            )}
+            {sections.map((section) => {
             if (section.transcripts.length === 0) return null
 
             const instructionCount = instructionCounts.get(section.code) ?? 0
             const expanded = revealed.has(section.code) || autoRevealed.has(section.code)
             const collapsed = instructionCount >= 2 && !expanded
-            const visible = collapsed
+            const baseVisible = collapsed
               ? section.transcripts.slice(instructionCount)
               : section.transcripts
+            const visible =
+              speakerFilter === 'all'
+                ? baseVisible
+                : baseVisible.filter((line) => {
+                    const { speaker } = resolveSpeaker(line.speaker, line.textEn)
+                    return speaker?.role === speakerFilter
+                  })
 
             const sectionTone =
               section.code === 'A' ? 'sectionA' : section.code === 'B' ? 'sectionB' : 'sectionC'
@@ -699,12 +815,26 @@ export default function TranscriptPanel({
                         />
                       )}
                   </div>
+                ) : visible.length === 0 && speakerFilter !== 'all' ? (
+                  <p className="mt-3 rounded-ctl border border-line bg-surface-sunken px-3 py-2.5 text-caption text-ink-3">
+                    当前角色筛选（{speakerFilter === 'male' ? '仅男声' : '仅女声'}）下暂无匹配句子
+                  </p>
                 ) : (
                   <ul className="mt-2 max-w-[68ch] space-y-1">
                     {visible.map((line) => {
                       const active = line.id === activeId
                       const interpolated = line.aligned === 0
                       const { speaker, cleanText } = resolveSpeaker(line.speaker, line.textEn)
+                      const evidenceBadges = showEvidenceBadges
+                        ? evidenceBadgesBySentenceId?.[line.id]
+                        : undefined
+                      const isBookmarked = Boolean(bookmarkedSentenceIds?.has(line.id))
+                      const directZh = line.textZh?.trim() || null
+                      const locateZh = !directZh
+                        ? locateZhBySentenceId?.[line.id]?.trim() || null
+                        : null
+                      const showZh = effectiveMaskLevel === 'bilingual' && (directZh || locateZh)
+
                       return (
                         <li key={line.id}>
                           <div
@@ -722,34 +852,95 @@ export default function TranscriptPanel({
                             title={interpolated ? '时间戳为插值，仅供参考' : '点击跳转播放该句'}
                             aria-current={active ? 'true' : undefined}
                             className={cn(
-                              'cursor-pointer rounded-r-ctl border-l-2 py-2.5 pr-3.5 pl-3 text-left transition-colors duration-150',
+                              'group relative cursor-pointer rounded-r-ctl border-l-2 py-2.5 pr-3.5 pl-3 text-left transition-colors duration-150',
                               active
                                 ? 'border-l-accent bg-accent-soft/75'
-                                : 'border-l-transparent hover:bg-surface-sunken/70'
+                                : isBookmarked
+                                  ? 'border-l-warn bg-warn-soft/25 hover:bg-warn-soft/40'
+                                  : 'border-l-transparent hover:bg-surface-sunken/70'
                             )}
                           >
-                            <p
-                              lang="en"
-                              data-transcript-text={cleanText}
-                              className={cn(
-                                'selectable text-reading leading-[1.68] tracking-[0.005em]',
-                                active
-                                  ? 'font-medium text-ink'
-                                  : interpolated
-                                    ? 'text-ink-3'
-                                    : 'text-ink-2'
+                            <div className="flex items-start gap-2">
+                              <div className="min-w-0 flex-1">
+                                {evidenceBadges && evidenceBadges.length > 0 && (
+                                  <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                                    {evidenceBadges.map((b) => (
+                                      <button
+                                        key={`${line.id}-q-${b.questionId}`}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          onEvidenceBadgeClick?.(b.questionId)
+                                        }}
+                                        className="inline-flex items-center rounded-xs border border-accent/45 bg-accent-soft px-1.5 py-0 font-mono text-micro font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+                                        title={`定位第 ${b.qNo} 题`}
+                                      >
+                                        Q{String(b.qNo).padStart(2, '0')}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                <p
+                                  lang="en"
+                                  data-transcript-text={cleanText}
+                                  className={cn(
+                                    'selectable text-reading leading-[1.68] tracking-[0.005em]',
+                                    active
+                                      ? 'font-medium text-ink'
+                                      : interpolated
+                                        ? 'text-ink-3'
+                                        : 'text-ink-2'
+                                  )}
+                                >
+                                  <SpeakerBadge speaker={speaker} />
+                                  <span>
+                                    {renderTextWithSignalHighlight(cleanText, highlightSignalWords)}
+                                  </span>
+                                  {interpolated && (
+                                    <span
+                                      aria-label="时间戳为插值"
+                                      title="时间戳为插值，仅供参考"
+                                      className="ml-2 inline-block h-1.5 w-1.5 rounded-pill bg-ink-4 align-middle"
+                                    />
+                                  )}
+                                </p>
+
+                                {showZh && (
+                                  <p className="mt-1.5 flex items-baseline gap-1.5 text-fine leading-relaxed text-ink-3">
+                                    {!directZh && locateZh && (
+                                      <Badge tone="neutral" className="shrink-0 px-1 py-0 text-[10px]">
+                                        考点译文
+                                      </Badge>
+                                    )}
+                                    <span>{directZh ?? locateZh}</span>
+                                  </p>
+                                )}
+
+                                {renderSentenceExtra && renderSentenceExtra(line)}
+                              </div>
+
+                              {onToggleBookmark && (
+                                <button
+                                  type="button"
+                                  aria-label={isBookmarked ? '取消难点书签' : '标记为难点句'}
+                                  aria-pressed={isBookmarked}
+                                  title={isBookmarked ? '取消难点书签 (M)' : '标记为难点句 (M)'}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    onToggleBookmark(line.id)
+                                  }}
+                                  className={cn(
+                                    'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border transition-opacity',
+                                    isBookmarked
+                                      ? 'border-warn/40 bg-warn-soft text-warn opacity-100'
+                                      : 'border-transparent text-ink-4 opacity-0 hover:border-line hover:bg-surface hover:text-ink-2 group-hover:opacity-100 focus-visible:opacity-100'
+                                  )}
+                                >
+                                  <BookmarkIcon size="xs" />
+                                </button>
                               )}
-                            >
-                              <SpeakerBadge speaker={speaker} />
-                              <span>{cleanText}</span>
-                              {interpolated && (
-                                <span
-                                  aria-label="时间戳为插值"
-                                  title="时间戳为插值，仅供参考"
-                                  className="ml-2 inline-block h-1.5 w-1.5 rounded-pill bg-ink-4 align-middle"
-                                />
-                              )}
-                            </p>
+                            </div>
                           </div>
                         </li>
                       )
@@ -758,7 +949,8 @@ export default function TranscriptPanel({
                 )}
               </div>
             )
-          })
+          })}
+          </>
         )}
       </div>
 

@@ -323,7 +323,10 @@ function GalleryBody({ onExit }: DesignGalleryPageProps): React.JSX.Element {
 
   return (
     <div className="h-full overflow-y-auto bg-canvas text-ink">
-      <header className="app-drag-region app-titlebar-safe-end sticky top-0 z-20 border-b border-line bg-surface py-4 pl-8">
+      <header
+        data-app-header="true"
+        className="app-drag-region app-titlebar-safe-end sticky top-0 z-20 border-b border-line bg-surface py-4 pl-8"
+      >
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
           <div className="flex items-baseline gap-4">
             <h1 className="font-display text-display text-ink">Design System Gallery</h1>

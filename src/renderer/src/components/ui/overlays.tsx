@@ -408,6 +408,7 @@ export interface TooltipProps {
     onMouseLeave: () => void
     onFocus: () => void
     onBlur: () => void
+    onPointerUp: (event: React.PointerEvent<HTMLElement>) => void
     style: React.CSSProperties
   }) => ReactNode
   className?: string
@@ -462,6 +463,23 @@ export function Tooltip({
 
   useEffect(() => () => clearTimer(), [clearTimer])
 
+  // 点击触发器会轻关闭 hint/auto popover；若指针仍停留在触发器上且未打开模态框，
+  // 待 React 提交（文案如「折叠→展开」已更新）后重新显示，保证状态切换可见且再悬停稳定
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      if (event.pointerType !== 'mouse') return
+      const trigger = event.currentTarget
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (!trigger.isConnected || !trigger.matches(':hover')) return
+          if (document.querySelector('dialog[open]')) return
+          show()
+        })
+      })
+    },
+    [show]
+  )
+
   const popoverMode = (supportsHintPopover() ? 'hint' : 'auto') as 'auto'
 
   return (
@@ -473,6 +491,7 @@ export function Tooltip({
         onMouseLeave: scheduleHide,
         onFocus: show,
         onBlur: scheduleHide,
+        onPointerUp: handlePointerUp,
         style: { ['anchorName' as string]: anchorName }
       })}
       <div
@@ -485,7 +504,7 @@ export function Tooltip({
         onMouseLeave={scheduleHide}
         style={{ ['positionAnchor' as string]: anchorName }}
         className={cn(
-          'ui-popover ui-popover-anchored rounded-ctl border border-line-strong bg-surface px-2.5 py-1.5 text-caption text-ink shadow-md',
+          'app-no-drag ui-popover ui-popover-anchored rounded-ctl border border-line-strong bg-surface px-2.5 py-1.5 text-caption text-ink shadow-md',
           className
         )}
       >

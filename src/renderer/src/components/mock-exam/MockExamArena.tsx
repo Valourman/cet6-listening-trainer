@@ -613,7 +613,10 @@ export default function MockExamArena({
   return (
     <div className="flex h-full flex-col bg-canvas text-ink">
       {/* 顶部考场全局状态条 */}
-      <header className="app-drag-region app-titlebar-safe-end relative z-[40] flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3.5 py-1.5">
+      <header
+        data-app-header="true"
+        className="app-drag-region app-titlebar-safe-end relative z-[40] flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-surface px-3.5 py-1.5"
+      >
         <div className="app-no-drag flex min-w-0 flex-1 items-center gap-2">
           <Button
             size="sm"

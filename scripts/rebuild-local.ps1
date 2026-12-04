@@ -16,25 +16,31 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host '[rebuild:local] 3/4 打包 win-unpacked...' -ForegroundColor Cyan
 $outputRel = 'release/latest'
-$targetExe = Join-Path $ProjectRoot 'release\latest\win-unpacked\声墨四六级.exe'
+$lockTargets = @(
+  (Join-Path $ProjectRoot 'release\latest\win-unpacked\声墨四六级.exe'),
+  (Join-Path $ProjectRoot 'release\latest\win-unpacked\resources\app.asar')
+)
 
-# 若 release/latest 已被占用（例如正在运行旧版本），自动切换带时间戳的输出目录
+# 若 release/latest 已被占用（例如正在运行旧版本或 app.asar 被句柄锁定），自动切换带时间戳的输出目录
 $useTimestampDir = $false
-if (Test-Path $targetExe) {
-  $fs = $null
-  try {
-    $fs = [System.IO.File]::Open($targetExe, 'Open', 'ReadWrite', 'None')
-  } catch {
-    $useTimestampDir = $true
-  } finally {
-    if ($null -ne $fs) { $fs.Dispose() }
+foreach ($lockTarget in $lockTargets) {
+  if (Test-Path $lockTarget) {
+    $fs = $null
+    try {
+      $fs = [System.IO.File]::Open($lockTarget, 'Open', 'ReadWrite', 'None')
+    } catch {
+      $useTimestampDir = $true
+    } finally {
+      if ($null -ne $fs) { $fs.Dispose() }
+    }
+    if ($useTimestampDir) { break }
   }
 }
 
 if ($useTimestampDir) {
   $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   $outputRel = "release/$stamp"
-  Write-Host "[rebuild:local] 检测到 release/latest 正在运行中，改用目录: $outputRel" -ForegroundColor Yellow
+  Write-Host "[rebuild:local] 检测到 release/latest 已被占用，改用目录: $outputRel" -ForegroundColor Yellow
 }
 
 npx electron-builder --win --dir --config.compression=store --publish=never --config.directories.output=$outputRel

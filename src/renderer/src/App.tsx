@@ -7,6 +7,10 @@ import type {
   PaperSummary,
   StatsOverview
 } from '@shared/types/domain'
+import type {
+  SectionDrillStartInput,
+  SectionDrillStartPayload
+} from '@shared/types/section-drill'
 import { useShallow } from 'zustand/react/shallow'
 import { call } from './lib/ipc'
 import { ambientEngine } from './lib/ambient-engine'
@@ -37,9 +41,11 @@ import PaperLibraryPage, {
   type StatusFilter
 } from './pages/PaperLibraryPage'
 import type { SettingsGroup } from './components/settings/SettingsModal'
+import type { SectionDrillDeepLink } from './pages/TopicDrillPage'
 
 const PlayerPage = lazy(() => import('./pages/PlayerPage'))
 const TopicDrillPage = lazy(() => import('./pages/TopicDrillPage'))
+const SectionDrillSessionPage = lazy(() => import('./pages/SectionDrillSessionPage'))
 const WrongBookPage = lazy(() => import('./pages/WrongBookPage'))
 const VocabPage = lazy(() => import('./pages/VocabPage'))
 const StatsPage = lazy(() => import('./pages/StatsPage'))
@@ -90,6 +96,13 @@ export default function App(): React.JSX.Element {
   const [deepLinkReadingPaperId, setDeepLinkReadingPaperId] = useState<number | null>(null)
   const [deepLinkWtSetKey, setDeepLinkWtSetKey] = useState<string | null>(null)
   const [pendingSmartDrill, setPendingSmartDrill] = useState<DrillComposeResult | null>(null)
+  const [activeSectionDrill, setActiveSectionDrill] = useState<SectionDrillStartPayload | null>(
+    null
+  )
+  const [sectionDrillDeepLink, setSectionDrillDeepLink] = useState<SectionDrillDeepLink | null>(
+    null
+  )
+  const [sectionDrillRefreshToken, setSectionDrillRefreshToken] = useState(0)
   const mockArenaActive = mockArenaPayload !== null
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const [settingsMounted, setSettingsMounted] = useState(false)
@@ -257,7 +270,7 @@ export default function App(): React.JSX.Element {
 
   const navigateTab = useCallback(
     (next: Tab) => {
-      const leavingPlayer = activeSession !== null
+      const leavingPlayer = activeSession !== null || activeSectionDrill !== null
       if (!leavingPlayer && mockLocked) {
         toast.warn('当前处于全真模考锁定状态，请先交卷或退出考场')
         return
@@ -275,6 +288,7 @@ export default function App(): React.JSX.Element {
           if (leavingPlayer) {
             setActiveSession(null)
             setSessionSubmitted(false)
+            setActiveSectionDrill(null)
           }
           setTab(next)
           if (next !== 'writing-translation') setWtWorkspaceActive(false)
@@ -295,8 +309,94 @@ export default function App(): React.JSX.Element {
         refreshIncompleteMock()
       }
     },
-    [activeSession, mockLocked, tab, loadPapers, loadStatsOverview, refreshIncompleteMock]
+    [
+      activeSession,
+      activeSectionDrill,
+      mockLocked,
+      tab,
+      loadPapers,
+      loadStatsOverview,
+      refreshIncompleteMock
+    ]
   )
+
+  const startSectionDrill = useCallback((payload: SectionDrillStartPayload) => {
+    runViewTransition({
+      kind: 'enter-paper',
+      update: () => {
+        setActiveSectionDrill(payload)
+      },
+      onFinish: focusMainHeading
+    })
+  }, [])
+
+  const exitSectionDrill = useCallback(() => {
+    runViewTransition({
+      kind: 'leave-paper',
+      update: () => {
+        setActiveSectionDrill(null)
+        setSectionDrillRefreshToken((n) => n + 1)
+      },
+      onFinish: focusMainHeading
+    })
+    loadStatsOverview()
+  }, [loadStatsOverview])
+
+  const handleStartNextSectionDrill = useCallback(
+    async (input: SectionDrillStartInput): Promise<void> => {
+      try {
+        const nextPayload = await call(() => window.api.drill.startUnits(input))
+        if (!nextPayload.units || nextPayload.units.length === 0) {
+          toast.info('暂无更多符合条件的推荐篇章，已返回专项中心')
+          exitSectionDrill()
+          return
+        }
+        setActiveSectionDrill(nextPayload)
+      } catch (e: unknown) {
+        toast.error(`开启下一篇专项失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    },
+    [exitSectionDrill]
+  )
+
+  const openSectionDrillDeepLink = useCallback(
+    (target: SectionDrillDeepLink) => {
+      if (mockLocked) {
+        toast.warn('当前处于全真模考锁定状态，请先交卷或退出考场')
+        return
+      }
+      setSectionDrillDeepLink({ ...target })
+      if (activeSession !== null || activeSectionDrill !== null) {
+        runViewTransition({
+          kind: 'leave-paper',
+          update: () => {
+            setActiveSession(null)
+            setSessionSubmitted(false)
+            setActiveSectionDrill(null)
+            setTab('topic')
+          },
+          onFinish: focusMainHeading
+        })
+        loadPapers()
+        loadStatsOverview()
+        return
+      }
+      if (tab !== 'topic') {
+        navigateTab('topic')
+      }
+    },
+    [mockLocked, activeSession, activeSectionDrill, tab, navigateTab, loadPapers, loadStatsOverview]
+  )
+
+  useEffect(() => {
+    const handler = (event: Event): void => {
+      const detail = (event as CustomEvent<SectionDrillDeepLink>).detail
+      if (!detail || typeof detail !== 'object') return
+      openSectionDrillDeepLink(detail)
+    }
+    window.addEventListener('cet6:open-section-drill', handler)
+    return () => window.removeEventListener('cet6:open-section-drill', handler)
+  }, [openSectionDrillDeepLink])
 
   const startPaperSession = useCallback(
     (paperId: number, mode: AttemptMode, options?: StartSessionOptions) => {
@@ -414,6 +514,21 @@ export default function App(): React.JSX.Element {
               onGoWrongBook={() => navigateTab('wrongbook')}
               onOpenSettings={() => openSettings('preferences')}
               onSubmitted={() => setSessionSubmitted(true)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      )
+    }
+
+    if (activeSectionDrill !== null) {
+      return (
+        <ErrorBoundary onGoHome={exitSectionDrill} homeLabel="返回听力专项">
+          <Suspense fallback={<PageLoadingState title="正在布置 Studio 专项精听暗场…" />}>
+            <SectionDrillSessionPage
+              key={activeSectionDrill.sessionId}
+              payload={activeSectionDrill}
+              onExit={exitSectionDrill}
+              onStartNext={handleStartNextSectionDrill}
             />
           </Suspense>
         </ErrorBoundary>
@@ -585,6 +700,10 @@ export default function App(): React.JSX.Element {
                 onOpenSettings={() => openSettings('preferences')}
                 initialDrill={pendingSmartDrill}
                 onConsumeInitialDrill={() => setPendingSmartDrill(null)}
+                deepLink={sectionDrillDeepLink}
+                onConsumeDeepLink={() => setSectionDrillDeepLink(null)}
+                onStartSectionDrill={startSectionDrill}
+                refreshToken={sectionDrillRefreshToken}
               />
             )}
             {tab === 'writing-translation' && (
@@ -604,6 +723,7 @@ export default function App(): React.JSX.Element {
                   setDeepLinkWtSetKey(setKey)
                   navigateTab('writing-translation')
                 }}
+                onOpenSectionDrill={openSectionDrillDeepLink}
                 initialSubject={wrongBookInitialSubject}
                 onConsumeInitialSubject={() => setWrongBookInitialSubject(undefined)}
               />
@@ -646,7 +766,7 @@ export default function App(): React.JSX.Element {
             tabs={TABS}
             activeTab={tab}
             papers={papers}
-            inPlayer={activeSession !== null}
+            inPlayer={activeSession !== null || activeSectionDrill !== null}
             activeSessionMode={sessionSubmitted ? undefined : activeSession?.mode}
             mockLocked={mockLocked}
             onNavigateTab={(nextId) => {
