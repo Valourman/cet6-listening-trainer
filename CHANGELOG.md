@@ -4,6 +4,24 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- **听力 Section A / B / C 篇章级专项训练**：升级 `Ctrl+2` 为听力专项训练中心（Section A/B/C 概览卡、官方权重估分、微技能胜率、今日补强推荐、四六级切换与跨页深链）；新增 Studio 差异化精听工作台（Section A 话轮色带与 M/W 分栏对话流、Section B 段落折叠与考点↔原文双向定位、Section C 学术信号词与时间轴速记板）及 Editorial 复盘页（`evidenceWindow` 单题原音、8 项错因预填并零跳转落库错题本）。
+- **背词体验与自定义词库**：支持自定义学习词库、自定义学习方法、双口音发音优化、AI 查词与词书四选一手动切词。
+- **学习氛围与交互工具**：新增环境白噪音混音器、做题圈点画笔（`Alt+P`）、全应用自定义快捷键与同作用域冲突检测、窗口标题栏动态覆盖及全应用 UI/交互优化。
+
+### Changed
+
+- **精听组件与快捷键体系**：`Waveform` 支持切片视口撑满与考点/书签标记，`TranscriptPanel` 支持全盲/英文/双语三级字幕遮罩，`QuestionCard` 支持 `Shift+A–D` 排除干扰项，`PLAYBACK_RATES` 统一为 5 档（`0.8×–1.5×`）。
+- **四六级隔离与错题合并**：补齐 `drill` 与 `wrongbook` 的四六级 `level` 隔离；错题本写入保留既有笔记并集合并标签，`last_selected_label` 合并专项作答记录。
+
+### Fixed
+
+- **题库核正与无损同步**：新增 `scripts/ingest/audit-fix-cet6-answers.ts` 修复 CET-6 287 题答案/解析偏差（含 `2019-12#1/#2` 整卷解析互换归位），`seed-sync.ts` 升级至 `v3` 无损同步。
+- **快捷键穿透**：修复 `QuestionCard` 未守卫 `event.shiftKey` 导致 `Shift+A–D` 穿透选答的问题。
+
 ## [0.2.0] - 2026-11-30
 
 按 `docs/10-综合优化方案.md` 执行的全维度优化（Phase 0 → Phase 3），以及按 `docs/11-全仓代码审查与修复计划.md` 完成的全仓安全、稳定性与交互加固（Batch 0 → Batch 3）。
